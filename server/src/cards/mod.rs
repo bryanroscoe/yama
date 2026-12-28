@@ -245,7 +245,7 @@ pub async fn search(pool: &SqlitePool, owner: &str, query: &str, order: Option<&
 }
 
 /// Adds each card's default-printing price and how many copies the user owns, in two queries.
-async fn with_price_and_ownership(pool: &SqlitePool, owner: &str, cards: Vec<Card>) -> AppResult<Vec<SearchCard>> {
+pub(crate) async fn with_price_and_ownership(pool: &SqlitePool, owner: &str, cards: Vec<Card>) -> AppResult<Vec<SearchCard>> {
     if cards.is_empty() {
         return Ok(vec![]);
     }
@@ -291,7 +291,7 @@ async fn with_price_and_ownership(pool: &SqlitePool, owner: &str, cards: Vec<Car
         "SELECT p.oracle_id, SUM(i.qty), COUNT(DISTINCT IFNULL(i.container_id, '')), MIN(ct.name), MIN(i.container_id IS NULL)
          FROM collection_items i
          JOIN printings p ON p.scryfall_id = i.scryfall_id
-         LEFT JOIN containers ct ON ct.id = i.container_id
+         LEFT JOIN containers ct ON ct.id = i.container_id AND ct.owner_id = i.owner_id
          WHERE i.owner_id = ? AND i.qty > 0 AND p.oracle_id IN ({marks})
          GROUP BY p.oracle_id"
     );

@@ -1125,6 +1125,35 @@ pub(super) const TOOLS: &[Tool] = &[
         needs: Needs::Nothing,
     },
     Tool {
+        name: "find_similar_cards",
+        aliases: &[],
+        title: "Similar cards",
+        description: "Cards that do the same job as a card, or that fit one of their decks: ones they have a free copy of \
+                      apart from the rest, best first. With card, its close stand-ins, and the same card under another name \
+                      marked same_card; add deck to keep to cards that could go in it. With deck alone, cards of its colors \
+                      most like what it already plays, weighed with the card rating. No lands for a deck.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "card": {"type": "string", "maxLength": 200, "description": "A card name (any face)."},
+                    "deck": {"type": "string", "maxLength": 200, "description": "One of their decks, by name or id."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 40, "description": "How many of each list (default 12)."},
+                },
+                "additionalProperties": false,
+            })
+        },
+        kind: Kind::Read,
+        offer: Offer::Everyone,
+        search: true,
+        handler: run!(run_similar_cards),
+        stages: None,
+        output: None,
+        untrusted: None,
+        renamed: &[],
+        needs: Needs::Nothing,
+    },
+    Tool {
         name: "get_price_history",
         aliases: &["price_history"],
         title: "Price history",
@@ -2781,6 +2810,10 @@ async fn run_card(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         }
 }
 
+async fn run_similar_cards(c: Ctx<'_>, args: &Value) -> AppResult<String> {
+    similar_cards(c.st, c.user, args).await
+}
+
 #[allow(unused_variables)]
 async fn run_price_history(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     let Ctx { st, user, via } = c;
@@ -3259,6 +3292,60 @@ async fn find_cards(pool: &SqlitePool, user: &User, args: &Value) -> AppResult<S
         "cards": r.cards.iter().map(|c| search_row(c, histories.get(&c.card.oracle_id))).collect::<Vec<_>>(),
         "next_cursor": more.then(|| super::page::cursor(&scope, shown)),
         "note": format!("price_usd is a market reference dated by price_date, not a store quote. A null price is unknown, never zero; a date beside it is the day Yama read the price and found none. commander is Scryfall's Commander legality as of Yama's last card import. owned counts their copies. reserved: on Wizards' Reserve List, which Wizards has promised never to reprint (null: not loaded). printing_history counts paper printings made for play (no Arena or MTGO, gold-bordered or other memorabilia), the first and last out, and next: one announced for a later date. It says what was printed, not whether a card is in print now. {RATING_NOTE}"),
+    });
+    Ok(out.to_string())
+}
+
+/// Cards like a card, cards like it for a deck, or cards that fit a deck (`crate::similar`).
+async fn similar_cards(st: &AppState, user: &User, args: &Value) -> AppResult<String> {
+    let pool = &st.pool;
+    let limit = arg::int(args, "limit", crate::similar::SHOWN as i64, 1, crate::similar::MOST as i64)? as usize;
+    let deck = match arg::opt_text(args, "deck", 200)? {
+        Some(wanted) => Some(deck_id(pool, &user.id, wanted).await?),
+        None => None,
+    };
+    let (name, found, deck) = match (arg::opt_text(args, "card", 200)?, deck) {
+        (Some(name), deck) => {
+            let ids = crate::cards::resolve_names(pool, &[name.to_string()]).await?;
+            let Some(oid) = ids.get(name) else {
+                let near = near_names(pool, name).await?;
+                return Err(AppError::bad(format!("Yama doesn't know the card \"{name}\".{}", if near.is_empty() { String::new() } else { format!(" Close: {}.", near.join(", ")) })));
+            };
+            let known: String = sqlx::query_scalar("SELECT name FROM cards WHERE oracle_id = ?").bind(oid).fetch_one(pool).await?;
+            let (found, deck) = crate::similar::similar(st, &user.id, oid, deck.as_deref(), limit).await?;
+            (Some(known), found, deck)
+        }
+        (None, Some(deck)) => {
+            let (found, deck) = crate::similar::fits(st, &user.id, &deck, limit).await?;
+            (None, found, Some(deck))
+        }
+        (None, None) => return Err(AppError::bad("Give a card, a deck, or both.")),
+    };
+    let rows = |half: &[crate::similar::Found]| -> Vec<Value> {
+        half.iter()
+            .map(|f| {
+                let mut row = search_row(&f.hit, None);
+                if let Some(o) = row.as_object_mut() {
+                    o.remove("printing_history");
+                    o.insert("free".into(), json!(f.free));
+                    if let Some(c) = f.closeness {
+                        o.insert("closeness".into(), json!(c));
+                        o.insert("same_card".into(), json!(f.same));
+                    }
+                    if !f.like.is_empty() {
+                        o.insert("most_like".into(), json!(f.like));
+                    }
+                }
+                row
+            })
+            .collect()
+    };
+    let out = json!({
+        "card": name,
+        "deck": deck.map(|d| d.name),
+        "yours": rows(&found.yours),
+        "others": rows(&found.others),
+        "note": format!("yours have a free copy: a real one no deck holds, in its box or its swappable spares (free counts them). closeness (0 to 1) compares Scryfall's role tags and the rules text, so read both cards before calling one a replacement; same_card is the same words, colors, cost, type and size under another name. most_like names the deck's cards a suggestion is closest to. Lists are by closeness and rating, not by results. price_usd is a market reference dated by price_date, not a store quote; null is unknown, never zero. {RATING_NOTE}"),
     });
     Ok(out.to_string())
 }

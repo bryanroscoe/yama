@@ -68,6 +68,7 @@ mod sell;
 mod sharing;
 #[cfg(test)]
 mod signup_tests;
+mod similar;
 mod stats;
 mod table_rooms;
 mod tabletop;

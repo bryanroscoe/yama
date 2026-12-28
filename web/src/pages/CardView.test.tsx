@@ -37,7 +37,7 @@ function view(printings: Printing[], readOnly = false, mine: CollectionItem[] = 
   return renderToStaticMarkup(
     <QueryClientProvider client={qc}>
       <MemoryRouter>
-        <CardView oracleId={oracleId} onBack={() => {}} backLabel="Back" readOnly={readOnly} />
+        <CardView oracleId={oracleId} onBack={() => {}} onOpenCard={() => {}} backLabel="Back" readOnly={readOnly} />
       </MemoryRouter>
     </QueryClientProvider>,
   );

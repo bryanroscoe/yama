@@ -2528,3 +2528,56 @@ async fn card_tools_say_the_reserve_list_and_the_printing_history() {
     let (err, text) = call(&app, &mcp, "list_collection_cards", json!({"reserved": "yes"})).await;
     assert!(err && text.contains("true or false"), "{text}");
 }
+
+/// `find_similar_cards` (28 Dec 2026): stand-ins for a card, for a deck, or cards that fit one,
+/// with what they have free apart.
+#[tokio::test]
+async fn similar_cards_are_found_for_a_card_and_for_a_deck() {
+    let (app, pool) = app().await;
+    seed_cards(&pool).await;
+    for (id, name) in [("o-llanowar", "Llanowar Elves"), ("o-mystic", "Elvish Mystic"), ("o-visionary", "Fyndhorn Elves")] {
+        sqlx::query(
+            "INSERT INTO cards (oracle_id, name, mana_cost, cmc, type_line, oracle_text, color_identity, power, toughness, legalities, default_printing, updated_at)
+             VALUES (?1, ?2, '{G}', 1, 'Creature — Elf Druid', '{T}: Add {G}.', 'G', '1', '1', '{\"commander\":\"legal\"}', 'p-' || ?1, 'now')",
+        )
+        .bind(id)
+        .bind(name)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO card_names (name, oracle_id) VALUES (?, ?)").bind(name).bind(id).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, updated_at) VALUES ('p-' || ?1, ?1, ?2, 'tst', 'Test Set', '2', 'en', 'now')")
+            .bind(id)
+            .bind(name)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let (a, session) = user(&pool, "bryan@example.com").await;
+    let deck = my_deck(&pool, &a).await;
+    let added = json!([{"oracle_id": "o-cmd", "name": "Test Commander", "qty": 1, "board": "commander"}, {"oracle_id": "o-llanowar", "name": "Llanowar Elves", "qty": 1, "board": "main"}]);
+    sqlx::query("UPDATE deck_versions SET cards = ? WHERE deck_id = ?").bind(added.to_string()).bind(&deck).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO collection_items (id, owner_id, scryfall_id, qty, created_at, updated_at) VALUES ('m', ?, 'p-o-mystic', 1, 'now', 'now')").bind(&a).execute(&pool).await.unwrap();
+    let mcp = key(&app, &session, Some("mcp")).await;
+    let names = |rows: &Value| -> Vec<String> { rows.as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap().to_string()).collect() };
+
+    let (err, text) = call(&app, &mcp, "find_similar_cards", json!({"card": "Llanowar Elves"})).await;
+    assert!(!err, "{text}");
+    let r: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!((names(&r["yours"]), names(&r["others"])[0].as_str()), (vec!["Elvish Mystic".to_string()], "Fyndhorn Elves"), "{r}");
+    assert_eq!((r["yours"][0]["same_card"].as_bool(), r["yours"][0]["free"].as_i64(), r["yours"][0].get("printing_history")), (Some(true), Some(1), None), "{r}");
+
+    // For the deck, what it already has is left out; on its own, the deck says what it is like.
+    let (err, text) = call(&app, &mcp, "find_similar_cards", json!({"card": "Elvish Mystic", "deck": "Elf Ball"})).await;
+    let r: Value = serde_json::from_str(&text).unwrap();
+    assert!(!err && names(&r["yours"]).is_empty() && names(&r["others"]) == ["Fyndhorn Elves"], "{r}");
+    let (err, text) = call(&app, &mcp, "find_similar_cards", json!({"deck": "Elf Ball"})).await;
+    let r: Value = serde_json::from_str(&text).unwrap();
+    assert!(!err && r["deck"] == "Elf Ball" && names(&r["yours"]) == ["Elvish Mystic"], "{r}");
+    assert_eq!(r["yours"][0]["most_like"][0], "Llanowar Elves", "{r}");
+
+    for (args, says) in [(json!({}), "a card, a deck"), (json!({"card": "Llanowar Elvs"}), "doesn't know"), (json!({"deck": "Nobody's"}), "not found")] {
+        let (err, text) = call(&app, &mcp, "find_similar_cards", args).await;
+        assert!(err && text.contains(says), "{text}");
+    }
+}

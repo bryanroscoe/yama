@@ -1,22 +1,20 @@
 import { HelpPopover } from "../components/HelpPopover";
-import { CardHover } from "../components/CardRef";
-import { RatingMark } from "../components/RatingMark";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useLocation, useSearchParams } from "react-router";
 import { api, ApiError, errorMessage, unanswered, type Card, type SearchResult } from "../api";
 import { isNetworkError } from "../cardDetail";
 import { isGuest } from "../guest";
-import { Button, ButtonLink, CardImage, Details, Dialog, ErrorText, Pager } from "../components/ui";
+import { Button, ButtonLink, Details, Dialog, ErrorText, Pager } from "../components/ui";
 import { offlineCardNames, offlineSearch } from "../offline/cards";
 import { ReleaseCalendar } from "../components/Upcoming";
 import { cardNamed, didYouMean, exactNameQuery, nameBeingTyped, nameQuery, queryChips, searchableNames, searchErrorWords, withoutTerm, wordsToLookUp } from "./cardQuery";
 import { CardSearchBox } from "./CardSearchBox";
+import { CardTile, type TileCard } from "./CardTile";
 import { CardView } from "./CardView";
 import "./cards.css";
-import { orderUsed, priceSource, usd, plural } from "@yama/core";
+import { orderUsed, priceSource, plural } from "@yama/core";
 import { BugButton } from "../bugs/BugButton";
-import { ReserveMark } from "../components/ReserveList";
 
 const EXAMPLES = [
   { q: "id<=ug is:commander", label: "Simic commanders" },
@@ -27,8 +25,6 @@ const EXAMPLES = [
   { q: "is:reserved", label: "Reserve List" },
 ];
 
-/** A search hit with what the grid shows under it. Offline hits have no price or ownership. */
-type Hit = Card & { usd?: number | null; price_date?: string | null; owned?: number; owned_in?: string | null };
 
 const ORDERS = [
   { value: "edhrec", label: "Most played" },
@@ -91,7 +87,7 @@ export function CardsPage() {
   const guest = isGuest();
   const results = useQuery({
     queryKey: ["search", q, order, page, guest],
-    queryFn: async ({ signal }): Promise<{ total: number; page: number; page_size: number; cards: Hit[]; offline?: boolean }> => {
+    queryFn: async ({ signal }): Promise<{ total: number; page: number; page_size: number; cards: TileCard[]; offline?: boolean }> => {
       try {
         return await api<SearchResult>(`/api/${guest ? "guest/" : ""}cards/search?q=${encodeURIComponent(q)}&order=${order}&page=${page}`, { signal });
       } catch (e) {
@@ -113,6 +109,13 @@ export function CardsPage() {
     const next = new URLSearchParams(params);
     next.set("card", id);
     setParams(next);
+  };
+  // A card opened from another card's page ("Cards like this one"): Back goes to that one, and says so.
+  const from = (useLocation().state as { fromCard?: string } | null)?.fromCard;
+  const openLike = (id: string, name: string) => {
+    const next = new URLSearchParams(params);
+    next.set("card", id);
+    setParams(next, { state: { fromCard: name } });
   };
   const closeCard = () => {
     if ((window.history.state as { idx?: number } | null)?.idx) window.history.back();
@@ -311,29 +314,9 @@ export function CardsPage() {
               </div>
             )}
             <ul className="cards-grid">
-              {results.data.cards.map((c) => {
-                const owned = c.owned ?? 0;
-                return (
-                  <li key={c.oracle_id}>
-                    <Button className="cards-card" data-id={c.oracle_id} onClick={() => openCard(c.oracle_id)} aria-label={c.name}>
-                      <CardHover name={c.name} oracleId={c.oracle_id} image={c.image_normal}><CardImage src={c.image_normal} name={c.name}/></CardHover>
-                    </Button>
-                    {!results.data!.offline && (
-                      <span className="cards-meta">
-                        {!guest && (
-                          <span className={owned ? "own good" : "own"}>
-                            {owned === 0 ? "Not owned" : c.owned_in ? `In ${c.owned_in}` : `You own ${owned}`}
-                          </span>
-                        )}
-                        <span className="num price">{usd(c.usd)}</span>
-                      </span>
-                    )}
-                    {/* Under the price, on its own line: a card Wizards won't reprint (online, or a saved list that carries the flags). */}
-                    {c.reserved === true && <span className="cards-rl"><ReserveMark /></span>}
-                    <RatingMark className="cards-rating" mark={c.rating} rank={c.edhrec_rank} />
-                  </li>
-                );
-              })}
+              {results.data.cards.map((c) => (
+                <CardTile key={c.oracle_id} card={c} onOpen={openCard} money={!results.data!.offline} owns={!guest} />
+              ))}
             </ul>
             {pages > 1 && (
               <Pager label="Card search pages" page={page} pages={pages} onPrevious={page > 1 ? () => set({ page: String(page - 1) }) : undefined} onNext={page < pages ? () => set({ page: String(page + 1) }) : undefined} />
@@ -341,13 +324,13 @@ export function CardsPage() {
           </>
         )}
       </main>
-      {open && <CardPage oracleId={open} onClose={closeCard} backLabel={q ? "Search results" : "Cards"} hit={results.data?.cards.find((c) => c.oracle_id === open) ?? (pickedHit?.oracle_id === open ? pickedHit : undefined)} />}
+      {open && <CardPage oracleId={open} onClose={closeCard} onOpenCard={openLike} backLabel={from ?? (q ? "Search results" : "Cards")} hit={results.data?.cards.find((c) => c.oracle_id === open) ?? (pickedHit?.oracle_id === open ? pickedHit : undefined)} />}
     </>
   );
 }
 
 /** The Cards tab's card page: over the results, so closing it keeps their scroll. */
-function CardPage({ oracleId, onClose, backLabel, hit }: { oracleId: string; onClose: () => void; backLabel: string; hit?: Card }) {
+function CardPage({ oracleId, onClose, onOpenCard, backLabel, hit }: { oracleId: string; onClose: () => void; onOpenCard: (oracleId: string, from: string) => void; backLabel: string; hit?: Card }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -355,18 +338,36 @@ function CardPage({ oracleId, onClose, backLabel, hit }: { oracleId: string; onC
   }, [onClose]);
   return (
     <div className="card-page" role="dialog" aria-modal="true" aria-label="Card">
-      <CardView key={oracleId} oracleId={oracleId} onBack={onClose} backLabel={backLabel} hit={hit} />
+      <CardView key={oracleId} oracleId={oracleId} onBack={onClose} onOpenCard={onOpenCard} backLabel={backLabel} hit={hit} />
     </div>
   );
 }
 
-/** One card's details and printings, as a sheet over another screen. `readOnly` (plan pages) hides the buttons that add copies to your collection. */
-/** `hit`: the card as already loaded, shown to someone without an account (CardView). */
-export function CardSheet({ oracleId, onClose, readOnly = false, hit }: { oracleId: string; onClose: () => void; readOnly?: boolean; hit?: Card }) {
+/**
+ * One card's details and printings, as a sheet over another screen. `readOnly` (plan pages) hides
+ * the buttons that add copies to your collection. `deckId`: opened from that deck of yours, so
+ * the cards like it are ones that could go in it. `hit`: the card as already loaded, shown to
+ * someone without an account (CardView).
+ */
+export function CardSheet({ oracleId, onClose, readOnly = false, deckId, hit }: { oracleId: string; onClose: () => void; readOnly?: boolean; deckId?: string; hit?: Card }) {
+  // Cards opened from this one's "Cards like this one", newest last, each with the name of the card it was opened from.
+  const [trail, setTrail] = useState<{ id: string; from: string }[]>([]);
+  const at = trail.at(-1);
+  const shown = at?.id ?? oracleId;
   return (
     <Dialog label="Card" onClose={onClose}>
       <div className="card-sheet2">
-        <CardView oracleId={oracleId} onBack={onClose} backLabel="Close" readOnly={readOnly} close hit={hit} />
+        <CardView
+          key={shown}
+          oracleId={shown}
+          onBack={at ? () => setTrail((t) => t.slice(0, -1)) : onClose}
+          backLabel={at?.from ?? "Close"}
+          onOpenCard={(id, from) => setTrail((t) => [...t, { id, from }])}
+          readOnly={readOnly}
+          close={!at}
+          deckId={deckId}
+          hit={at ? undefined : hit}
+        />
       </div>
     </Dialog>
   );

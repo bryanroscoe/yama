@@ -469,6 +469,28 @@ export interface SearchResult {
   cards: Card[];
 }
 
+/** A card like another, or one that fits a deck (server/src/similar.rs). */
+export interface Found extends Card {
+  usd: number | null;
+  price_date: string | null;
+  owned: number;
+  owned_in: string | null;
+  /** Real copies no deck holds, in its box or its spares. */
+  free: number;
+  /** How close it is to the card asked about, 0 to 1. */
+  closeness?: number;
+  /** The same words, colors, cost, type and size under another name. */
+  same?: boolean;
+  /** For a deck: its cards this one is most like. */
+  like?: string[];
+}
+
+/** Cards with a free copy, then the rest, each best first (`/api/cards/{id}/similar`, `/api/decks/{id}/fits`). */
+export interface SimilarAnswer {
+  yours: Found[];
+  others: Found[];
+}
+
 export interface CollectionItem {
   id: string;
   scryfall_id: string;

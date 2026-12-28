@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/pages/WhatsNew.tsx
   - web/src/whatsNew.ts
-looked: 2026-12-28 d3b7ab3acdd4 laptop and phone, the theme rating entry
+looked: 2026-12-28 dc6206f46e45 laptop and phone, the similar cards entry
 worked: never
 ---
 

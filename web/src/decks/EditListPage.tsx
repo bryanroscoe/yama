@@ -283,7 +283,7 @@ function EditList({ id }: { id: string }) {
           </section>
 
           {/* A press edits the text below, as typing would; the list is read again a moment later. */}
-          <AddCards text={list.text} onChange={edit} identity={identity} disabled={!searchEdits || list.sourceLoading || save.isPending} note={searchNote} />
+          <AddCards deckId={id} text={list.text} onChange={edit} identity={identity} disabled={!searchEdits || list.sourceLoading || save.isPending} note={searchNote} />
 
           <div className="edit-list-box">
             <label className={`import-drop${list.dragging ? " dragging" : ""}`} {...list.dropProps}>

@@ -2515,6 +2515,42 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
+      "description": "Cards that do the same job as a card, or that fit one of their decks: ones they have a free copy of apart from the rest, best first. With card, its close stand-ins, and the same card under another name marked same_card; add deck to keep to cards that could go in it. With deck alone, cards of its colors most like what it already plays, weighed with the card rating. No lands for a deck.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "card": {
+            "description": "A card name (any face).",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "chunk": {
+            "description": "Continues an answer that was cut for length: the chunk it gave, with the same other arguments.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "deck": {
+            "description": "One of their decks, by name or id.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "limit": {
+            "description": "How many of each list (default 12).",
+            "maximum": 40,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "find_similar_cards",
+      "title": "Similar cards"
+    },
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "One printing's price over time from one source, on the days Yama read it: first and last price, low and high, and each change with its date. Give a card name (its default printing, or with cheapest the cheapest playable one), a Scryfall printing id, or set and collector number. Sources: TCGplayer market (default), Card Kingdom retail or buylist, Mana Pool's lowest listing, in USD. None is a store quote. A missing price is null; days Yama didn't read are gaps.",
       "inputSchema": {
         "additionalProperties": false,

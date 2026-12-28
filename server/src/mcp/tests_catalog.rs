@@ -169,7 +169,7 @@ fn annotations_say_where_a_tool_reaches() {
     for reaches in ["search_scryfall", "get_commander_recommendations", "search_combos", "get_public_deck", "search_rules"] {
         assert!(outside(reaches), "{reaches}");
     }
-    for local in ["search_cards", "get_cards", "get_deck", "get_deck_analysis", "edit_deck", "apply_change", "save_research", "get_store_stock"] {
+    for local in ["search_cards", "get_cards", "find_similar_cards", "get_deck", "get_deck_analysis", "edit_deck", "apply_change", "save_research", "get_store_stock"] {
         assert!(!outside(local), "{local}");
     }
     // A read says nothing about destroying or repeating: those hints are for writes.
@@ -418,6 +418,8 @@ fn isolation_cases(f: &Fixture) -> Vec<(&'static str, Value, ForOwner)> {
         ("assign_games_to_playgroup", json!({"playgroup":"group-a","games":["game-a"]}), Works),
         ("deck", json!({"deck": deck}), Shows),
         ("deck_analysis", json!({"deck": deck}), Works),
+        ("find_similar_cards", json!({"deck": deck}), Shows),
+        ("find_similar_cards", json!({"card": "Sol Ring", "deck": deck}), Shows),
         ("deck_history", json!({"deck": deck}), Works),
         ("sample_hands", json!({"deck": deck}), Unchecked),
         ("mana_test", json!({"deck": deck, "cost": "{1}{G}"}), Unchecked),
@@ -792,8 +794,10 @@ fn descriptions_are_short_and_written_for_anyone() {
     // 2026, Bryan: "Then we should know by how much it's off on the cutter") about 250, to
     // about 35,425; collect_deck (27 Dec 2026, a precon in hand couldn't be put in the collection),
     // update_deck's box, save_deck's printings and which copies edit_copies means (the same day)
-    // about 520, to about 35,945.
-    assert!(total <= 36_000, "the descriptions are {total} characters in all");
+    // about 520, to about 35,945; find_similar_cards (28 Dec 2026, Bryan: "expand the level of
+    // cards that we use and index too, especially when a card is very similar or equivalent,
+    // especially for the deck") about 390, to about 36,340.
+    assert!(total <= 36_400, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
     for word in his {

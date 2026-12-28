@@ -46,6 +46,7 @@ that every advertised tool in three evolving projects has an identical implement
 | Capability | Yama path |
 |---|---|
 | Card facts, rulings, owned copies, Game Changers | Existing `get_cards`, `search_cards`, `check_deck_list` |
+| Stand-ins for a card, and cards that fit a deck | `find_similar_cards`: Yama's own comparison of role tags and rules text, free owned copies first; no deck list leaves Yama |
 | Full online Scryfall grammar and all-format card legality | `search_scryfall`, including page/offset continuation without skipping cards |
 | Printings, regular/foil prices, original image URLs | `list_card_printings`, from Yama's own printings and latest prices (each with its date and source; no outside request since 2026-11-02); missing prices stay null; images load at runtime |
 | Commander community recommendations, themes, budget tiers | `get_commander_recommendations`; optional own-list exclusion and owned filtering run locally |

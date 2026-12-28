@@ -5,7 +5,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SymbolText } from "../components/ManaSymbols";
-import { Fragment, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 import { api, placeName, type Card, type CollectionItem, type Printing } from "../api";
 import { signInPath, useMe } from "../auth";
@@ -20,6 +20,7 @@ import { addWant } from "../plan/api";
 import { usePlan } from "../plan/store";
 import { CardInDecks } from "./CardInDecks";
 import { CardRating } from "./CardRating";
+import { SimilarCards } from "./SimilarCards";
 import { opIds, ownedFinishes } from "./collectionEdit";
 import "./cards.css";
 import { foilKind, gameChangerCategory, plural, priceSource, shortDate, treatmentLabel, usd } from "@yama/core";
@@ -140,12 +141,30 @@ function Sparkline({ scryfallId, finish, fallbackDate }: { scryfallId: string; f
  * Signed out, the card's details come from the search result (`hit`): printings, prices and
  * copies need an account.
  */
-export function CardView({ oracleId, onBack, backLabel, readOnly = false, close = false, hit }: { oracleId: string; onBack: () => void; backLabel: string; readOnly?: boolean; close?: boolean; hit?: Card }) {
+export function CardView({ oracleId, onBack, backLabel, onOpenCard, readOnly = false, close = false, deckId, hit }: {
+  oracleId: string;
+  onBack: () => void;
+  backLabel: string;
+  /** Opens another card in this one's place, with this card's name for the way back. */
+  onOpenCard: (oracleId: string, from: string) => void;
+  readOnly?: boolean;
+  close?: boolean;
+  /** The deck of yours it was opened from. */
+  deckId?: string;
+  hit?: Card;
+}) {
   const guest = isGuest();
   const { pathname, search } = useLocation();
   const detail = useQuery({ ...cardDetailQuery(oracleId), enabled: !guest });
   const card = detail.data?.card ?? (guest ? hit : undefined);
   usePageTitle(card?.name);
+  // One card opened from another takes its place in the same page or sheet: it starts at its top,
+  // with focus on Back (below), not where the last one was scrolled to.
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const scroller = root.current?.closest(".card-page, .sheet");
+    if (scroller) scroller.scrollTop = 0;
+  }, []);
   const [flipped, setFlipped] = useState(false);
   // What the last add did, and which printing's row it was tapped in (none: the buttons at the
   // top), so the line shows beside that button.
@@ -206,9 +225,9 @@ export function CardView({ oracleId, onBack, backLabel, readOnly = false, close 
 
   if (!card) {
     return (
-      <div className="cp">
+      <div className="cp" ref={root}>
         <div className="cp-inner">
-          <Button className="cp-back" onClick={onBack} aria-label={backLabel}>
+          <Button className="cp-back" onClick={onBack} aria-label={backLabel} autoFocus>
             {close ? <CloseIcon /> : <BackIcon />}
             <span className="cp-back-text">{backLabel}</span>
           </Button>
@@ -274,7 +293,7 @@ export function CardView({ oracleId, onBack, backLabel, readOnly = false, close 
   );
 
   return (
-    <div className="cp">
+    <div className="cp" ref={root}>
       {card.image_art_crop && (
         <div className="cp-hero" aria-hidden="true">
           <CardThumb src={card.image_art_crop} eager />
@@ -422,6 +441,7 @@ export function CardView({ oracleId, onBack, backLabel, readOnly = false, close 
             <ErrorText error={wish.error} />
 
             {!guest && <CardInDecks oracleId={oracleId} />}
+            {!guest && <SimilarCards oracleId={oracleId} deckId={deckId} onOpen={(id) => onOpenCard(id, card.name)} />}
 
             {detail.data?.rulings !== undefined && <Rulings rulings={detail.data.rulings} />}
 

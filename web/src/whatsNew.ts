@@ -15,6 +15,17 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-28-similar-cards",
+    date: "2026-12-28",
+    title: "Find the cards you own that do the same job",
+    items: [
+      "A card's page now lists cards like it, starting with the ones you have a copy of outside your decks. Open a card from a deck and the list keeps to cards that could go in that deck.",
+      "Editing a deck's list, Add cards offers cards that fit the deck before you type anything, yours first.",
+      "Claude can look these up too, for a card or for a whole deck.",
+    ],
+    link: { to: "/cards", label: "Search cards" },
+  },
+  {
     id: "2026-12-28-theme-ratings",
     date: "2026-12-28",
     title: "Cards made for one kind of deck get their due",
