@@ -8,6 +8,8 @@ files:
   - web/src/pages/CardSearchBox.tsx
   - web/src/pages/CardInDecks.tsx
   - web/src/pages/CardRating.tsx
+  - web/src/pages/CardTile.tsx
+  - web/src/pages/SimilarCards.tsx
   - web/src/pages/cards.css
   - web/src/pages/cardQuery.ts
   - web/src/components/cards.css
@@ -18,8 +20,8 @@ files:
   - web/src/components/Rulings.tsx
   - web/src/cardDetail.ts
   - web/src/offline/
-looked: 2026-12-28 00c068ac9f7b laptop and phone, two cards with a theme rating (Elvish Archdruid, Dáin), public card data only
-worked: never
+looked: 2026-12-28 a4a0b009e26a local copy with a seeded account, laptop and phone; every step but the offline search, whose card list that copy hadn't saved
+worked: 2026-12-28 a4a0b009e26a local copy with a seeded account, laptop and phone; every step but the offline search, whose card list that copy hadn't saved
 ---
 
 Card search, the release calendar, and a card's own sheet with its printings and prices. Works offline from the card list on the device.
@@ -30,6 +32,7 @@ Card search, the release calendar, and a card's own sheet with its printings and
 - Cut the connection and search again.
 - A card opens beside the results, Back closes it, and its link opens the same card.
 - Add a printing in each finish, then undo it.
+- Cards like this one: tap one, tap one of its, and Back twice: the first card, then the results. In a deck, the same inside the sheet by the sheet's own back button, and none it lists is in the deck.
 - A missing price says No price, and every price has its date.
 
 ## Look for

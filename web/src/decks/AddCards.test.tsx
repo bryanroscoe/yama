@@ -68,6 +68,28 @@ describe("Add cards", () => {
     expect(host.textContent).toContain("Only cards in the commander's colors (Simic)");
   });
 
+  it("offers cards that fit the deck until something is typed, yours before any other", () => {
+    const offer = (name: string, over: Partial<Hit> & { like?: string[] } = {}) => hit({ name, edhrec_rank: 900, ...over });
+    client.setQueryData(["search", "fits", "d1"], {
+      yours: ["Exploration", "Azusa", "Burgeoning", "Ramunap Excavator", "Crucible of Worlds"].map((name) => offer(name, { owned: 1, owned_in: "Green box", like: ["Oracle of Mul Daya", "Growth Spiral"] })),
+      others: [offer("Dryad Arbor")],
+    });
+    const onChange = vi.fn();
+    const draw = () => act(() => root.render(<QueryClientProvider client={client}><AddCards deckId="d1" text={LIST} identity="UG" onChange={onChange} /></QueryClientProvider>));
+    draw();
+    const shown = () => [...host.querySelectorAll("li b")].map((b) => b.textContent);
+    expect(shown()).toEqual(["Exploration", "Azusa", "Burgeoning", "Ramunap Excavator"]);
+    expect(row("Exploration").textContent).toContain("Like Oracle of Mul Daya and Growth Spiral. You own 1 (in Green box).");
+    press("Exploration", "Add");
+    expect(onChange).toHaveBeenCalledWith(`${LIST}\n1 Exploration`);
+    act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === "Show all 6")!.click());
+    expect([...host.querySelectorAll("h4")].map((h) => h.textContent)).toEqual(["Yours, not in a deck", "Others"]);
+    expect(shown()).toHaveLength(6);
+    // A search takes their place.
+    show({});
+    expect(host.textContent).not.toContain("Cards that fit this deck");
+  });
+
   it("says for each result whether it fits the deck and whether you own it", () => {
     show({});
     expect(row("Sol Ring").textContent).toContain("Legal in this deck.");

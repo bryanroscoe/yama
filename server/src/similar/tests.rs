@@ -1,0 +1,189 @@
+use super::*;
+use crate::testutil::{app, send, state, user};
+use axum::http::{Method, StatusCode};
+use serde_json::Value;
+
+/// (id, name, mana cost, mana value, colors, type line, text, size, rating)
+type Seed = (&'static str, &'static str, &'static str, f64, &'static str, &'static str, &'static str, Option<(&'static str, &'static str)>, Option<f64>);
+
+const CARDS: [Seed; 12] = [
+    ("lead", "Test Commander", "{G}{W}", 2.0, "GW", "Legendary Creature — Elf", "Whenever you cast a spell, you gain 1 life.", Some(("2", "2")), Some(50.0)),
+    ("beast", "Beast Within", "{2}{G}", 3.0, "G", "Instant", "Destroy target permanent. Its controller creates a 3/3 green Beast creature token.", None, Some(85.0)),
+    ("gift", "Generous Gift", "{2}{W}", 3.0, "W", "Instant", "Destroy target permanent. Its controller creates a 3/3 green Elephant creature token.", None, Some(78.0)),
+    ("pest", "Pest Problem", "{2}{W}", 3.0, "W", "Sorcery", "Destroy target permanent. Its controller creates a 1/1 black Pest creature token.", None, Some(20.0)),
+    ("hydra", "Blue Within", "{2}{U}", 3.0, "U", "Instant", "Destroy target permanent. Its controller creates a 3/3 blue Hydra creature token.", None, Some(99.0)),
+    ("out", "Banned Within", "{2}{G}", 3.0, "G", "Instant", "Destroy target permanent. Its controller creates a 3/3 green Beast creature token.", None, None),
+    ("llanowar", "Llanowar Elves", "{G}", 1.0, "G", "Creature — Elf Druid", "{T}: Add {G}.", Some(("1", "1")), Some(80.0)),
+    ("mystic", "Elvish Mystic", "{G}", 1.0, "G", "Creature — Elf Druid", "{T}: Add {G}.", Some(("1", "1")), Some(73.0)),
+    ("hierarch", "Big Mystic", "{G}", 1.0, "G", "Creature — Elf Druid", "{T}: Add {G}.", Some(("1", "3")), Some(99.0)),
+    ("draw", "Plain Draw", "{1}{G}", 2.0, "G", "Sorcery", "Draw two cards.", None, Some(60.0)),
+    ("land", "Mana Grove", "", 0.0, "G", "Land", "{T}: Add {G}.", None, Some(60.0)),
+    ("forest", "Forest", "", 0.0, "G", "Basic Land — Forest", "({T}: Add {G}.)", None, None),
+];
+
+async fn seed(pool: &SqlitePool) {
+    for (id, name, cost, mv, colors, type_line, text, size, rating) in CARDS {
+        let legal = if id == "out" { "banned" } else { "legal" };
+        sqlx::query(
+            "INSERT INTO cards (oracle_id, name, mana_cost, cmc, type_line, oracle_text, colors, color_identity, power, toughness, legalities, default_printing, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, json_object('commander', ?), ?, 'now')",
+        )
+        .bind(id)
+        .bind(name)
+        .bind(cost)
+        .bind(mv)
+        .bind(type_line)
+        .bind(text)
+        .bind(colors)
+        .bind(colors)
+        .bind(size.map(|s| s.0))
+        .bind(size.map(|s| s.1))
+        .bind(legal)
+        .bind(format!("p-{id}"))
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, finishes, updated_at) VALUES (?, ?, ?, 'tst', 'Test', '1', 'en', '[\"nonfoil\"]', 'now')",
+        )
+        .bind(format!("p-{id}"))
+        .bind(id)
+        .bind(name)
+        .execute(pool)
+        .await
+        .unwrap();
+        if let Some(r) = rating {
+            sqlx::query("INSERT INTO card_ratings (oracle_id, status, rating, why, mark, method, computed_at) VALUES (?, 'rated', ?, '', json_object('status', 'rated', 'rating', ?, 'why', ''), 'm', '2026-12-28T00:00:00Z')")
+                .bind(id)
+                .bind(r)
+                .bind(r)
+                .execute(pool)
+                .await
+                .unwrap();
+        }
+    }
+}
+
+async fn copy(pool: &SqlitePool, owner: &str, card: &str, proxy: bool, container: Option<&str>) {
+    sqlx::query(
+        "INSERT INTO collection_items (id, owner_id, scryfall_id, qty, condition, finish, lang, altered, signed, misprint, proxy, container_id, created_at, updated_at)
+         VALUES (?, ?, ?, 1, 'NM', 'nonfoil', 'en', 0, 0, 0, ?, ?, 'now', 'now')",
+    )
+    .bind(crate::util::new_id())
+    .bind(owner)
+    .bind(format!("p-{card}"))
+    .bind(proxy)
+    .bind(container)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn container(pool: &SqlitePool, owner: &str, id: &str, kind: &str) {
+    sqlx::query("INSERT INTO containers (id, owner_id, kind, name, created_at) VALUES (?, ?, ?, ?, 'now')").bind(id).bind(owner).bind(kind).bind(id).execute(pool).await.unwrap();
+}
+
+async fn deck_of(pool: &SqlitePool, owner: &str, main: &[&str]) -> String {
+    let card = |id: &str, board| DeckCard { oracle_id: id.into(), name: CARDS.iter().find(|c| c.0 == id).unwrap().1.into(), qty: 1, board };
+    let cards = std::iter::once(card("lead", Board::Commander)).chain(main.iter().map(|id| card(id, Board::Main))).collect();
+    crate::decks::create_deck_with_cards(pool, owner, "Test deck", None, cards).await.unwrap()
+}
+
+fn ids(half: &Value) -> Vec<&str> {
+    half.as_array().unwrap().iter().map(|c| c["oracle_id"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn cards_that_do_the_same_job_come_best_first_and_yours_apart() {
+    let (app, pool) = app().await;
+    seed(&pool).await;
+    let (me, token) = user(&pool, "me@example.com").await;
+    let (status, all) = send(&app, Method::GET, "/api/cards/beast/similar", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK, "{all}");
+    // Closeness first and the rating with it: the sorcery nobody plays comes last, and nothing banned.
+    let others = ids(&all["others"]);
+    assert_eq!((others.len(), others[2]), (3, "pest"), "{all}");
+    assert!(others.contains(&"gift") && others.contains(&"hydra") && ids(&all["yours"]).is_empty(), "{all}");
+    assert!(all["others"][0]["closeness"].as_f64().unwrap() > 0.25 && all["others"][0]["owned"] == 0, "{all}");
+
+    // A proxy, a copy in a deck's box and one in a box a deck is linked to aren't free; one in a binder is.
+    let deck = deck_of(&pool, &me, &["beast"]).await;
+    for (id, kind) in [("deckbox", "deck"), ("linked", "box"), ("binder", "binder")] {
+        container(&pool, &me, id, kind).await;
+    }
+    sqlx::query("UPDATE decks SET container_id = 'linked' WHERE id = ?").bind(&deck).execute(&pool).await.unwrap();
+    copy(&pool, &me, "gift", true, None).await;
+    copy(&pool, &me, "gift", false, Some("deckbox")).await;
+    copy(&pool, &me, "hydra", false, Some("linked")).await;
+    copy(&pool, &me, "pest", false, Some("binder")).await;
+    let (_, mine) = send(&app, Method::GET, "/api/cards/beast/similar", Some(&token), None).await;
+    assert_eq!(ids(&mine["yours"]), ["pest"], "{mine}");
+    assert_eq!((mine["yours"][0]["free"].as_i64(), mine["yours"][0]["owned_in"].as_str()), (Some(1), Some("binder")), "{mine}");
+    let gift = mine["others"].as_array().unwrap().iter().find(|c| c["oracle_id"] == "gift").unwrap();
+    assert_eq!((gift["free"].as_i64(), gift["owned"].as_i64()), (Some(0), Some(2)), "{gift}");
+
+    // For a deck: its commander's colors, and nothing it already has.
+    let (_, fit) = send(&app, Method::GET, &format!("/api/cards/pest/similar?deck={deck}"), Some(&token), None).await;
+    assert_eq!((ids(&fit["yours"]).len(), ids(&fit["others"])[0]), (0, "gift"), "{fit}");
+    assert!(!ids(&fit["others"]).iter().any(|c| ["beast", "hydra"].contains(c)), "one it has and one in blue: {fit}");
+
+    // Another account has none of this, and can't read the deck.
+    let (_, other) = user(&pool, "other@example.com").await;
+    let (_, theirs) = send(&app, Method::GET, "/api/cards/beast/similar", Some(&other), None).await;
+    assert!(ids(&theirs["yours"]).is_empty() && theirs["others"].as_array().unwrap().iter().all(|c| c["owned"] == 0), "{theirs}");
+    for path in [format!("/api/cards/pest/similar?deck={deck}"), format!("/api/decks/{deck}/fits"), "/api/cards/nothing/similar".into()] {
+        assert_eq!(send(&app, Method::GET, &path, Some(&other), None).await.0, StatusCode::NOT_FOUND, "{path}");
+    }
+    assert_eq!(send(&app, Method::GET, "/api/cards/beast/similar", None, None).await.0, StatusCode::UNAUTHORIZED);
+    // A basic land and a banned card have nothing to compare, which isn't an error.
+    for id in ["forest", "out"] {
+        let (status, none) = send(&app, Method::GET, &format!("/api/cards/{id}/similar"), Some(&token), None).await;
+        assert_eq!((status, ids(&none["others"]).len()), (StatusCode::OK, 0), "{id}");
+    }
+}
+
+#[tokio::test]
+async fn the_same_card_under_another_name_is_first_and_marked() {
+    let (app, pool) = app().await;
+    seed(&pool).await;
+    let (_, token) = user(&pool, "me@example.com").await;
+    let (_, r) = send(&app, Method::GET, "/api/cards/llanowar/similar?limit=2", Some(&token), None).await;
+    // The better played 1/3 is close, but it isn't the same card.
+    assert_eq!(ids(&r["others"]), ["mystic", "hierarch"], "{r}");
+    assert_eq!((r["others"][0]["same"].as_bool(), r["others"][1].get("same")), (Some(true), None), "{r}");
+}
+
+#[tokio::test]
+async fn a_deck_is_offered_cards_like_its_own_in_its_colors() {
+    let (app, pool) = app().await;
+    seed(&pool).await;
+    let (me, token) = user(&pool, "me@example.com").await;
+    let deck = deck_of(&pool, &me, &["beast", "llanowar", "land"]).await;
+    copy(&pool, &me, "gift", false, None).await;
+    let (status, r) = send(&app, Method::GET, &format!("/api/decks/{deck}/fits"), Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(ids(&r["yours"]), ["gift"], "{r}");
+    assert_eq!(r["yours"][0]["like"], serde_json::json!(["Beast Within"]), "{r}");
+    let others = ids(&r["others"]);
+    assert!(others.contains(&"mystic") && others.contains(&"pest"), "{r}");
+    // Not a blue or banned card, a land, or one the deck has.
+    assert!(["hydra", "out", "forest", "land", "beast", "llanowar", "lead"].iter().all(|id| !others.contains(id)), "{r}");
+}
+
+#[tokio::test]
+async fn a_rebuild_of_the_ratings_is_read_without_making_anyone_wait() {
+    let st = state().await;
+    seed(&st.pool).await;
+    let first = st.similar.get(&st.pool).await.unwrap();
+    assert!(Arc::ptr_eq(&first, &st.similar.get(&st.pool).await.unwrap()), "kept while the ratings are the same");
+    sqlx::query("UPDATE card_ratings SET computed_at = '2026-12-29T00:00:00Z'").execute(&st.pool).await.unwrap();
+    // The old one answers this time, and the new one takes its place.
+    assert!(Arc::ptr_eq(&first, &st.similar.get(&st.pool).await.unwrap()));
+    for _ in 0..200 {
+        if !Arc::ptr_eq(&first, &st.similar.get(&st.pool).await.unwrap()) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the new ratings were never read");
+}

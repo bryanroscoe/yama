@@ -9,8 +9,8 @@ files:
   - web/src/decks/AddCards.tsx
   - web/src/components/SearchPicker.tsx
   - web/src/components/search-picker.css
-looked: 2026-12-27 6679bc76f109 laptop and phone, first screens, production
-worked: never
+looked: 2026-12-28 275aa9f09115 local copy with a seeded account, laptop and phone
+worked: 2026-12-28 275aa9f09115 local copy with a seeded account, laptop and phone
 ---
 
 The list as text, with a card search beside it that adds or removes in one press.
@@ -18,6 +18,7 @@ The list as text, with a card search beside it that adds or removes in one press
 ## Works
 
 - Add and remove a card from the search; the text and the count follow.
+- With nothing typed, Cards that fit this deck shows four, yours first; Add puts one in the text, and typing a search takes their place.
 - A line that matches nothing is named, and nothing else is lost.
 - Leaving with changes asks first. Save makes a new version in History.
 

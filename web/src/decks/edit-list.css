@@ -281,6 +281,7 @@
 }
 .edit-list-hit-own {
   color: var(--good);
+  white-space: nowrap;
 }
 /* Remove and Add each have a place of their own: when a press takes one away the other
    doesn't slide under the pointer. */
@@ -318,6 +319,14 @@
 }
 .edit-list-add-note {
   margin: 0;
+}
+/* Cards that fit this deck, until something is typed. */
+.edit-list-add h3,
+.edit-list-add h4 {
+  margin: 0;
+}
+.edit-list-fits-more {
+  align-self: start;
 }
 @media (max-width: 599px) {
   .edit-list-hits > li {

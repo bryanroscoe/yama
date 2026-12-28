@@ -20,6 +20,7 @@ import { addWant } from "../plan/api";
 import { usePlan } from "../plan/store";
 import { CardInDecks } from "./CardInDecks";
 import { CardRating } from "./CardRating";
+import { SimilarCards } from "./SimilarCards";
 import { opIds, ownedFinishes } from "./collectionEdit";
 import "./cards.css";
 import { foilKind, gameChangerCategory, plural, priceSource, shortDate, treatmentLabel, usd } from "@yama/core";
@@ -140,7 +141,18 @@ function Sparkline({ scryfallId, finish, fallbackDate }: { scryfallId: string; f
  * Signed out, the card's details come from the search result (`hit`): printings, prices and
  * copies need an account.
  */
-export function CardView({ oracleId, onBack, backLabel, readOnly = false, close = false, hit }: { oracleId: string; onBack: () => void; backLabel: string; readOnly?: boolean; close?: boolean; hit?: Card }) {
+export function CardView({ oracleId, onBack, backLabel, onOpenCard, readOnly = false, close = false, deckId, hit }: {
+  oracleId: string;
+  onBack: () => void;
+  backLabel: string;
+  /** Opens another card in this one's place, with this card's name for the way back. */
+  onOpenCard: (oracleId: string, from: string) => void;
+  readOnly?: boolean;
+  close?: boolean;
+  /** The deck of yours it was opened from. */
+  deckId?: string;
+  hit?: Card;
+}) {
   const guest = isGuest();
   const { pathname, search } = useLocation();
   const detail = useQuery({ ...cardDetailQuery(oracleId), enabled: !guest });
@@ -422,6 +434,7 @@ export function CardView({ oracleId, onBack, backLabel, readOnly = false, close 
             <ErrorText error={wish.error} />
 
             {!guest && <CardInDecks oracleId={oracleId} />}
+            {!guest && <SimilarCards oracleId={oracleId} deckId={deckId} onOpen={(id) => onOpenCard(id, card.name)} />}
 
             {detail.data?.rulings !== undefined && <Rulings rulings={detail.data.rulings} />}
 

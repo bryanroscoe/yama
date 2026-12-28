@@ -24,7 +24,7 @@ files:
   - web/src/components/statsText.ts
   - web/src/components/deckCheck.ts
   - web/src/components/deckChoices.ts
-looked: 2026-12-27 0e2f2d182ba7 laptop and phone, first screens, production
+looked: 2026-12-28 7e2ea5e9a161 laptop and phone, the Cards tab and a card's sheet only, local copy
 worked: never
 ---
 

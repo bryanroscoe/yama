@@ -88,6 +88,7 @@ pub async fn state_with(cfg: Config, pool: SqlitePool) -> AppState {
         watch: Arc::default(),
         limits: Arc::default(),
         research,
+        similar: Arc::default(),
     }
 }
 

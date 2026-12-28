@@ -18,20 +18,36 @@
 //! Measured on 28 Dec 2026 against pairs players matched by hand: of StrictlyBetter's voted
 //! better-or-worse pairs, 49% are now in a card's ten closest (39% with v5's closeness), on 500
 //! cards the settings weren't chosen on.
+//!
+//! "Cards like this one" and a deck's fits ([`crate::similar`]) read the same tags and text with
+//! [`Alike::for_swaps`], where a tag for how a card does its job counts a quarter of one for what
+//! the job is ([`says_how`]). The look-alike estimate doesn't: it wasn't measured with that.
 
 use super::Facts;
 use std::collections::hash_map::DefaultHasher;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
-/// Half tags, half text.
-const ALPHA: f64 = 0.5;
 /// How much a role tag's rarity counts: its square root. A card's main job is often a common tag
 /// ("removal-creature"), which full weight would put behind a rare side one.
 const TAG_RARITY: f64 = 0.5;
-/// How far a mana value apart counts against a card, and another card type.
-const MV_DECAY: f64 = 0.2;
+/// What another card type leaves of the closeness.
 const OTHER_TYPE: f64 = 0.7;
+/// What a tag that [`says_how`] counts for in [`Alike::for_swaps`].
+const HOW_WEIGHT: f64 = 0.25;
+
+/// How the tags, the text and the mana values make one closeness.
+pub struct Mix {
+    /// The tags' part; the text has the rest.
+    tags: f64,
+    /// How far a mana value apart counts against a card.
+    mv_decay: f64,
+}
+
+/// Half tags, half text: the look-alike estimate and a deck's fits.
+pub const EVEN: Mix = Mix { tags: 0.5, mv_decay: 0.2 };
+/// For "Cards like this one": mostly the job, as players name the cards they'd swap (docs/card-rating.md).
+pub const JOB: Mix = Mix { tags: 0.7, mv_decay: 0.15 };
 
 const TYPE_WORDS: [&str; 13] = ["creature", "artifact", "enchantment", "instant", "sorcery", "land", "planeswalker", "battle", "equipment", "aura", "vehicle", "spacecraft", "saga"];
 const MAIN_TYPES: [&str; 8] = ["Land", "Creature", "Planeswalker", "Artifact", "Enchantment", "Instant", "Sorcery", "Battle"];
@@ -46,6 +62,28 @@ const FAMILIES_OUT: [&str; 20] = [
 /// ([`super::load_tags`]).
 pub fn says_what_it_does(slug: &str) -> bool {
     !(FAMILIES_OUT.contains(&slug) || ["cycle-", "unique-", "old-", "deprecated"].iter().any(|p| slug.starts_with(p)) || slug.ends_with("-name"))
+}
+
+/// Tags for how a card does its job (what it costs, what it gives away, how it's worded or scales)
+/// and not what the job is. Cards players swap for one another keep the job's tags and lose these:
+/// Swords to Plowshares is a card that exiles a creature before it is one that gains its controller life.
+const HOW: [&str; 46] = [
+    "drawback", "alternative-cost", "additional-cost", "cost-ignorer", "life-payment", "alternate-cost-life", "phyrexian-mana", "triggered-ability", "activated-ability", "intervening-if-clause",
+    "delayed-trigger", "cast-trigger", "cast-trigger-you", "modal", "charm", "command", "multiple-targets", "single-target-instant-sorcery", "swap-removal", "exile-self", "exile-on-resolution",
+    "sacrifice-self", "hate-regenerate", "power-matters", "mana-value-matters", "castable-from-nonhand", "castable-from-exile", "castable-from-graveyard", "unexile", "out-of-color-token",
+    "opponent-lifegain", "inverted-effects", "flavors-of-vanilla", "french-vanilla", "virtual-french-vanilla", "virtual-vanilla", "cast-on-resolution", "uninspired", "refund", "mini-refund",
+    "full-refund", "manaless-value", "repeatable-crime", "synergy-commander", "protects-self", "donate",
+];
+
+fn says_how(slug: &str) -> bool {
+    HOW.contains(&slug) || slug.starts_with("scales-with-") || slug.starts_with("donate-")
+}
+
+/// A card's own job: a removal spell that hands its target's controller a land (Path to Exile) is
+/// tagged as ramp and a land tutor for it, which it isn't for whoever casts it.
+fn own_job(tags: &[String]) -> impl Iterator<Item = &String> {
+    let gives_land = tags.iter().any(|t| t == "donate-rampant-growth") && tags.iter().any(|t| t.starts_with("removal") || t == "sweeper" || t == "strip-mine");
+    tags.iter().filter(move |t| !(gives_land && (["ramp", "land-ramp", "multi-land-ramp"].contains(&t.as_str()) || t.starts_with("tutor"))))
 }
 
 fn h(s: &str) -> u64 {
@@ -129,9 +167,9 @@ struct Vectors {
 }
 
 impl Vectors {
-    /// Weighs each feature by its rarity among the cards that have any, to the power `rarity`. One
-    /// only a single card has can't make two alike, so it is left out.
-    fn new(raw: Vec<HashMap<u64, f64>>, rarity: f64) -> Self {
+    /// Weighs each feature by its rarity among the cards that have any, to the power `rarity`, times
+    /// its `part`. One only a single card has can't make two alike, so it is left out.
+    fn new(raw: Vec<HashMap<u64, f64>>, rarity: f64, part: impl Fn(u64) -> f64) -> Self {
         let mut seen: HashMap<u64, u32> = HashMap::new();
         for k in raw.iter().flat_map(|v| v.keys()) {
             *seen.entry(*k).or_default() += 1;
@@ -152,7 +190,7 @@ impl Vectors {
                         cards.push(Vec::new());
                         cards.len() as u32 - 1
                     });
-                    let w = ((1.0 + count.ln()) * (n / f64::from(seen[&k])).ln().powf(rarity)) as f32;
+                    let w = ((1.0 + count.ln()) * (n / f64::from(seen[&k])).ln().powf(rarity) * part(k)) as f32;
                     cards[f as usize].push((i as u32, w));
                     (f, w)
                 })
@@ -197,7 +235,17 @@ pub struct Alike {
 impl Alike {
     /// `cards` are the pool; `tags` each card's role tags by oracle id ([`super::load_tags`]).
     pub fn new(cards: &[Facts], tags: &HashMap<String, Vec<String>>) -> Self {
-        let raw_tags: Vec<HashMap<u64, f64>> = cards.iter().map(|f| tags.get(&f.oracle_id).map(|ts| ts.iter().map(|t| (h(t), 1.0)).collect()).unwrap_or_default()).collect();
+        Self::with(cards, |f| tags.get(&f.oracle_id).map(|ts| ts.iter().map(|t| (h(t), 1.0)).collect()).unwrap_or_default(), |_| 1.0)
+    }
+
+    /// The same for finding what does a card's job: a tag for how counts less, and only a card's own job counts.
+    pub fn for_swaps(cards: &[Facts], tags: &HashMap<String, Vec<String>>) -> Self {
+        let how: HashSet<u64> = tags.values().flatten().filter(|t| says_how(t)).map(|t| h(t)).collect();
+        Self::with(cards, |f| tags.get(&f.oracle_id).map(|ts| own_job(ts).map(|t| (h(t), 1.0)).collect()).unwrap_or_default(), |t| if how.contains(&t) { HOW_WEIGHT } else { 1.0 })
+    }
+
+    fn with(cards: &[Facts], tags_of: impl Fn(&Facts) -> HashMap<u64, f64>, part: impl Fn(u64) -> f64) -> Self {
+        let raw_tags: Vec<HashMap<u64, f64>> = cards.iter().map(tags_of).collect();
         Self {
             cmc: cards.iter().map(|f| f.cmc).collect(),
             kind: cards
@@ -208,21 +256,21 @@ impl Alike {
                 })
                 .collect(),
             has_tags: raw_tags.iter().map(|t| !t.is_empty()).collect(),
-            text: Vectors::new(cards.iter().map(|f| text_features(&f.name, &f.text, &f.type_line)).collect(), 1.0),
-            tags: Vectors::new(raw_tags, TAG_RARITY),
+            text: Vectors::new(cards.iter().map(|f| text_features(&f.name, &f.text, &f.type_line)).collect(), 1.0, |_| 1.0),
+            tags: Vectors::new(raw_tags, TAG_RARITY, part),
         }
     }
 
     /// Every card that is anything like card `i` and is `allowed`, in no order.
-    pub fn near(&self, i: usize, allowed: &dyn Fn(usize) -> bool) -> Vec<Near> {
+    pub fn near(&self, i: usize, mix: &Mix, allowed: &dyn Fn(usize) -> bool) -> Vec<Near> {
         let (text, tags) = (self.text.products(i), self.tags.products(i));
         (0..self.cmc.len())
             .filter(|&o| o != i && (text[o] > 0.0 || tags[o] > 0.0) && allowed(o))
             .map(|o| {
                 let t = self.text.share(text[o], i, o);
                 // A card with no tags yet is compared by its text alone.
-                let s = if self.has_tags[i] && self.has_tags[o] { ALPHA * self.tags.share(tags[o], i, o) + (1.0 - ALPHA) * t } else { t };
-                let s = s * (-MV_DECAY * (self.cmc[o] - self.cmc[i]).abs()).exp() * if self.kind[o] == self.kind[i] { 1.0 } else { OTHER_TYPE };
+                let s = if self.has_tags[i] && self.has_tags[o] { mix.tags * self.tags.share(tags[o], i, o) + (1.0 - mix.tags) * t } else { t };
+                let s = s * (-mix.mv_decay * (self.cmc[o] - self.cmc[i]).abs()).exp() * if self.kind[o] == self.kind[i] { 1.0 } else { OTHER_TYPE };
                 (s.min(1.0), o)
             })
             .collect()
@@ -230,7 +278,7 @@ impl Alike {
 
     /// The `n` closest, closest first.
     pub fn closest(&self, i: usize, n: usize, allowed: &dyn Fn(usize) -> bool) -> Vec<Near> {
-        let mut out = self.near(i, allowed);
+        let mut out = self.near(i, &EVEN, allowed);
         out.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         out.truncate(n);
         out
@@ -300,11 +348,38 @@ pub mod tests {
         cards[3].type_line = "Creature — Elf".into();
         cards[4].type_line = "Instant".into();
         let e = Alike::new(&cards, &HashMap::new());
-        let at = |i: usize, o: usize| e.near(i, &|_| true).into_iter().find(|n| n.1 == o).unwrap().0;
+        let at = |i: usize, o: usize| e.near(i, &EVEN, &|_| true).into_iter().find(|n| n.1 == o).unwrap().0;
         assert!(at(0, 4) > at(0, 3), "an instant is nearer a sorcery than a creature is");
         assert!(at(0, 6) > at(0, 2), "a mana value apart counts against it");
         // "more" has all of "plain" and other things: nearer to it than "plain" is to "more".
         assert!(at(0, 1) > at(1, 0));
+    }
+
+    #[test]
+    fn a_swap_goes_by_the_job_before_how_it_is_done() {
+        let cards: Vec<Facts> = [("swords", "Exile target creature."), ("path", "Get rid of it."), ("claim", "Break that thing."), ("growth", "Find a land."), ("draw", "Draw two cards."), ("bear", "Nothing.")]
+            .into_iter()
+            .map(|(id, text)| card(id, text, 1.0))
+            .collect();
+        let tags = tagged(&[
+            ("swords", &["removal", "removal-creature", "opponent-lifegain", "scales-with-power"]),
+            ("path", &["removal", "removal-creature", "donate-rampant-growth", "ramp", "tutor-land"]),
+            ("claim", &["removal", "removal-artifact", "opponent-lifegain", "scales-with-power"]),
+            ("growth", &["ramp", "tutor-land"]),
+            ("draw", &["draw"]),
+            ("bear", &["removal-artifact"]),
+        ]);
+        let first = |e: &Alike, i: usize| {
+            let mut near = e.near(i, &JOB, &|_| true);
+            near.sort_by(|a, b| b.0.total_cmp(&a.0));
+            near.into_iter().map(|n| n.1).collect::<Vec<_>>()
+        };
+        let swaps = Alike::for_swaps(&cards, &tags);
+        assert_eq!(first(&swaps, 0)[0], 1, "what it removes, over whose life goes up");
+        assert_eq!(first(&Alike::new(&cards, &tags), 0)[0], 2, "the plain measure has it the other way");
+        // The land is its target's controller's, so nothing else that finds one is like it.
+        assert!(!first(&swaps, 1).contains(&3));
+        assert!(first(&swaps, 3).is_empty());
     }
 
     #[test]

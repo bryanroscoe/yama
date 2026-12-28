@@ -297,7 +297,7 @@ impl Facts {
     fn front_type(&self) -> &str {
         self.type_line.split("//").next().unwrap_or("")
     }
-    fn is_land(&self) -> bool {
+    pub fn is_land(&self) -> bool {
         self.front_type().contains("Land")
     }
 }
@@ -329,20 +329,25 @@ impl Status {
     }
 }
 
-/// Which kind of row a card gets, if any. Basic lands, banned cards, cards not legal in
-/// Commander (other than those not out yet), and established cards without a rank get none.
-pub fn status_of(f: &Facts, today: NaiveDate) -> Option<Status> {
-    if f.front_type().contains("Basic") || f.layout.as_deref().is_some_and(|l| NOT_CARDS.contains(&l)) {
-        return None;
+/// Whether a card is one a Commander deck chooses: legal, or not out yet. Not a basic land, a
+/// banned card or a layout that isn't a card in a deck.
+pub fn in_commander(f: &Facts, today: NaiveDate) -> bool {
+    let card = !f.front_type().contains("Basic") && !f.layout.as_deref().is_some_and(|l| NOT_CARDS.contains(&l));
+    card && match f.commander.as_deref() {
+        Some("banned") => false,
+        Some("legal") => true,
+        _ => f.first.is_some_and(|d| d > today),
     }
-    if f.commander.as_deref() == Some("banned") {
+}
+
+/// Which kind of row a card gets, if any. Cards not [`in_commander`] and established cards without
+/// a rank get none.
+pub fn status_of(f: &Facts, today: NaiveDate) -> Option<Status> {
+    if !in_commander(f, today) {
         return None;
     }
     if f.first.is_some_and(|d| d > today) {
         return Some(Status::Prerelease);
-    }
-    if f.commander.as_deref() != Some("legal") {
-        return None;
     }
     let weeks = f.first.map(|d| (today - d).num_days() as f64 / 7.0);
     match (f.rank, weeks) {
@@ -374,7 +379,13 @@ impl Terms {
 }
 
 pub fn rating_of(index: f64) -> f64 {
-    (94.0 + 20.0 * index).clamp(0.0, 100.0)
+    points_of(index).clamp(0.0, 100.0)
+}
+
+/// The rating before it is held to 0 to 100, so the best cards and the least played still have an
+/// order among themselves.
+pub fn points_of(index: f64) -> f64 {
+    94.0 + 20.0 * index
 }
 
 pub fn terms(read_rank: i64, color_share: f64, age_share: f64, usd: Option<f64>, combos: i64, precon_printings: i64, land: bool) -> Terms {

@@ -235,6 +235,8 @@ export function toolActivity(name: string): string {
     case "card_printings":
     case "list_card_printings":
       return "Looking up cards…";
+    case "find_similar_cards":
+      return "Looking for similar cards…";
     case "price_history":
     case "get_price_history":
       return "Reading price history…";

@@ -48,6 +48,8 @@ pub struct AppState {
     pub limits: Arc<crate::limits::Limits>,
     /// Bounded public research cache and provider request pacing for MCP.
     pub research: Arc<crate::mcp::research::client::Research>,
+    /// Every card ready to be compared with every other, kept in memory (`similar.rs`).
+    pub similar: Arc<crate::similar::Cache>,
 }
 
 pub fn app(state: AppState) -> Router {
@@ -59,6 +61,7 @@ pub fn app(state: AppState) -> Router {
         .merge(crate::bug_reports::router())
         .merge(crate::view_as::router())
         .merge(crate::cards::router())
+        .merge(crate::similar::router())
         .merge(crate::calendar::router())
         .merge(crate::collection::router())
         .merge(crate::sell::router())
@@ -294,6 +297,7 @@ pub async fn serve(cfg: Config, pool: SqlitePool) -> anyhow::Result<()> {
         watch: Arc::default(),
         limits: Arc::default(),
         research,
+        similar: Arc::default(),
     };
     // Guests past their week go, with everything they made (guests.rs).
     crate::guests::spawn_sweeper(state.clone());

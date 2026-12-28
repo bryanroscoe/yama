@@ -1,4 +1,4 @@
-## script key, power user: 100 tools
+## script key, power user: 101 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -38,6 +38,7 @@ add_wish	write
 get_review_queue	read
 search_cards	read
 get_cards	read
+find_similar_cards	read
 get_price_history	read
 check_deck_list	read
 list_games	read
@@ -100,7 +101,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## OAuth sign-in, power user: 100 tools
+## OAuth sign-in, power user: 101 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -140,6 +141,7 @@ add_wish	write
 get_review_queue	read
 search_cards	read
 get_cards	read
+find_similar_cards	read
 get_price_history	read
 check_deck_list	read
 list_games	read
@@ -202,7 +204,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## script key: 100 tools
+## script key: 101 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -242,6 +244,7 @@ add_wish	write
 get_review_queue	read
 search_cards	read
 get_cards	read
+find_similar_cards	read
 get_price_history	read
 check_deck_list	read
 list_games	read
@@ -304,7 +307,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## OAuth sign-in: 100 tools
+## OAuth sign-in: 101 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -344,6 +347,7 @@ add_wish	write
 get_review_queue	read
 search_cards	read
 get_cards	read
+find_similar_cards	read
 get_price_history	read
 check_deck_list	read
 list_games	read
@@ -406,7 +410,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## Ask Claude, power user: 98 tools
+## Ask Claude, power user: 99 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -446,6 +450,7 @@ add_wish	write
 get_review_queue	read
 search_cards	read
 get_cards	read
+find_similar_cards	read
 get_price_history	read
 check_deck_list	read
 list_games	read
@@ -506,7 +511,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## OAuth sign-in limited to reading and staging, power user: 98 tools
+## OAuth sign-in limited to reading and staging, power user: 99 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -546,6 +551,7 @@ add_wish	write
 get_review_queue	read
 search_cards	read
 get_cards	read
+find_similar_cards	read
 get_price_history	read
 check_deck_list	read
 list_games	read
@@ -606,7 +612,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## OAuth sign-in limited to reading, power user: 51 tools
+## OAuth sign-in limited to reading, power user: 52 tools
 list_datasets	read
 get_dataset	read
 get_research	read
@@ -627,6 +633,7 @@ browse_public_decks	read
 get_review_queue	read
 search_cards	read
 get_cards	read
+find_similar_cards	read
 get_price_history	read
 check_deck_list	read
 list_games	read
@@ -659,7 +666,7 @@ list_deck_versions	read
 list_collection_cards	read
 get_research_sources	read
 
-## script key, an account with no stores, datasets or lab runs: 85 tools
+## script key, an account with no stores, datasets or lab runs: 86 tools
 import_mythic_game
 get_research
 save_research
@@ -691,6 +698,7 @@ add_wish
 get_review_queue
 search_cards
 get_cards
+find_similar_cards
 get_price_history
 check_deck_list
 list_games

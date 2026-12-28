@@ -183,6 +183,59 @@ It can't see what the words don't say (costs inside the text, drawbacks, conditi
 Federation or Borg), a new kind of card has no look-alikes and gets its kind's average, and
 Scryfall's role tags arrive days after release, so text carries the closeness alone until then.
 
+## Cards like this one
+
+Bryan, 28 Dec 2026: "especially when a card is very similar or equivalent, especially for the deck".
+`server/src/similar.rs` answers two questions from the same closeness ("How alike two cards are"),
+each with the cards you have a free copy of first and the rest after them:
+
+- **What does the same job as this card?** (`GET /api/cards/{id}/similar`.) Every Commander card
+  0.25 close or more, ordered by closeness × (0.25 + rating / 100)^(2 × (1 − closeness)): closeness
+  finds the cards that do the job, and the rating says which do it well, and says less the closer
+  they are. A card with the same words, cost, type and size under another name (Llanowar Elves and
+  Elvish Mystic) comes first and is marked. With a deck of yours, only cards in its colors that it
+  doesn't have.
+- **What would fit this deck?** (`GET /api/decks/{id}/fits`.) A card's rating, plus 40 points for
+  each tenfold it is closer to the five cards of the deck it is most like (its commanders and main
+  deck, lands aside), with those cards named. Only cards in the deck's colors that it doesn't have,
+  and no lands: which lands a deck wants is a matter of its colors.
+
+Both read the closeness a little differently from the estimate (`Alike::for_swaps`):
+
+- **What a card does counts for more than how.** 46 of Scryfall's tags say how a card does its job
+  and not what the job is: what it costs, what it gives away, how it's worded or scales (`HOW`,
+  with every `scales-with-` and `donate-` tag). They count a quarter. Without that, Swords to
+  Plowshares was closer to Nature's Claim, which also gains its target's controller life, than to
+  Path to Exile.
+- **A card's own job only.** A removal spell that hands over a land isn't ramp for whoever casts it.
+- **For a card**, closeness is 70% tags and 30% text, and a mana value apart costs e^−0.15. A deck's
+  fits keep the even halves and e^−0.2, which found more of what Bryan's plans add.
+
+A **free** copy is a real one, not a proxy, in no deck's box and in no box or binder a deck is
+linked to. It shows on a card's page and sheet, on Edit the list until something is typed, and in
+the MCP as `find_similar_cards` (a card, a deck or both).
+
+**Measured** (28 Dec 2026). Two sets of pairs, each split into cards the settings were chosen on and
+cards they weren't:
+
+- **Swaps players would name**: 38 groups of cards Commander players treat as swaps for one another
+  (cheap creature removal, land ramp, counterspells, free sacrifice outlets), written down from
+  general knowledge. On the 19 groups set aside, 39% of a card's group is in its first six and 47%
+  in its first twelve, against 31% and 38% with the order first tried (even halves, every tag in
+  full, the rating's weight the same however close the cards).
+- **StrictlyBetter's better-or-worse pairs** ("Checked again", below): 49% in the first ten, against
+  50% with the order first tried and 39% by the closeness before v6. These pairs are near copies,
+  often of cards nobody plays, so they say little about which swap is worth making.
+
+For decks, on the twenty Bryan has plans for, 49% of what the plans add is in the first hundred
+cards in the deck's colors, against 44% by the rating alone, and the median add is 136th instead of 192nd. That is a place to
+start looking: it reads words, not games, and it can't tell a card a deck lacks from one it has
+enough of.
+
+**Kept in memory.** Both read one index of every Commander card's words and tags, built from the
+card tables on first use and again after the ratings are rebuilt, while the old one still answers.
+Card data only: decks and copies are read for each request, for their owner alone.
+
 ## Where it shows
 
 - **Every card list**: a small mark beside the card, with three bars filled to its tier (Top three,

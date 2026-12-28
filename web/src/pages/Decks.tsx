@@ -520,7 +520,7 @@ export function DeckPage() {
         {tab === "stats" && <DeckStatsTab deck={d} onCard={openByName} />}
         {tab === "plan" && <section className="deck-plan-tab-wrap" aria-label="Plan"><DeckPlanTab deckId={d.id} deckName={d.name} />{plan?.sim && <p className="deck-sim">{plan.sim}</p>}</section>}
         {tab === "history" && <section className="deck-history-tab" aria-label="History"><DeckHistoryBody deckId={d.id} currentVersionId={d.version_id} /></section>}
-        {open && <CardSheet oracleId={open} onClose={() => setOpen(null)} />}
+        {open && <CardSheet key={open} oracleId={open} deckId={d.id} onClose={() => setOpen(null)} />}
       </div>
 
     </main>
