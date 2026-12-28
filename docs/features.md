@@ -224,7 +224,9 @@ cards of its kind: "Not released yet (Feb 5, 2027); plays like Lion's Eye Diamon
 estimate of 64" (since 8 Dec 2026; the role tags are read daily). A rated card keeps that estimate
 until it is six months out: past 16 weeks it stands beside the rating without changing it, and its
 reason says it as one ("In under 1% of white decks; estimate 49 from what it plays like, Open the
-Armory (Strong)."). Search
+Armory (Strong)."). Since 27 Dec 2026 the reason of a card under six months out also says when Card
+Kingdom is buying it, with its best nonfoil offer and the day ("Card Kingdom is buying it, for up to
+$2.30 (Dec 27, 2026)."): a store's bet on demand, beside the rating and never in it. Search
 and the collection sort by rating, and the MCP card and collection tools return it and sort by it.
 
 ### Release calendar

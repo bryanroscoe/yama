@@ -97,6 +97,27 @@ come out before release so that'd be useful to know too."
   months out) without one: on production that day 862 rated cards were under six months out with
   no estimate.
 
+### Card Kingdom is buying it
+
+Bryan, 6 Dec 2026, on Federation Resupply: "it is in the list of cards that card kingdom is buying
+btw so that might be a good signal". Since 27 Dec 2026 (`card-rating-v5`) the reason of a card under
+six months out, or not out yet, ends with it: "6 weeks out and 40th of Star Trek's 462 by EDHREC
+rank; ... Card Kingdom is buying it, for up to $2.30 (Dec 27, 2026)."
+
+- **A reason, not a number.** The rating, tier and Looks playable never read it. The plan measured
+  it ("Card Kingdom's buylist"): it follows demand about as well as the market price, which is in
+  the rating already, and whether it sees ahead of the EDHREC rank came out mixed.
+- **The offer** is the store's best for a nonfoil copy of any of the card's paper printings (not
+  gold-bordered or other memorabilia), from the buylist Yama reads daily through MTGJSON
+  (`rating::load_offers`), with the day it was read. Nonfoil only, as the plan measured it: on 27 Dec
+  2026 it was buying 362 of the 819 cards under 16 weeks out in nonfoil, and 51 more only in foil,
+  mostly bulk. There is no bar on the amount: a store buying a card at all was most of the signal,
+  and the price shows how much it means.
+- **Saying nothing means Yama has no offer on file**, never "$0" and never "isn't buying it": the
+  store may not have listed the set yet (it bought none of the 19 Oct 2026 set for three weeks). A
+  list last read over a week ago is left out too.
+- It is what the store was paying for near-mint copies that day, not a quote.
+
 ## The estimate
 
 What the established cards that play most like a card rate, and cards of its kind
@@ -131,7 +152,8 @@ Scryfall's role tags arrive days after release, so text carries the closeness al
   Card search results (which also sort by Rating), collection rows and pictures (and By rating),
   deck lists (the list view, and a Rating column in the table).
 - **The card page and the scanned card's sheet** spell the tier out and say why in one sentence
-  ("In about a quarter of blue decks."), with Scryfall, Commander Spellbook and the commander
+  ("In about a quarter of blue decks."; a second when Card Kingdom is buying a card under six months
+  out), with Scryfall, Commander Spellbook and the commander
   records credited and linked. The card page's "?" says how it's made and lists the card's own
   inputs. A rated card under six months out is marked "Still settling", and its reason gives its
   estimate as one.
@@ -166,10 +188,11 @@ appears. One row per card it rates:
 | `first_printed`, `weeks_out` | First paper printing and weeks since, as of `computed_at`. |
 | `set_name`, `set_place`, `set_size` | A new card's place in its release. |
 | `looks_playable`, `provisional` | The two marks, 0 or 1. |
-| `why` | The one sentence. |
+| `why` | The sentence saying why, and Card Kingdom's offer when there is one. |
 | `mark` | What lists show, as JSON. |
 | `estimate`, `looks_like` | For a card with a row under six months out, or not out yet: the look-alike estimate (0–100), and its three closest established cards as JSON (`oracle_id`, `name`, `closeness`, `rating`). Past 16 weeks it stands beside the rating and doesn't feed it. |
-| `method`, `computed_at` | The formula (`card-rating-v2` with the estimate; `card-rating-v3` since it covers six months; `card-rating-v4` since it counts popular combos) and when the row was written. |
+| `ck_offer_usd`, `ck_offer_date` | For a card under six months out, or not out yet: Card Kingdom's best buylist offer for a nonfoil copy and the day it was read (migration 0131). NULL is no offer on file, never 0. Said in `why`; feeds nothing. |
+| `method`, `computed_at` | The formula (`card-rating-v2` with the estimate; `card-rating-v3` since it covers six months; `card-rating-v4` since it counts popular combos; `card-rating-v5` since its reason has Card Kingdom's offer, ratings unchanged) and when the row was written. |
 
 Bump `rating::METHOD` whenever a number changes, and run the checks before and after.
 

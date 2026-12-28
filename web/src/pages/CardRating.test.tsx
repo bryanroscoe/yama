@@ -35,7 +35,7 @@ const detail = {
   looks_playable: false,
   provisional: true,
   why: mark.why,
-  method: "card-rating-v4",
+  method: "card-rating-v5",
   computed_at: "2026-12-08T10:00:00Z",
   estimate: 49.6,
   looks_like: [{ oracle_id: "armory", name: "Open the Armory", closeness: 0.62, rating: 70.2 }],
@@ -56,6 +56,17 @@ describe("a rated card under six months out (8 Dec 2026)", () => {
   it("counts the combos decks really run", () => {
     expect(ratingInputs({ ...detail, combos: 5 })).toContain("5 popular combos of two or three cards on Commander Spellbook; 0 printings in Commander precons.");
     expect(ratingInputs({ ...detail, combos: 1 })).toContain("1 popular combo of two or three cards on Commander Spellbook; 0 printings in Commander precons.");
+  });
+
+  it("says what Card Kingdom is buying it for, and that it isn't part of the rating (27 Dec 2026)", () => {
+    const why = `${mark.why} Card Kingdom is buying it, for up to $2.30 (Dec 27, 2026).`;
+    const html = renderToStaticMarkup(<CardRating mark={{ ...mark, why }} rank={9000} detail={{ ...detail, why, ck_offer_usd: 2.3, ck_offer_date: "2026-12-27" }} />);
+    expect(html).toContain("Card Kingdom is buying it, for up to $2.30 (Dec 27, 2026).</p>");
+    expect(ratingInputs({ ...detail, ck_offer_usd: 2.3, ck_offer_date: "2026-12-27" })).toContain(
+      "Card Kingdom's best offer for a nonfoil copy: $2.30 on Dec 27 (its buylist, through MTGJSON), beside the rating and not part of it.",
+    );
+    // No offer on file is silence, never $0.
+    expect(ratingInputs({ ...detail, ck_offer_usd: null, ck_offer_date: null }).some((l) => l.includes("Card Kingdom"))).toBe(false);
   });
 
   it("doesn't say a new card's estimate is apart from its rating: it is read into it", () => {

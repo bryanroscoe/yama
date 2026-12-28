@@ -9,8 +9,8 @@ pretty good. Can you go ahead?"). What was built, and how it measured on product
 estimate ("The estimate") was built the same day in a second PR, for cards not out yet or not
 ranked yet and inside the new-card lines; a third the same day kept it for every rated card under six
 months old, as stage 1 below says, beside the rating once a card is past 16 weeks (the second PR
-had stopped at 16 weeks; a card out 16 weeks or more without a rank still has no row). Still to build: Card Kingdom's buylist as a reason, and
-stages 3 and 4. Earlier: proposed, 23 Nov 2026; new cards added
+had stopped at 16 weeks; a card out 16 weeks or more without a rank still has no row). Card Kingdom's buylist as a reason was
+built 27 Dec 2026 (card-rating.md, "Card Kingdom is buying it"). Still to build: stages 3 and 4. Earlier: proposed, 23 Nov 2026; new cards added
 6 Dec 2026 ("New cards: rated by what they play like"), then backtested the same day on four years
 of archived Scryfall files, which changed how a new card's rating is read ("Backtest"); TopDeck.gg's
 cEDH data and Playgroup.gg's Card Atlas measured the same day ("Sources measured"); the EDHREC rank
@@ -730,4 +730,4 @@ useful to know too." That is his go on 5 and his yes to the recommendations on 1
    backtest's lines for its first 16 weeks, show its place in its own set, a Looks playable mark for
    a predicted top 5,000, and "Not released yet" for a card still to come. Built that day, with the
    estimate inside the lines (and alone before a card has a rank) and price from two weeks; Card
-   Kingdom's buylist as a reason is still to come.
+   Kingdom's buylist as a reason followed on 27 Dec 2026.
