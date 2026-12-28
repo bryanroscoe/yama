@@ -3231,11 +3231,12 @@ fn rating_line(r: &crate::rating::Row) -> String {
         _ => "Rating: none yet".to_string(),
     };
     let mut line = format!("{head}. {}", r.why);
-    if r.looks_playable {
-        line.push_str(if r.rating.is_some() { " Looks playable: read for its age, its rank points into the top 5,000." } else { " Looks playable: its estimate is 55 or more." });
-    }
+    // The reason ends with the offer, so this follows it.
     if r.ck_offer_usd.is_some() {
         line.push_str(" That is its best nonfoil buylist offer, through MTGJSON: beside the rating, not part of it.");
+    }
+    if r.looks_playable {
+        line.push_str(if r.rating.is_some() { " Looks playable: read for its age, its rank points into the top 5,000." } else { " Looks playable: its estimate is 55 or more." });
     }
     if let Some(e) = r.estimate {
         let near: Vec<String> = r.looks_like.iter().flatten().map(|l| format!("{} ({:.2} close, rated {:.1})", l.name, l.closeness, l.rating)).collect();

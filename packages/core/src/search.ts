@@ -56,7 +56,7 @@ export interface OfflineRating {
   r?: number;
   /** top | strong | playable; missing under 55. */
   t?: string;
-  /** Why, in one sentence. */
+  /** Why, in a sentence or two. */
   w: string;
   /** Looks playable (a new card whose rank, read for its age, points into the top 5,000). */
   l?: boolean;

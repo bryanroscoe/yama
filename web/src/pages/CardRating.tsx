@@ -61,7 +61,7 @@ export function CardRating({ mark, rank, detail }: { mark: Mark | null | undefin
         </HelpPopover>
       </div>
       {mark?.why && <p className="cp-rating-why">{mark.why}</p>}
-      {(mark?.rating != null || mark?.estimate != null) && <RatingCredit className="cp-rating-credit" />}
+      {(mark?.rating != null || mark?.estimate != null) && <RatingCredit why={mark.why} className="cp-rating-credit" />}
     </section>
   );
 }

@@ -62,6 +62,8 @@ describe("a rated card under six months out (8 Dec 2026)", () => {
     const why = `${mark.why} Card Kingdom is buying it, for up to $2.30 (Dec 27, 2026).`;
     const html = renderToStaticMarkup(<CardRating mark={{ ...mark, why }} rank={9000} detail={{ ...detail, why, ck_offer_usd: 2.3, ck_offer_date: "2026-12-27" }} />);
     expect(html).toContain("Card Kingdom is buying it, for up to $2.30 (Dec 27, 2026).</p>");
+    expect(html).toContain('href="https://mtgjson.com"');
+    expect(renderToStaticMarkup(<CardRating mark={mark} rank={9000} detail={detail} />)).not.toContain("mtgjson.com");
     expect(ratingInputs({ ...detail, ck_offer_usd: 2.3, ck_offer_date: "2026-12-27" })).toContain(
       "Card Kingdom's best offer for a nonfoil copy: $2.30 on Dec 27 (its buylist, through MTGJSON), beside the rating and not part of it.",
     );
