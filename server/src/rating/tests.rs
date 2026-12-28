@@ -348,6 +348,8 @@ async fn rebuilds_the_table_and_lists_carry_the_mark() {
     .await
     .unwrap();
     sqlx::query("INSERT INTO spellbook_combo_cards (card, combo) VALUES (1, 1), (1, 2), (1, 3), (2, 3), (1, 4), (1, 5), (1, 6), (2, 6)").execute(&pool).await.unwrap();
+    // Read by id, not in the order they came in, so equally close cards never swap places.
+    assert_eq!(load_facts(&pool).await.unwrap().iter().map(|f| f.oracle_id.as_str()).collect::<Vec<_>>(), ["fed", "plains", "rs", "soon"]);
     let s = refresh(&pool).await.unwrap();
     assert_eq!(s.rows, 3, "Rhystic Study, Federation Resupply and the card not out yet; no basic");
     assert_eq!(s.prerelease, 1);

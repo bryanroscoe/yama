@@ -916,11 +916,12 @@ const NOT_DECK_SETS: &str = "('memorabilia','token','minigame')";
 /// Set types a card's first printing is named after only when nothing else came out that day.
 const SIDE_SETS: [&str; 2] = ["promo", "funny"];
 
-/// Every card's facts from the card data, prices and Spellbook's combos.
+/// Every card's facts from the card data, prices and Spellbook's combos, by id: two cards equally
+/// close to another are taken in that order, so an import that moves rows moves no estimate.
 pub async fn load_facts(pool: &SqlitePool) -> sqlx::Result<Vec<Facts>> {
     #[allow(clippy::type_complexity)]
     let cards: Vec<(String, String, String, String, Option<String>, Option<String>, Option<i64>, String, f64)> = sqlx::query_as(
-        "SELECT oracle_id, name, type_line, color_identity, json_extract(legalities, '$.commander'), layout, edhrec_rank, oracle_text, cmc FROM cards",
+        "SELECT oracle_id, name, type_line, color_identity, json_extract(legalities, '$.commander'), layout, edhrec_rank, oracle_text, cmc FROM cards ORDER BY oracle_id",
     )
     .fetch_all(pool)
     .await?;

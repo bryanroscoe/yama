@@ -20,7 +20,7 @@ export const NEWS: NewsEntry[] = [
     title: "Cards made for one kind of deck get their due",
     items: [
       "A card built for Elves, equipment or another theme now also says what it rates in those decks, when that is clearly more than its rating in every deck of its colors.",
-      "The rating itself hasn't changed. A new card's estimate now comes from closer look-alikes.",
+      "Cards out four months or more keep the rating they had. A newer card's may move a little: its estimate now comes from closer look-alikes.",
     ],
     link: { to: "/cards", label: "Search cards" },
   },
