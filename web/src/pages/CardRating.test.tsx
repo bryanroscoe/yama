@@ -53,6 +53,11 @@ describe("a rated card under six months out (8 Dec 2026)", () => {
     expect(ratingInputs(detail)).toContain("Estimate from what it plays like, beside its rating and not part of it: 49. Closest established cards: Open the Armory (62% alike, rated 70).");
   });
 
+  it("says a small share once, not \"about under 1%\"", () => {
+    expect(ratingInputs(detail)[0]).toBe("Played in under 1% of the decks that can run it, from EDHREC rank #9,000.");
+    expect(ratingInputs({ ...detail, play_share: 0.021 })[0]).toBe("Played in about 2.1% of the decks that can run it, from EDHREC rank #9,000.");
+  });
+
   it("counts the combos decks really run", () => {
     expect(ratingInputs({ ...detail, combos: 5 })).toContain("5 popular combos of two or three cards on Commander Spellbook; 0 printings in Commander precons.");
     expect(ratingInputs({ ...detail, combos: 1 })).toContain("1 popular combo of two or three cards on Commander Spellbook; 0 printings in Commander precons.");

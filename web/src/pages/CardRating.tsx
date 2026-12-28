@@ -7,14 +7,14 @@ import type { RatingDetail, RatingMark as Mark } from "../api";
 import { HelpPopover } from "../components/HelpPopover";
 import { RatingCredit, RatingMark } from "../components/RatingMark";
 
-const pct = (p: number) => (p >= 0.1 ? `${Math.round(p * 100)}%` : p >= 0.01 ? `${(p * 100).toFixed(1)}%` : "under 1%");
+const pct = (p: number) => (p >= 0.1 ? `about ${Math.round(p * 100)}%` : p >= 0.01 ? `about ${(p * 100).toFixed(1)}%` : "under 1%");
 
 /** This card's inputs, as the "?" lists them. */
 export function ratingInputs(d: RatingDetail): string[] {
   const out: string[] = [];
   if (d.play_share != null && d.read_rank != null) {
     const read = d.status === "new" && d.edhrec_rank != null ? `its EDHREC rank #${count(d.edhrec_rank)}, read for its age as #${count(d.read_rank)}` : `EDHREC rank #${count(d.read_rank)}`;
-    out.push(`Played in about ${pct(d.play_share)} of the decks that can run it, from ${read}.`);
+    out.push(`Played in ${pct(d.play_share)} of the decks that can run it, from ${read}.`);
   }
   if (d.status !== "prerelease") {
     out.push(d.price_usd != null ? `Price read: ${usd(d.price_usd)}, its cheapest paper printing's market price on ${shortDate(d.price_date) ?? "an unknown date"} (TCGplayer, through Scryfall).` : "No market price recorded, so it's read as $0.50.");
