@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import type { Card, CardDetail, CollectionItem, Printing } from "../api";
-import { addPrinting, CardView, onWishList } from "./CardView";
+import { addPrinting, CardView, cheapest, onWishList } from "./CardView";
 
 const oracleId = "o-birds";
 const card: Card = {
@@ -93,6 +93,31 @@ describe("a card's printings", () => {
     const html = view([out, printing({ scryfall_id: "p-cmm", set_name: "Commander Masters", collector_number: "455" })]);
     expect(html).toContain("Add to collection adds Ravnica Remastered #133, not filed. Pick another printing below.");
     expect(html).toContain(">Add to wish list</button>");
+  });
+
+  // Issue #344: City of Traitors showed a World Championship copy's $51.93, and offered to add one.
+  it("takes neither its price nor the copy it adds from a printing no format allows", () => {
+    const exodus = printing({ scryfall_id: "p-exo", set_name: "Exodus", collector_number: "143", set_type: "expansion", border_color: "black", finishes: ["nonfoil"], usd: 556.89, usd_foil: null });
+    const champs = printing({ scryfall_id: "p-wc99", set_name: "World Championship Decks 1999", collector_number: "kb143a", set_type: "memorabilia", border_color: "gold", finishes: ["nonfoil"], usd: 51.93, usd_foil: null });
+    const gold = printing({ scryfall_id: "p-gold", set_name: "A gold-bordered promo", set_type: "promo", border_color: "gold", finishes: ["nonfoil"], usd: 40, usd_foil: null });
+    const online = printing({ scryfall_id: "p-vma", set_name: "Vintage Masters", set_type: "masters", border_color: "black", digital: true, usd: null, usd_foil: null });
+    const all = [online, gold, champs, exodus];
+    expect(cheapest(all)).toMatchObject({ p: { scryfall_id: "p-exo" }, value: 556.89 });
+    expect(addPrinting(all, "p-vma")?.scryfall_id).toBe("p-exo");
+    const html = view(all);
+    expect(html).toContain("$556.89</b>");
+    expect(html).toContain("Add to collection adds Exodus #143, not filed.");
+    // The other copies stay in the list of printings, at their own prices.
+    expect(html).toContain("$51.93");
+
+    // The real printing has no price: none is said, and it is still the copy added.
+    const unpriced = [online, champs, { ...exodus, usd: null }];
+    expect(cheapest(unpriced)).toBeNull();
+    expect(addPrinting(unpriced, "p-vma")?.scryfall_id).toBe("p-exo");
+    expect(view(unpriced)).toContain("No printing you can play has a market price on");
+    // A card printed only as memorabilia keeps its own price.
+    expect(cheapest([champs])?.value).toBe(51.93);
+    expect(addPrinting([champs], "p-wc99")?.scryfall_id).toBe("p-wc99");
   });
 
   it("says a card is on the wish list already instead of offering to add it again", () => {

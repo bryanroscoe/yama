@@ -10,6 +10,7 @@
 //! id lists bound as JSON arrays (`json_each`).
 
 use super::model;
+use crate::cards::search::REAL_CARD_SQL;
 use crate::error::AppResult;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -278,23 +279,17 @@ pub(crate) struct MarketRow {
 /// pose as today's market. `cur` is materialized once from the id list; inlined twice, SQLite
 /// scanned every printing for `fresh` (1.3 s on the real card data, 0.2 s this way).
 ///
-/// Only real, tournament-legal paper copies count, as in commander-decks' benchmarks (Counterspell
-/// is $2.15 for FDC #61 there, not $1.34 for a gold-bordered World Championship Decks copy). The
-/// printings table has no border, oversized or set-type column, so the sets that aren't real cards
-/// are listed here: World Championship Decks and Pro Tour Collector Set (gold borders), Collectors'
-/// Edition and Intl. Collectors' Edition (square corners), 30th Anniversary Edition, and the
-/// oversized sets (by name, plus the Legacy and Vintage Championship cards). Planes, schemes and
-/// Vanguard cards have their own oracle ids, so they never share a market with a real card.
+/// Only real, tournament-legal paper copies count ([`REAL_CARD_SQL`]), as in commander-decks'
+/// benchmarks (Counterspell is $2.15 for FDC #61 there, not $1.34 for a gold-bordered World
+/// Championship Decks copy). Planes, schemes and Vanguard cards have their own oracle ids, so they
+/// never share a market with a real card.
 pub(crate) async fn cheapest_markets(pool: &SqlitePool, ids_json: &str) -> AppResult<Vec<MarketRow>> {
-    Ok(sqlx::query_as(
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "WITH ids AS (SELECT DISTINCT value AS oracle_id FROM json_each(?1)),
          cur AS MATERIALIZED (
            SELECT p.oracle_id, p.scryfall_id, p.set_code, p.collector_number, p.set_name, ps.date, ps.usd
            FROM ids
-           JOIN printings p ON p.oracle_id = ids.oracle_id
-            AND p.set_code NOT IN ('wc97', 'wc98', 'wc99', 'wc00', 'wc01', 'wc02', 'wc03', 'wc04', 'ptc',
-                                   'ced', 'cei', '30a', 'olgc', 'ovnt')
-            AND p.set_name NOT LIKE '%Oversized%' AND p.set_name NOT LIKE '%Display Commanders%'
+           JOIN printings p ON p.oracle_id = ids.oracle_id AND {REAL_CARD_SQL}
            JOIN price_latest ps ON ps.scryfall_id = p.scryfall_id
          ),
          fresh AS (SELECT oracle_id, MAX(date) AS newest FROM cur GROUP BY oracle_id),
@@ -303,8 +298,8 @@ pub(crate) async fn cheapest_markets(pool: &SqlitePool, ids_json: &str) -> AppRe
            FROM cur JOIN fresh ON fresh.oracle_id = cur.oracle_id
            WHERE cur.usd IS NOT NULL AND cur.date >= date(fresh.newest, '-3 days')
          )
-         SELECT oracle_id, scryfall_id, set_code, collector_number, set_name, date, usd FROM ranked WHERE rn = 1",
-    )
+         SELECT oracle_id, scryfall_id, set_code, collector_number, set_name, date, usd FROM ranked WHERE rn = 1"
+    )))
     .bind(ids_json)
     .fetch_all(pool)
     .await?)

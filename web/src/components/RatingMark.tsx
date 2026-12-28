@@ -130,9 +130,10 @@ export function RatingMark({
 
 /**
  * Where the rating comes from, beside it wherever its reason is shown (the plan: credit
- * Scryfall and Commander Spellbook with a link, as the combo pages do).
+ * Scryfall and Commander Spellbook with a link, as the combo pages do). `why` is that reason: one
+ * that says Card Kingdom is buying the card credits where the offer was read.
  */
-export function RatingCredit({ className }: { className?: string }) {
+export function RatingCredit({ why, className }: { why?: string; className?: string }) {
   return (
     <span className={["rating-credit", className].filter(Boolean).join(" ")}>
       Yama's rating, from{" "}
@@ -144,6 +145,16 @@ export function RatingCredit({ className }: { className?: string }) {
         Commander Spellbook
       </a>
       's combos and the <a href="/commanders">commander records</a>.
+      {why?.includes("Card Kingdom") && (
+        <>
+          {" "}
+          Card Kingdom's buylist, through{" "}
+          <a href="https://mtgjson.com" target="_blank" rel="noreferrer">
+            MTGJSON
+          </a>
+          , isn't part of it.
+        </>
+      )}
     </span>
   );
 }
