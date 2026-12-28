@@ -205,6 +205,9 @@ export function encodeBmp(g: Gray): Uint8Array {
   return buf;
 }
 
+/** The quad turned half round: its top-left is the far corner. */
+export const halfTurn = (q: Quad): Quad => [q[2], q[3], q[0], q[1]];
+
 /** The axis-aligned quad of a rectangle, in printed order. */
 export function rectQuad(x: number, y: number, w: number, h: number): Quad {
   return [

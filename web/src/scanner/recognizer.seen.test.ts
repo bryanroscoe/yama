@@ -139,3 +139,32 @@ describe("the card finder alone, for the placement gate", () => {
     expect(result.matches[0]?.name).toBe("Sol Ring");
   });
 });
+
+describe("the card found again in another picture of it (refind.ts)", () => {
+  it("looks once, about where it was, and leaves the card being tracked alone", async () => {
+    const log: string[] = [];
+    const r = await createRecognizer(fakeOrt(log), graphs, constants, arts);
+    const front = frameWith(drawFront({ frame: [40, 110, 170], box: [200, 220, 235], art: [[30, 60, 120], [220, 230, 240]] }, AT.w, AT.h));
+    await r.locate(front);
+    log.length = 0;
+    // A window about (300, 420), its side a 200 px card's: the stand-in finder's quad there.
+    const was: Quad = [[200, 280], [400, 280], [400, 560], [200, 560]];
+    const side = (200 * constants.card_aspect) / constants.refine_fill;
+    const found = await r.refind({ width: 600, height: 840, data: new Uint8ClampedArray(600 * 840 * 4) }, was);
+    expect(log).toEqual(["detect"]);
+    expect(found?.[0]?.[0]).toBeCloseTo(300 + ((78 - 128) * side) / 256, 3);
+    expect(found?.[2]?.[1]).toBeCloseTo(420 + ((198 - 128) * side) / 256, 3);
+    // The next frame is one pass at the tracked card's window, as for a recognizer never asked.
+    log.length = 0;
+    const next = await r.locate(front);
+    expect(log).toEqual(["detect"]);
+    const unasked = await createRecognizer(fakeOrt([]), graphs, constants, arts);
+    await unasked.locate(front);
+    expect(next.quad).toEqual((await unasked.locate(front)).quad);
+  });
+
+  it("is nothing where no card is seen", async () => {
+    const r = await createRecognizer(fakeOrt([], 0.4 * 4), graphs, constants, arts);
+    expect(await r.refind(frameWith(null), [[200, 160], [430, 160], [430, 480], [200, 480]])).toBeNull();
+  });
+});

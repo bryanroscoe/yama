@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Container } from "../api";
-import { addCard, addQty, checkBox, fixOps, loadBoxCheck, missingPlaces, moveOps, newBoxCheck, scannedPrintedAs, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type Row, type ScannedPrinting } from "./boxCheck";
+import { VERDICT_SHOWN_MS } from "../decks/deckCheck";
+import { addCard, addQty, checkBox, fixOps, keepsVerdict, loadBoxCheck, missingPlaces, moveOps, newBoxCheck, scannedPrintedAs, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type Row, type ScannedPrinting } from "./boxCheck";
 
 const box = (id: string, name: string, parent: string | null, kind = "box"): Container => ({ id, name, kind, copies: 0, parent_id: parent });
 const containers = [box("big", "Big box", null), box("bb", "Bulk Basic", "big"), box("red", "Bulk Red", null), box("deck", "Rohan", null, "deck")];
@@ -30,7 +31,7 @@ describe("a copy printed under another name", () => {
   it("is called what the card says in a swap", () => {
     const cards = addCard(newBoxCheck("big"), "Drivnod, Carnage Dominus", { at: 1, key: "k", printing: { scryfall_id: "driv-sld", set: "sld", number: "1900" } }).cards;
     const r = checkBox("big", true, cards, [row(driv.name, 1, "big", driv), row(kira.name, 1, "red", kira)], containers);
-    expect(verdictFor(r.lines[0]).detail).toBe("It's SLD #1900; Yama has ONE #91 here and Intendant Kira Nerys SLD #1900 in Bulk Red. Swap them below.");
+    expect(verdictFor(r.lines[0]).detail).toBe("It's SLD #1900; Yama has ONE #91 here and Intendant Kira Nerys SLD #1900 in Bulk Red.");
   });
 
   it("is named beside its own place among the copies not seen", () => {
@@ -135,10 +136,23 @@ describe("scanning a box with its printings read", () => {
     expect(r.lines[0]).toMatchObject({ ok: 0, missing: 0, unknown: 0, elsewhere: [] });
     expect(r.lines[0]!.wrong).toEqual([{ scanned: CMM, row: here }]);
     expect(r.tally).toMatchObject({ wrong: 1, ok: 0, missing: 0 });
-    expect(verdictFor(r.lines[0])).toMatchObject({ kind: "wrong", detail: "It's CMM #410; Yama has it here as C21 #263. Fix it below." });
+    expect(verdictFor(r.lines[0])).toMatchObject({ kind: "wrong", detail: "It's CMM #410; Yama has it here as C21 #263.", todo: "Fix it below." });
     expect(fixOps(r.lines[0]!.wrong, (a) => `id:${a}`)).toEqual([
       { op_id: `id:reprint:${here.id}:sol-cmm::1`, kind: "update", item_id: here.id, scryfall_id: "sol-cmm", split: 1 },
     ]);
+  });
+
+  it("says of each copy what it is, not what another copy of the name is", () => {
+    // Yama has both filed here as C21. The CMM one is scanned first, then the C21 one.
+    const line = checkBox("big", true, read(CMM, C21), [sol(1, "big", C21), sol(1, "big", C21), sol(1, "red", CMM)], containers).lines[0];
+    expect(verdictFor(line, "k0")).toMatchObject({ kind: "wrong" });
+    expect(verdictFor(line, "k1")).toMatchObject({ kind: "ok" });
+    const more = checkBox("big", true, read(CMM, C21, C21), [sol(1, "big", C21), sol(1, "red", CMM)], containers).lines[0];
+    expect(verdictFor(more, "k0")).toMatchObject({ kind: "elsewhere", detail: "Yama has it in Bulk Red.", todo: "Move it here below." });
+    expect(verdictFor(more, "k1")).toMatchObject({ kind: "ok" });
+    expect(verdictFor(more, "k2")).toMatchObject({ kind: "unknown", title: "More than Yama has" });
+    // Without a copy: the most that's wrong with any of them.
+    expect(verdictFor(more).kind).toBe("unknown");
   });
 
   it("swaps two copies filed in each other's places", () => {
@@ -149,7 +163,7 @@ describe("scanning a box with its printings read", () => {
     const w = r.lines[0]!.wrong[0]!;
     expect(w.swap).toMatchObject({ row: there, from: "Bulk Red" });
     expect(r.lines[0]!.elsewhere).toEqual([]);
-    expect(verdictFor(r.lines[0]).detail).toBe("It's CMM #410; Yama has C21 #263 here and CMM #410 in Bulk Red. Swap them below.");
+    expect(verdictFor(r.lines[0])).toMatchObject({ detail: "It's CMM #410; Yama has C21 #263 here and CMM #410 in Bulk Red.", todo: "Swap them below." });
     const ops = fixOps([w], (a) => a);
     expect(ops).toEqual([
       { op_id: `swap-in:${here.id}:sol-cmm:${there.id}:1`, kind: "update", item_id: there.id, container_id: "big", split: 1 },
@@ -257,6 +271,18 @@ describe("scanning a box with its printings read", () => {
     const d = addCard(newBoxCheck("big"), "Sol Ring", { key: "a", printing: CMM });
     expect(setPrinting(d, "a", C21).cards[0]!.printing).toEqual(C21);
     expect(setPrinting(d, "a", null).cards[0]).not.toHaveProperty("printing");
+  });
+});
+
+describe("the last card's verdict over the camera", () => {
+  it("clears by itself for a card filed here, and stays for one to put right until the next card's takes its place", () => {
+    const soon = { another: false, now: 1_000 + VERDICT_SHOWN_MS - 1 };
+    const later = { another: false, now: 1_000 + VERDICT_SHOWN_MS };
+    expect(keepsVerdict("ok", 1_000, soon)).toBe(true);
+    expect(keepsVerdict("ok", 1_000, later)).toBe(false);
+    // The scanner is on another card already.
+    expect(keepsVerdict("ok", 1_000, { ...soon, another: true })).toBe(false);
+    for (const kind of ["wrong", "elsewhere", "unknown"] as const) expect(keepsVerdict(kind, 1_000, { another: true, now: 600_000 })).toBe(true);
   });
 });
 

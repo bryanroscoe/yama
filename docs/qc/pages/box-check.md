@@ -5,8 +5,8 @@ routes:
 files:
   - web/src/pages/BoxCheckPage.tsx
   - web/src/pages/boxCheck.ts
-looked: never
-worked: never
+looked: 2026-12-27 13ce4805cab9 laptop, mobile; a stand-in account and a made-up camera in Chromium
+worked: 2026-12-27 13ce4805cab9 mobile; a stand-in account and a made-up camera in Chromium
 ---
 
 Scanning what is really in a box and sorting out what belongs elsewhere.
@@ -15,3 +15,9 @@ Scanning what is really in a box and sorting out what belongs elsewhere.
 
 - Each card lands in the right list: here, elsewhere, not in the collection, not scanned.
 - Nothing changes until it's tapped, and leaving keeps the check.
+- With Keep going on, over the camera a card filed elsewhere keeps its message until the next card's answer; one that's here clears by itself.
+
+## Look for
+
+- Over the camera a message says where the card is, never "below": there's nothing there to press.
+- Two copies of one card in different printings: each is told its own answer.

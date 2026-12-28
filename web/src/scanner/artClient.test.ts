@@ -4,6 +4,7 @@
 // when a switch fails, and starts with the default when the one chosen won't load.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadArtRecognizer, type ArtWorkerReply, type ArtWorkerRequest, type BundleInfo } from "./artClient";
+import type { Quad } from "./types";
 
 const V = "gallery-20261106T183001884398Z";
 const info: BundleInfo = {
@@ -37,6 +38,10 @@ class FakeWorker {
       if (broken.has(m.embed.url)) return reply({ type: "error", message: "Couldn't download it (404)" });
       this.embed = m.embed.url;
       reply({ type: "ready", ms: 1, arts: 3 });
+    } else if (m.type === "refind") {
+      // (A frame a pixel wide fails, one two wide never answers.)
+      if (m.width === 2) return;
+      reply(m.width === 1 ? { type: "refound", id: m.id, quad: null, error: "The model stopped" } : { type: "refound", id: m.id, quad: m.quad });
     } else if (m.type === "embed") {
       // A bigger file takes longer, so two switches can finish out of order unless they're queued.
       const after = m.embed.url.includes("embed.onnx") ? 30 : 5;
@@ -133,5 +138,20 @@ describe("the art model, switched on the fly", () => {
     await expect(load).rejects.toThrow("Stopped");
     expect(workers[0]!.terminated).toBe(true);
     await expect(loadArtRecognizer(undefined, { info, art: yamaArt, signal: stop.signal })).rejects.toThrow("Stopped");
+  });
+});
+
+describe("the card found again in its cut (refind.ts)", () => {
+  it("is asked of the art worker, and never left waiting when it fails or the scanner closes", async () => {
+    const r = (await loadArtRecognizer(undefined, { info, art: bundleArt }))!;
+    const was: Quad = [[0, 0], [4, 0], [4, 6], [0, 6]];
+    const cut = (width: number) => ({ width, height: 8, data: new Uint8ClampedArray(width * 8 * 4) });
+    await expect(r.refind!(cut(8), was)).resolves.toEqual(was);
+    expect(workers[0]!.asked.at(-1)).toMatchObject({ type: "refind", width: 8, height: 8, quad: was });
+    await expect(r.refind!(cut(1), was)).rejects.toThrow("The model stopped");
+    const waiting = expect(r.refind!(cut(2), was)).rejects.toThrow("The scanner is closed");
+    r.dispose();
+    await waiting;
+    await expect(r.refind!(cut(8), was)).rejects.toThrow("The scanner is closed");
   });
 });
