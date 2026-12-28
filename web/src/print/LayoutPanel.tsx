@@ -47,8 +47,6 @@ import {
   UPSCALE_WORDS,
   upscaleFor,
   validCustomSilhouetteFromScm,
-  type CalibrationRecord,
-  type CutRecord,
   type CardSize,
   type CutMat,
   type ImageOrder,
@@ -63,15 +61,14 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ask } from "../components/confirm";
 import { HelpPopover } from "../components/HelpPopover";
 import { canLocalMacPreview, openPdf, saveFile } from "../download";
-import { CalibrationReader } from "./CalibrationReader";
 import { ColourTest } from "./ColourTest";
-import { CutReader } from "./CutReader";
 import { MenuSeparator, MoreMenu } from "../components/MoreMenu";
 import { ActionBar, Button, CheckRow, Details, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
-import { addCalibration, addCut, defaultsKey, deleteProfile, listProfiles, profilesKey, putProfile, removeCalibration, removeCut, skipCalibration, skipCut, type Profile } from "./api";
+import { defaultsKey, deleteProfile, listProfiles, profilesKey, putProfile, type Profile } from "./api";
 import { matchingProfile, profileWords } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
 import { keepProfile, newProfileId, PROFILE_SAVE_KEY } from "./profileCache";
+import { ProfileCalibration, ProfileCutCheck } from "./ProfileReaders";
 import { cutFileName, cutTemplateDxfFile, cutTemplateStudio3File, cutTestPdf, studio3FileName } from "./render";
 import { ScmSteps } from "./ScmSteps";
 
@@ -121,7 +118,7 @@ function TabHead({ title, help }: { title: string; help?: ReactNode }) {
   );
 }
 
-function Num({ label, value, onChange, min, max, step = 0.5, unit = "mm" }: { label: string; value: number; onChange: (v: number) => void; min: number; max: number; step?: number; unit?: string }) {
+export function Num({ label, value, onChange, min, max, step = 0.5, unit = "mm" }: { label: string; value: number; onChange: (v: number) => void; min: number; max: number; step?: number; unit?: string }) {
   const [text, setText] = useState<string | null>(null);
   return (
     <Field label={`${label} (${unit})`} className="pp-num">
@@ -279,7 +276,7 @@ function ProfileForm({
 }
 
 /** What every profile says about itself, in the same order, so they compare at a glance. */
-function profileFacts(p: Profile): [string, string | null][] {
+export function profileFacts(p: Profile): [string, string | null][] {
   const s = cleanSettings(p.settings);
   const { pageW, pageH } = grid(s);
   const mm = (v: number) => Math.round(v * 10) / 10;
@@ -686,76 +683,6 @@ function CutMatAndFiles({ settings: s, set, project, slots }: { settings: PrintS
       </fieldset>
       {!g.problem && trims.length > 0 && !cutScanBlocked && <ProfileCutCheck settings={s} slots={slots} onApply={(next) => set((x) => ({ ...x, ...next }), "cutShift")} onApplyBacks={(next) => set((x) => ({ ...x, ...next }))} />}
     </div>
-  );
-}
-
-/**
- * The cut test sheet's reader with the cut log of the profile this project uses (the one it last
- * applied, else the default): the cutter's habits belong to the printer profile it cuts for, so the
- * log is the profile's, written straight to it, never kept in the project.
- */
-function ProfileCutCheck(props: Omit<Parameters<typeof CutReader>[0], "log" | "logPending" | "logBusy" | "onRecord" | "onSkip" | "onRemove">) {
-  const qc = useQueryClient();
-  const q = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
-  const profiles = q.data?.profiles ?? [];
-  const profile = profiles.find((p) => p.id === props.settings.profileId) ?? profiles.find((p) => p.default) ?? null;
-  const saved = (p: Profile) => qc.setQueryData<{ profiles: Profile[]; max: number }>(profilesKey, (old) => old && { ...old, profiles: old.profiles.map((x) => (x.id === p.id ? p : x)) });
-  // Each change is to one sheet, by id, so none overwrites a sheet added meanwhile.
-  const add = useMutation({ mutationFn: (r: CutRecord) => addCut(profile!.id, r), onSuccess: saved });
-  const skip = useMutation({ mutationFn: ({ id, on }: { id: string; on: boolean }) => skipCut(profile!.id, id, on), onSuccess: saved });
-  const remove = useMutation({ mutationFn: (id: string) => removeCut(profile!.id, id), onSuccess: saved });
-  const error = q.error ?? add.error ?? skip.error ?? remove.error;
-  return (
-    <>
-      <CutReader
-        {...props}
-        log={q.data ? (profile ? { profile: profile.name, paper: profile.paper, records: cleanCutLog(profile.cut_log) } : null) : undefined}
-        // Loading, or failed to load (its error shows below): a sheet waits rather than going unlogged.
-        logPending={!q.data}
-        logBusy={add.isPending || skip.isPending || remove.isPending}
-        onRecord={(r) => add.mutateAsync(r)}
-        onSkip={(id, on) => skip.mutate({ id, on })}
-        onRemove={(id) => remove.mutate(id)}
-        newId={newProfileId}
-      />
-      {!!error && <ErrorText error={error} small />}
-    </>
-  );
-}
-
-/**
- * The calibration reader with the log of the profile this project uses (the one it last applied,
- * else the default): calibration belongs to the printer, so the log is the profile's, written
- * straight to it, never kept in the project.
- */
-function ProfileCalibration({ settings: s, ...rest }: Omit<Parameters<typeof CalibrationReader>[0], "log" | "logPending" | "logBusy" | "onRecord" | "onSkip" | "onRemove">) {
-  const qc = useQueryClient();
-  const q = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
-  const profiles = q.data?.profiles ?? [];
-  const profile = profiles.find((p) => p.id === s.profileId) ?? profiles.find((p) => p.default) ?? null;
-  const saved = (p: Profile) => qc.setQueryData<{ profiles: Profile[]; max: number }>(profilesKey, (old) => old && { ...old, profiles: old.profiles.map((x) => (x.id === p.id ? p : x)) });
-  // Each change is to one sheet, by id, so none overwrites a sheet added meanwhile.
-  const add = useMutation({ mutationFn: (r: CalibrationRecord) => addCalibration(profile!.id, r), onSuccess: saved });
-  const skip = useMutation({ mutationFn: ({ id, on }: { id: string; on: boolean }) => skipCalibration(profile!.id, id, on), onSuccess: saved });
-  const remove = useMutation({ mutationFn: (id: string) => removeCalibration(profile!.id, id), onSuccess: saved });
-  const error = q.error ?? add.error ?? skip.error ?? remove.error;
-  return (
-    <>
-      <CalibrationReader
-        settings={s}
-        {...rest}
-        profile={profileWords(s, q.data?.profiles)}
-        log={q.data ? (profile ? { profile: profile.name, paper: profile.paper, records: cleanCalibrationLog(profile.calibration_log) } : null) : undefined}
-        // Loading, or failed to load (its error shows below): a sheet waits rather than going unlogged.
-        logPending={!q.data}
-        logBusy={add.isPending || skip.isPending || remove.isPending}
-        onRecord={(r) => add.mutateAsync(r)}
-        onSkip={(id, on) => skip.mutate({ id, on })}
-        onRemove={(id) => remove.mutate(id)}
-        newId={newProfileId}
-      />
-      {!!error && <ErrorText error={error} small />}
-    </>
   );
 }
 

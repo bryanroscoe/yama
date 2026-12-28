@@ -103,7 +103,7 @@ describe("the tabs", () => {
         "/decks/checklists",
         "/decks/checklists/abc",
       ],
-      print: ["/print", "/print/new", "/print/abc", "/print/log", "/print/custom", "/print/custom/new", "/print/custom/abc", "/print/s/tok"],
+      print: ["/print", "/print/new", "/print/abc", "/print/log", "/print/calibrate", "/print/custom", "/print/custom/new", "/print/custom/abc", "/print/s/tok"],
       simulations: [
         "/lab/try",
         "/lab/compare",
@@ -143,7 +143,7 @@ describe("the tabs", () => {
     expect(labels("play", account)).toEqual(["Life counter", "Tabletop", "Play online", "Watch", "Game history"]);
     expect(labels("play", owner)).toEqual(["Life counter", "Tabletop", "Play online", "Watch", "Game history"]);
     expect(labels("plans", account)).toEqual(["All plans", "Get the cards", "Swap cards", "Checklists"]);
-    expect(labels("print", account)).toEqual(["Projects", "Custom cards", "Print log"]);
+    expect(labels("print", account)).toEqual(["Projects", "Custom cards", "Calibrate", "Print log"]);
     expect(labels("simulations", account)).toEqual(["Lab runs", "Try a change", "Compare decks"]);
     expect(labels("simulations", owner)).toEqual(["Lab runs", "Try a change", "Compare decks", "Datasets"]);
     // Mythic Tools is listed only where the server can read Mythic Tools, and with Advanced on.
@@ -261,7 +261,7 @@ describe("the strip of a tab's pages", () => {
 
   it("lists a laptop only its own tab's pages", () => {
     expect(links(strip("/decks/plans"))).toEqual(["/decks/plans", "/decks/plans/get", "/decks/builds", "/decks/checklists"]);
-    expect(links(strip("/print/abc"))).toEqual(["/print", "/print/custom", "/print/log"]);
+    expect(links(strip("/print/abc"))).toEqual(["/print", "/print/custom", "/print/calibrate", "/print/log"]);
     expect(current(strip("/print/abc"))).toEqual(["/print"]);
     expect(links(strip("/group", { id: "u1", advanced: true }, [], true))).toEqual(["/group", "/group/mythic"]);
     expect(strip("/group", { id: "u1", advanced: false }, [], true)).toBe("");

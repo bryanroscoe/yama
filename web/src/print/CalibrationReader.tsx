@@ -35,6 +35,7 @@ import { useRef, useState } from "react";
 import { ActionBar, Button, CheckRow, Details, Field, StatusPill } from "../components/ui";
 import { canLocalMacPreview, openPdf, saveFile } from "../download";
 import { calibrationPdf, cutFileName, cutTemplateDxfFile, cutTemplateStudio3File, studio3FileName, type ProfileWords } from "./render";
+import { Fold } from "./Fold";
 import { rememberCutFile } from "./sheetMade";
 
 const EDGE_WORDS: Record<CalibrationEdge, string> = { top: "Top", bottom: "Bottom", left: "Left side", right: "Right side" };
@@ -54,6 +55,55 @@ const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1)
 const WORKING = "Every scale reads about 0: the corrections work. Any change below is within what the sheet can read, so it is optional.";
 const WORKS = { spread: CALIBRATION_MISFIT, turn: 0.05, shift: 0.15 };
 
+/** The calibration sheet itself: its PDF, its cut file, and whether its backs print corrected. */
+export function CalibrationSheet({ settings: s, onToggle, profile, primary = false }: { settings: PrintSettings; onToggle: (corrected: boolean) => void; profile?: ProfileWords; /** The page's main button. */ primary?: boolean }) {
+  const g = grid(calibrationSheetSettings(s));
+  const scales = calibrationScales(s, g);
+  // The sheet has every card's place, so its cut file does too: the project's own cuts only the places its cards fill.
+  const cutSlots = cutSlotsFor(s);
+  const { pageW, pageH, trims } = sheetTrims(s, cutSlots);
+  const studio = !studio3Problem(s) && !cutBorderProblem(pageW, pageH, cutTrims(trims, s), s);
+  const corrected = s.calibrationCorrected;
+  return (
+    <>
+      <ActionBar>
+        <Button size="small" variant={primary ? "primary" : undefined} disabled={!!g.backProblem || !scales.length} onClick={() => void saveFile(calibrationPdf(s, profile), "Calibration sheet.pdf")}>
+          Calibration sheet (PDF)
+        </Button>
+        <Button size="small" variant="outline" disabled={!!g.backProblem || !scales.length} onClick={() => void openPdf(calibrationPdf(s, profile), "Calibration sheet.pdf")}>
+          {canLocalMacPreview() ? "Open in Preview" : "Open"}
+        </Button>
+        {s.registration !== "none" && (
+          <Button
+            size="small"
+            variant="outline"
+            disabled={!!g.backProblem || !trims.length}
+            onClick={() => {
+              rememberCutFile(s);
+              void (studio
+                ? saveFile(cutTemplateStudio3File(s, undefined, cutSlots), studio3FileName("Calibration sheet", s))
+                : saveFile(cutTemplateDxfFile(s, undefined, cutSlots), cutFileName("Calibration sheet", s, "dxf")));
+            }}
+          >
+            Its cut file ({studio ? ".studio3" : "DXF"})
+          </Button>
+        )}
+      </ActionBar>
+      <CheckRow
+        checked={corrected}
+        onChange={(e) => onToggle(e.target.checked)}
+        hint={`${
+          corrected
+            ? "On: its backs print with Turn the backs, Backs right and Backs down, so a working fix reads 0 on every scale."
+            : "Off: its backs print raw, as if those were all 0, to measure the printer from scratch."
+        } The sheet's label says which it was.`}
+      >
+        Print the calibration sheet with these corrections
+      </CheckRow>
+    </>
+  );
+}
+
 export function CalibrationReader({
   settings: s,
   onToggle,
@@ -66,6 +116,7 @@ export function CalibrationReader({
   onRemove,
   newId = () => crypto.randomUUID().replace(/-/g, ""),
   profile,
+  ownPage = false,
 }: {
   settings: PrintSettings;
   onToggle: (corrected: boolean) => void;
@@ -85,14 +136,12 @@ export function CalibrationReader({
   newId?: () => string;
   /** The profile the sheet's settings line names (profileWords). */
   profile?: ProfileWords;
+  /** On the Calibrate page: the sheet is made in a step of its own, and the boxes are the page rather than a fold. */
+  ownPage?: boolean;
 }) {
   // The sheet as printed: with the back corrections, or raw.
   const g = grid(calibrationSheetSettings(s));
   const scales = calibrationScales(s, g);
-  // The sheet has every card's place, so its cut file does too: the project's own cuts only the places its cards fill.
-  const cutSlots = cutSlotsFor(s);
-  const { pageW, pageH, trims } = sheetTrims(s, cutSlots);
-  const studio = !studio3Problem(s) && !cutBorderProblem(pageW, pageH, cutTrims(trims, s), s);
   const corrected = s.calibrationCorrected;
   // Readings belong to the sheet they were read off: this page, these cards, these back settings.
   // Any change to those (a number typed in, an undo, a profile, another card size) clears them, so
@@ -171,40 +220,16 @@ export function CalibrationReader({
 
   return (
     <div className="pp-gauges">
-      <ActionBar>
-        <Button size="small" disabled={!!g.backProblem || !scales.length} onClick={() => void saveFile(calibrationPdf(s, profile), "Calibration sheet.pdf")}>
-          Calibration sheet (PDF)
-        </Button>
-        <Button size="small" variant="outline" disabled={!!g.backProblem || !scales.length} onClick={() => void openPdf(calibrationPdf(s, profile), "Calibration sheet.pdf")}>
-          {canLocalMacPreview() ? "Open in Preview" : "Open"}
-        </Button>
-        {s.registration !== "none" && (
-          <Button
-            size="small"
-            variant="outline"
-            disabled={!!g.backProblem || !trims.length}
-            onClick={() => {
-              rememberCutFile(s);
-              void (studio
-                ? saveFile(cutTemplateStudio3File(s, undefined, cutSlots), studio3FileName("Calibration sheet", s))
-                : saveFile(cutTemplateDxfFile(s, undefined, cutSlots), cutFileName("Calibration sheet", s, "dxf")));
-            }}
-          >
-            Its cut file ({studio ? ".studio3" : "DXF"})
-          </Button>
-        )}
-      </ActionBar>
-      <CheckRow
-        checked={corrected}
-        onChange={(e) => onToggle(e.target.checked)}
-        hint={`${
-          corrected
-            ? "On: its backs print with Turn the backs, Backs right and Backs down, so a working fix reads 0 on every scale."
-            : "Off: its backs print raw, as if those were all 0, to measure the printer from scratch."
-        } The sheet's label says which it was.`}
-      >
-        Print the calibration sheet with these corrections
-      </CheckRow>
+      {!ownPage && (
+        <>
+          <CalibrationSheet settings={s} onToggle={onToggle} profile={profile} />
+          <p className="small dim">
+            Two low-ink pages. Test feed direction on plain paper first, then calibrate on the <b>same card stock</b> you print cards on (plain paper and heavy stock can feed in
+            opposite vertical directions on rear-fed printers). Print page 1, then page 2 on its other side, and hold it against a window, bright lamp or phone flashlight with the
+            back's writing upright. {s.registration === "none" ? "It has a scale across every card's edges too, front and back: cut it to see where your cuts land." : "It has the Silhouette marks and a scale across every card's edges, front and back: after reading it against the light, cut it with its cut file (every card's place, however few your project fills) and type where the cut crossed them in Cutter, Read the cut test sheet."}
+          </p>
+        </>
+      )}
       {fedAnotherWay && (
         <>
           <p className="small pp-layout-warn">
@@ -217,13 +242,8 @@ export function CalibrationReader({
           </ActionBar>
         </>
       )}
-      <p className="small dim">
-        Two low-ink pages. Test feed direction on plain paper first, then calibrate on the <b>same card stock</b> you print cards on (plain paper and heavy stock can feed in
-        opposite vertical directions on rear-fed printers). Print page 1, then page 2 on its other side, and hold it against a window, bright lamp or phone flashlight with the
-        back's writing upright. {s.registration === "none" ? "It has a scale across every card's edges too, front and back: cut it to see where your cuts land." : "It has the Silhouette marks and a scale across every card's edges, front and back: after reading it against the light, cut it with its cut file (every card's place, however few your project fills) and type where the cut crossed them in Cutter, Read the cut test sheet."}
-      </p>
       {scales.length > 0 && (
-        <Details label="Type the calibration readings">
+        <Fold label="Type the calibration readings" open={ownPage}>
           <p className="small dim">
             For each card, by the number printed on it, type where the line crosses each scale: R or L and the mm on its top and bottom scales, D or U on its sides, like R 0.5 or
             U 0.3 (0 on the blue line, or a signed number: plus is R or D). Leave a box empty if you can't read it. Read {sheetWords}. Yama works out one
@@ -356,7 +376,7 @@ export function CalibrationReader({
               <StatusPill tone="warn">Check</StatusPill> The last sheet wasn't added to the log: a reading is further off than a calibration sheet can measure, so it was misread.
             </p>
           )}
-        </Details>
+        </Fold>
       )}
       {log && records.length > 0 && (
         <Details label={`Calibration log (${records.length})`}>

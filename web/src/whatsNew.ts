@@ -15,6 +15,16 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-28-calibrate-page",
+    date: "2026-12-28",
+    title: "Calibrate your printer without opening a project",
+    items: [
+      "Print now has a Calibrate page. Pick a print profile, print its sheet, then type what you read against a light and after cutting.",
+      "The numbers are saved in the profile. A project you already made keeps its own until you press Reset to profile in its Layout.",
+    ],
+    link: { to: "/print/calibrate", label: "Calibrate" },
+  },
+  {
     id: "2026-12-28-similar-cards",
     date: "2026-12-28",
     title: "Find the cards you own that do the same job",

@@ -129,6 +129,7 @@ const NewPrintProject = print.page("NewPrintProject");
 const PrintBuilder = print.page("PrintBuilder");
 const SharedPrint = print.page("SharedPrint");
 const PrintLog = print.page("PrintLog");
+const Calibrate = print.page("Calibrate");
 const CustomCards = print.page("CustomCards");
 const CustomCardPage = print.page("CustomCardPage");
 const GameDetailPage = gameDetail.page("GameDetailPage");
@@ -386,6 +387,7 @@ export function App() {
           <Route path="print" element={<Paged page={PrintProjects} title="Print proxies" />} />
           <Route path="print/new" element={<Paged page={NewPrintProject} title="Print proxies" />} />
           <Route path="print/log" element={<Paged page={PrintLog} title="Print log" />} />
+          <Route path="print/calibrate" element={<Paged page={Calibrate} title="Calibrate" />} />
           <Route path="print/custom" element={<Paged page={CustomCards} title="Custom cards" />} />
           <Route path="print/custom/new" element={<Paged page={CustomCardPage} title="New custom card" kind="detail" />} />
           <Route path="print/custom/:id" element={<Paged page={CustomCardPage} title="Custom card" kind="detail" />} />

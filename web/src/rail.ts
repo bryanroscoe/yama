@@ -71,11 +71,11 @@ export function chooseRail(rail: Rail) {
 
 /**
  * Pages that work like a design tool and want the whole window: no column cap, and the rail
- * slim until someone chooses. For now the print builder (`/print/<id>`; "new", "log" and "custom" are
+ * slim until someone chooses. For now the print builder (`/print/<id>`; "new", "log", "custom" and "calibrate" are
  * pages of their own, and a shared project at `/print/s/<token>` is for reading).
  */
 export function isWorkspace(pathname: string): boolean {
-  return /^\/print\/(?!(?:new|log|custom)\/?$)[^/]+\/?$/.test(pathname);
+  return /^\/print\/(?!(?:new|log|custom|calibrate)\/?$)[^/]+\/?$/.test(pathname);
 }
 
 /** The rail on the page at `pathname`: the device's choice, else slim on a workspace and full elsewhere. */

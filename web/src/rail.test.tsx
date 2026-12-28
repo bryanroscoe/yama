@@ -186,7 +186,7 @@ describe("the laptop rail", () => {
     await act(async () => new Promise((r) => setTimeout(r, 0)));
     expect(host.querySelector(".nav-heading")?.textContent).toBe("Workshop");
     expect(tabs().map((a) => a.textContent)).toEqual(["Play", "Decks", "Cards", "Scan", "Collection", "Playgroup", "Plans", "Print", "Simulations"]);
-    expect([...host.querySelectorAll(".nav-pages a")].map((a) => a.textContent)).toEqual(["Projects", "Custom cards", "Print log"]);
+    expect([...host.querySelectorAll(".nav-pages a")].map((a) => a.textContent)).toEqual(["Projects", "Custom cards", "Calibrate", "Print log"]);
     expect(host.querySelector(".tab-sections.for-laptop")?.className).toContain("in-rail");
   });
 
@@ -245,7 +245,7 @@ describe("which pages are workspaces", () => {
   it("is a print project, not the list, a new one, the log or a shared one", () => {
     expect(isWorkspace("/print/p1")).toBe(true);
     expect(isWorkspace("/print/p1/")).toBe(true);
-    for (const path of ["/print", "/print/new", "/print/log", "/print/custom", "/print/custom/", "/print/custom/new", "/print/s/tok", "/decks", "/", "/decks/print"]) expect(isWorkspace(path)).toBe(false);
+    for (const path of ["/print", "/print/new", "/print/log", "/print/calibrate", "/print/custom", "/print/custom/", "/print/custom/new", "/print/s/tok", "/decks", "/", "/decks/print"]) expect(isWorkspace(path)).toBe(false);
   });
 
   it("decides the rail only while nobody has chosen", () => {

@@ -40,6 +40,7 @@ import {
 import { fmtDateTime } from "@yama/core";
 import { useEffect, useRef, useState } from "react";
 import { ActionBar, Button, Details, Field, StatusPill } from "../components/ui";
+import { Fold } from "./Fold";
 import { lastSheet, madeWith, onSheetMade, type SheetMade } from "./sheetMade";
 
 const EDGE_WORDS: Record<CutTestScale["edge"], string> = { top: "Top", bottom: "Bottom", left: "Left side", right: "Right side" };
@@ -121,6 +122,7 @@ export function CutReader({
   onSkip,
   onRemove,
   newId = () => crypto.randomUUID().replace(/-/g, ""),
+  ownPage = false,
 }: {
   settings: PrintSettings;
   /** The slots the cut test sheet prints (cutSlotsFor), so the card numbers match the sheet. */
@@ -138,8 +140,10 @@ export function CutReader({
   onSkip?: (id: string, skip: boolean) => void;
   onRemove?: (id: string) => void;
   newId?: () => string;
+  /** On the Calibrate page: starts on the calibration sheet, and the boxes are the page rather than a fold. */
+  ownPage?: boolean;
 }) {
-  const [sheet, setSheet] = useState<Sheet>("cut");
+  const [sheet, setSheet] = useState<Sheet>(ownPage ? "calibration" : "cut");
   // What the calibration sheet was printed with: typed off its label, else the last one made in this browser, else the settings now.
   const [madeText, setMadeText] = useState<Partial<Record<keyof SheetMade, string>>>({});
   // Kept as they were when the sheet was picked: using its readings changes the settings, and must not change what it was printed with.
@@ -279,7 +283,7 @@ export function CutReader({
 
   if (!scales.length) return null;
   return (
-    <Details label="Read the cut test sheet">
+    <Fold label="Read the cut test sheet" open={ownPage}>
       <Field label="Sheet you printed">
         <select
           value={sheet}
@@ -294,7 +298,7 @@ export function CutReader({
         </select>
       </Field>
       {sheet === "calibration" && (
-        <fieldset className="pp-gauge-card">
+        <fieldset className="pp-gauge-card is-wide">
           <legend>Printed and cut with</legend>
           <p className="small dim">
             Check these: the backs' turn and move are on the back's label (0 if it says raw), and Landed right and down are in the name of the cut file you cut it with, after R and D
@@ -334,7 +338,7 @@ export function CutReader({
         </p>
       )}
       {gauges.length > 0 && (
-        <fieldset className="pp-gauge-card">
+        <fieldset className="pp-gauge-card is-wide">
           <legend>Before cutting: edge gauges</legend>
           <p className="small dim">The gap from the paper's edge to each blue line, in mm (4 if the print sits right).</p>
           <div className="pp-pair">
@@ -514,7 +518,7 @@ export function CutReader({
           )}
           {sheet === "calibration" && reading.next.cutShiftX === project.cutShiftX && reading.next.cutShiftY === project.cutShiftY && (!backFix || (backFix.next.backRotate === project.backRotate && backFix.next.backOffsetX === project.backOffsetX && backFix.next.backOffsetY === project.backOffsetY)) && (
             <p className="small">
-              <StatusPill tone="good">Set</StatusPill> This project has these numbers.
+              <StatusPill tone="good">Set</StatusPill> {ownPage ? "The profile" : "This project"} has these numbers.
             </p>
           )}
           <ActionBar>
@@ -640,7 +644,7 @@ export function CutReader({
           )}
         </Details>
       )}
-    </Details>
+    </Fold>
   );
 }
 

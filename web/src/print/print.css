@@ -28,7 +28,7 @@
   margin-top: var(--s-3);
 }
 
-/* Custom cards and Print log: buttons on a phone; a laptop's rail or strip has both. */
+/* Custom cards, Calibrate and Print log: buttons on a phone; a laptop's rail or strip has them. */
 @media (min-width: 900px) {
   .button.pp-phone-link {
     display: none;
@@ -671,6 +671,73 @@ button.pp-zoom-button.quiet.is-small {
   padding: var(--s-1) var(--s-2) var(--s-2);
   margin: 0;
   min-width: 0;
+}
+
+/* The Calibrate page (Calibrate.tsx): a step at a time, the profile's numbers beside it on a laptop. */
+.pp-calibrate .pp-cal-profile {
+  max-width: 420px;
+}
+
+/* Short numbers: two to a row on a phone too. */
+.pp-calibrate .pp-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.pp-cal-page {
+  display: grid;
+  gap: var(--s-4);
+  align-items: start;
+  margin-top: var(--s-3);
+}
+
+.pp-cal-steps,
+.pp-cal-step {
+  display: grid;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+.pp-cal-step[hidden] {
+  display: none;
+}
+
+.pp-cal-step p,
+.pp-cal-step ol,
+.pp-cal-step dl,
+.pp-cal-numbers p,
+.pp-cal-numbers h2 {
+  margin: 0;
+}
+
+.pp-cal-numbers {
+  display: grid;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  background: var(--surface);
+}
+
+.pp-cal-numbers h2 {
+  font-size: var(--t-18);
+}
+
+/* Every card's boxes side by side; words, results and the sheet's own fields across. */
+.pp-cal-boxes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+  gap: var(--s-2);
+}
+
+.pp-cal-boxes > :not(.pp-gauge-card),
+.pp-cal-boxes > .is-wide {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 900px) {
+  .pp-cal-page {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
 }
 
 .pp-gauge-result {
