@@ -15,6 +15,16 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-27-scan-box-pace",
+    date: "2026-12-27",
+    title: "Scanning a box tells you where a card goes, and waits",
+    items: [
+      "With Keep going on, a card that belongs somewhere else keeps its message over the camera until the next card's answer. Here still clears by itself.",
+      "The scanner now finds the card again in the picture it reads the set and number from, instead of looking where the card was a moment earlier.",
+    ],
+    link: { to: "/collection", label: "Open your collection" },
+  },
+  {
     id: "2026-12-27-card-kingdom-buying",
     date: "2026-12-27",
     title: "See when Card Kingdom is buying a new card",

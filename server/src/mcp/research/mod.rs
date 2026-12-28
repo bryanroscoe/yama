@@ -341,7 +341,7 @@ pub(super) const TOOLS: &[Tool] = &[
         name: "save_deck",
         aliases: &[],
         title: "Stage a complete deck list",
-        description: "Stage creating a deck or replacing one of your own decks with a complete proposed list. Nothing changes until reviewed and applied. Requires a resolvable Commander-legal 100-card list. Replacement records the current version and refuses stale application. New decks and version saves are atomic with the change record. Use this after construction, get_public_deck, or restoring a historical list.",
+        description: "Stage creating a deck or replacing one of your own decks with a complete proposed list. Nothing changes until reviewed and applied. Requires a resolvable Commander-legal 100-card list. Printings the list names (\"1 Sol Ring (CMM) 410 *F*\") are kept, one per card. Replacement records the current version and refuses stale application. New decks and version saves are atomic with the change record. Use this after construction, get_public_deck, or restoring a historical list.",
         kind: Kind::Stage,
         offer: Offer::Everyone,
         search: true,

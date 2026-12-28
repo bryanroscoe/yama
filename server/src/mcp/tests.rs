@@ -1158,7 +1158,7 @@ async fn a_staging_call_repeated_with_its_op_id_stages_once() {
     let (_, r) = send(&app, Method::POST, "/mcp", Some(&mcp), Some(rpc("tools/list", json!({})))).await;
     let with_lab = [
         "import_mythic_game", "record_print_batch", "add_wish", "assign_games_to_playgroup", "split_playgroup", "edit_deck", "delete_deck", "new_configuration", "propose_swap", "answer_review", "mark_bought", "swap_in_prints",
-        "mark_installed", "start_lab_run", "add_lab_games", "rerun_lab_run", "cancel_lab_run", "add_to_collection", "move_cards", "set_condition",
+        "mark_installed", "start_lab_run", "add_lab_games", "rerun_lab_run", "cancel_lab_run", "add_to_collection", "collect_deck", "move_cards", "set_condition",
         "update_deck", "remove_wish", "create_container", "update_container", "delete_container", "remove_from_collection", "edit_copies", "change_printing", "save_deck",
     ];
     assert_eq!(staging_names(&r), with_lab, "staging tools listed for an account with no stores or runs");
@@ -1701,7 +1701,7 @@ async fn wishes_containers_and_copies_change_only_when_applied() {
     let (err, text) = call(&app, &mcp, "edit_copies", json!({"card": "Sol Ring", "container": "Trade Binder", "qty": 1, "note": "playtest"})).await;
     assert!(err && text.contains("can't be set on only some") && text.contains("all 3 Sol Ring"), "{text}");
     let (err, text) = call(&app, &mcp, "edit_copies", json!({"card": "Sol Ring", "container": "Trade Binder", "qty": 1, "proxy": true})).await;
-    assert!(!err && text.contains("Mark 1 Sol Ring in Trade Binder: a proxy") && text.contains("the other 2 stay"), "{text}");
+    assert!(!err && text.contains("Mark 1 Sol Ring (TST #1) in Trade Binder: a proxy") && text.contains("the other 2 stay"), "{text}");
     apply(text).await;
     let copies = || async {
         sqlx::query_as::<_, (i64, bool, Option<String>, Option<f64>)>("SELECT qty, proxy, note, purchase_price FROM collection_items WHERE owner_id = ? ORDER BY proxy").bind(&a).fetch_all(&pool).await.unwrap()
@@ -1713,7 +1713,7 @@ async fn wishes_containers_and_copies_change_only_when_applied() {
     let (err, text) = call(&app, &mcp, "edit_copies", json!({"card": "Sol Ring", "container": "Trade Binder", "finish": "nonfoil"})).await;
     assert!(err && text.contains("is already nonfoil"), "{text}");
     let (err, text) = call(&app, &mcp, "edit_copies", json!({"card": "Sol Ring", "container": "Trade Binder", "note": "playtest", "price_paid": 0.25})).await;
-    assert!(!err && text.contains("Mark 3 Sol Ring in Trade Binder: note \"playtest\", paid 0.25 each"), "{text}");
+    assert!(!err && text.contains("Mark 3 Sol Ring (TST #1) in Trade Binder: note \"playtest\", paid 0.25 each"), "{text}");
     apply(text).await;
     let noted = (Some("playtest".to_string()), Some(0.25));
     assert_eq!(copies().await, [(2, false, noted.0.clone(), noted.1), (1, true, noted.0.clone(), noted.1)]);
@@ -1865,8 +1865,12 @@ async fn a_change_naming_another_accounts_rows_changes_nothing_when_applied() {
     sqlx::query("INSERT INTO containers (id, owner_id, kind, name, created_at) VALUES ('box-empty', ?, 'box', 'Empty', 't')").bind(&a).execute(&pool).await.unwrap();
     let wish = crate::plan::wants::add(&pool, &a, &crate::plan::wants::NewWant { name: "Sol Ring".into(), ..Default::default() }, "page", None).await.unwrap();
     let other = key(&app, &b_session, Some("mcp")).await;
+    let (own_deck, _) = deck(&pool, &b, "Their own").await;
     let forged = [
         ("update_deck", json!({"deck_id": deck_id, "deck": "Elf Ball", "name": "Taken", "set_bracket": true, "bracket": 5})),
+        ("update_deck", json!({"deck_id": deck_id, "deck": "Elf Ball", "set_box": true, "box_id": "box-a", "box": "Box A", "box_was": null})),
+        ("update_deck", json!({"deck_id": own_deck, "deck": "Their own", "set_box": true, "box_id": "box-a", "box": "Box A", "box_was": null})),
+        ("collect_deck", json!({"deck_id": deck_id, "deck": "Elf Ball", "same": "move", "copies": null, "plan": {}})),
         ("remove_wish", json!({"want_id": wish["id"], "name": "Sol Ring"})),
         ("remove_from_collection", json!({"name": "Sol Ring", "qty": 1, "from_id": "box-a", "from": "Box A", "rows": [{"id": "item-a", "qty": 1}]})),
         ("edit_copies", json!({"oracle_id": "o-sol", "name": "Sol Ring", "qty": 3, "container_id": "box-a", "container": "Box A", "proxy": true, "set_note": false, "set_price": false})),
@@ -1886,8 +1890,10 @@ async fn a_change_naming_another_accounts_rows_changes_nothing_when_applied() {
         let (err, text) = call(&app, &other, "apply_change", json!({"id": id})).await;
         assert!(err && text.contains("Not applied"), "{kind} was applied to another account's rows: {text}");
     }
-    let deck_now: (String, Option<i64>) = sqlx::query_as("SELECT name, bracket FROM decks WHERE id = ?").bind(&deck_id).fetch_one(&pool).await.unwrap();
-    assert_eq!(deck_now, ("Elf Ball".to_string(), None));
+    let deck_now: (String, Option<i64>, Option<String>) = sqlx::query_as("SELECT name, bracket, container_id FROM decks WHERE id = ?").bind(&deck_id).fetch_one(&pool).await.unwrap();
+    assert_eq!(deck_now, ("Elf Ball".to_string(), None, None));
+    let linked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM decks WHERE container_id IS NOT NULL").fetch_one(&pool).await.unwrap();
+    assert_eq!(linked, 0, "no deck was linked to a box");
     let copies: Vec<(i64, bool, Option<String>)> = sqlx::query_as("SELECT qty, proxy, container_id FROM collection_items WHERE owner_id = ?").bind(&a).fetch_all(&pool).await.unwrap();
     assert_eq!(copies, [(3, false, Some("box-a".to_string()))]);
     let boxes: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM containers WHERE owner_id = ?").bind(&a).fetch_one(&pool).await.unwrap();

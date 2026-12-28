@@ -77,6 +77,8 @@ export type ArtWorkerRequest =
   | { type: "locate"; id: number; width: number; height: number; buffer: ArrayBuffer; handed?: Handed }
   /** The art at corners found elsewhere (the app's own card finder): recognizer.ts, `matchAt`. */
   | { type: "match-at"; id: number; width: number; height: number; buffer: ArrayBuffer; handed: Handed; turn?: boolean; remote?: boolean }
+  /** The card's corners again, in its own full-resolution cut (refind.ts). */
+  | { type: "refind"; id: number; width: number; height: number; buffer: ArrayBuffer; quad: Quad }
   /** The answer to an `embed-request`: the embedding's rows, or why there isn't one. */
   | { type: "embed-reply"; req: number; data?: Float32Array; rows?: number; dim?: number; ms?: number; error?: string };
 
@@ -93,6 +95,7 @@ export type ArtWorkerReply =
   /** Where the card finder placed the card in an `identify` frame, sent before its art is matched. */
   | { type: "seen"; id: number; quad: Quad | null }
   | { type: "located"; id: number; located: Located; buffer: ArrayBuffer }
+  | { type: "refound"; id: number; quad: Quad | null; error?: string }
   | { type: "sampled"; id: number; cards: SpeedCard[] }
   | { type: "result"; id: number; result: Recognition; buffer: ArrayBuffer }
   /** A `match-at` with `remote` asks the page to read the art at these corners elsewhere (the app's own code). */
@@ -128,6 +131,8 @@ export interface ArtRecognizer {
    * recognizer.ts's `matchAt`. Takes `image.data`'s buffer, as identify does.
    */
   matchAt(image: RgbaImage, handed: Handed, opts?: { turn?: boolean; remote?: RemoteEmbed }): Promise<Recognition>;
+  /** The card's corners in another picture of it, near `was`, or null (recognizer.ts). Takes `image.data`'s buffer. None from fakes. */
+  refind?(image: RgbaImage, was: Quad): Promise<Quad | null>;
   /** Forget the card being tracked (between photos, say). */
   reset(opts?: { frames?: boolean }): void;
   /**
@@ -362,6 +367,7 @@ async function startRecognizer(
   const endOnStop = () => worker.terminate();
   signal?.addEventListener("abort", endOnStop, { once: true });
   const pending = new Map<number, { resolve: (r: Recognition) => void; reject: (e: Error) => void }>();
+  const refinding = new Map<number, { resolve: (q: Quad | null) => void; reject: (e: Error) => void }>();
   const locating = new Map<number, { resolve: (l: Located & { buffer: ArrayBuffer }) => void; reject: (e: Error) => void }>();
   /** Who hears where the finder placed the card in each frame being identified. */
   const seeing = new Map<number, (quad: Quad | null) => void>();
@@ -545,6 +551,13 @@ async function startRecognizer(
       locating.delete(m.id);
       return;
     }
+    if (m.type === "refound") {
+      const p = refinding.get(m.id);
+      refinding.delete(m.id);
+      if (m.error) p?.reject(new Error(m.error));
+      else p?.resolve(m.quad);
+      return;
+    }
     if (m.type === "seen") {
       seeing.get(m.id)?.(m.quad);
       return;
@@ -603,6 +616,8 @@ async function startRecognizer(
     remotes.clear();
     for (const p of locating.values()) p.reject(new Error(why));
     locating.clear();
+    for (const p of refinding.values()) p.reject(new Error(why));
+    refinding.clear();
     for (const p of pooling.values()) p(-1);
     pooling.clear();
     for (const p of embedding.values()) p(why);
@@ -792,6 +807,16 @@ async function startRecognizer(
         worker.postMessage({ type: "locate", id, width, height, buffer, ...(handed ? { handed } : {}) } satisfies ArtWorkerRequest, [buffer]);
       });
     },
+    refind(image, was) {
+      if (disposed) return Promise.reject(new Error("The scanner is closed"));
+      if (workerFailed) return Promise.reject(new Error(workerFailed));
+      const id = nextId++;
+      const buffer = image.data.buffer as ArrayBuffer;
+      return new Promise<Quad | null>((resolve, reject) => {
+        refinding.set(id, { resolve, reject });
+        worker.postMessage({ type: "refind", id, width: image.width, height: image.height, buffer, quad: was } satisfies ArtWorkerRequest, [buffer]);
+      });
+    },
     matchAt(image, handed, opts) {
       if (disposed) return Promise.reject(new Error("The scanner is closed"));
       if (workerFailed) return Promise.reject(new Error(workerFailed));
@@ -855,6 +880,8 @@ async function startRecognizer(
       remotes.clear();
       for (const p of locating.values()) p.reject(new Error("The scanner is closed"));
       locating.clear();
+      for (const p of refinding.values()) p.reject(new Error("The scanner is closed"));
+      refinding.clear();
       for (const p of pooling.values()) p(-1);
       pooling.clear();
       for (const p of embedding.values()) p("The scanner is closed");

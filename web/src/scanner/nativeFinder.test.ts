@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { drawFront } from "./eval/syntheticCards";
 import { finderKey, floatsOf, FOUND_CARD, FOUND_FAILED, FOUND_NONE, HEADER, loadNativeArt, loadNativeFinder, nativeEmbed, NATIVE_GONE, nativeFind, openNativeCamera, parseReply, toBase64, type FrameChannel, type FrameRequest, type ScannerCameraPlugin } from "./nativeCamera";
 import { NATIVE_KEY, nativeId, nativeWanted, saveNative, savedNative } from "./nativeModels";
-import { createRecognizer, halfTurn, TurnMemory, type OrtLike } from "./recognizer";
+import { halfTurn } from "./image";
+import { createRecognizer, TurnMemory, type OrtLike } from "./recognizer";
 import type { Quad, RgbaImage } from "./types";
 
 /** A binary reply, with the finder's block (ScannerCameraPlugin.answer). */

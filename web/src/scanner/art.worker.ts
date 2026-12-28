@@ -420,6 +420,9 @@ self.onmessage = (event: MessageEvent<ArtWorkerRequest>): Promise<void> => {
         if (!recognizer) throw new Error("The card recognizer isn't loaded");
         const located = await recognizer.locate({ width: m.width, height: m.height, data: new Uint8ClampedArray(m.buffer) }, m.handed);
         reply({ type: "located", id: m.id, located, buffer: m.buffer }, [m.buffer]);
+      } else if (m.type === "refind") {
+        if (!recognizer) throw new Error("The card recognizer isn't loaded");
+        reply({ type: "refound", id: m.id, quad: await recognizer.refind({ width: m.width, height: m.height, data: new Uint8ClampedArray(m.buffer) }, m.quad) });
       } else if (m.type === "identify" || m.type === "match-at") {
         if (!recognizer) throw new Error("The card recognizer isn't loaded");
         const frame = { width: m.width, height: m.height, data: new Uint8ClampedArray(m.buffer) };
@@ -452,6 +455,7 @@ self.onmessage = (event: MessageEvent<ArtWorkerRequest>): Promise<void> => {
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       if (m.type === "identify" || m.type === "match-at" || m.type === "locate") reply({ type: "failed", id: m.id, message, buffer: m.buffer }, [m.buffer]);
+      else if (m.type === "refind") reply({ type: "refound", id: m.id, quad: null, error: message });
       else if (m.type === "pool") reply({ type: "pooled", id: m.id, arts: -1 });
       else reply({ type: "error", message });
     }

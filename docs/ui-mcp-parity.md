@@ -51,17 +51,17 @@ part of it). "Gap" rows are the backlog, in rough priority order inside each are
 | Read a deck: list, bracket, legality, Game Changers, results | Deck page | `get_deck` | Both |
 | Stats: curve, colors, combos, bracket reasons, value | Deck page, Stats tab; Why this bracket | `get_deck_analysis` | Both (MCP has role hints, UI has the charts) |
 | Edit the list (add/remove) | Edit list | `edit_deck` (staged) | Both |
-| Create a deck from a pasted list | Import | `save_deck` (staged) | Both |
+| Create a deck from a pasted list | Import | `save_deck` (staged); keeps the printings the list names, as the import does (2026-12-27) | Both |
 | Import a public Moxfield or Archidekt deck | Import | `get_public_deck` + `save_deck` | Both |
 | Version history and differences | Deck page, History tab | `list_deck_versions`, `compare_decks` | Both |
 | Restore an older version | History tab | `save_deck` with the old list | Both |
 | Validate a list without saving | Import preview, Edit list, Check a deck (`/check`, no account needed; the same reader, `server/src/list_check.rs`) | `check_deck_list` | Both |
 | Delete a deck or configuration | Deck settings | `delete_deck` (staged) | Both |
-| Rename, move to a box, declare a bracket | Deck settings, Declare bracket | `update_deck` (staged): name and declared bracket | Partial (2026-11-11): **Gap (MCP)** for moving a deck to a box |
+| Rename, move to a box, declare a bracket | Deck settings, Declare bracket | `update_deck` (staged): name, declared bracket and `box` (a container by name, path or id; null unlinks) | Both (2026-12-27; the name and bracket since 2026-11-11) |
 | Export the list as text | Deck export (copy, .txt) | `get_deck` returns the list | Both |
 | Bracket check (re-run) | Bracket, Why this bracket | `get_deck`, `get_deck_analysis` | Both |
 | Configurations: save a copy as a new list, make a list the one in the box | Deck page | Read via `get_deck`; create via `new_configuration` (staged, 2026-12-03: a copy of the deck's list or a complete list of its own); delete via `delete_deck` | Partial: **Gap (MCP)** for switching |
-| Add a deck's cards to the collection, optionally as proxies (Collect) | Collect sheet | — | **Gap (MCP).** Stage `collect_deck` |
+| Add a deck's cards to the collection, optionally as proxies (Collect) | Collect sheet | `collect_deck` (staged; `same_printing` moves, adds or skips; `copies` names exact copies, for a card in several printings) | Both (2026-12-27): choosing which copies are proxies is the sheet's only, the tool follows the deck's marks and `copies`; exact copies are MCP only |
 | Deck check: scan or tick the cards physically in the box | Check, Scan pages | — | UI only (physical; camera) |
 | Share a deck (visibility, new link) | Share deck | — | **Gap (MCP)**, privacy-sensitive: stage it, never apply from Ask Claude |
 | Browse public decks (search, commander, colors, bracket, started from a precon) | Browse | `browse_public_decks` | Both (2026-11-12): the tool calls `sharing::browse::listed`, the function the page's route calls |
@@ -86,7 +86,7 @@ part of it). "Gap" rows are the backlog, in rough priority order inside each are
 | Move copies between containers | Collection | `move_cards` (staged; `proxy` moves only proxies or only real copies, 2026-11-15; `set`/`number`/`finish` and up to 500 `moves` as one all-or-nothing change, 2026-11-16) | Both |
 | A deck's swappable spares (in its box, outside the 100) | Deck page, Swappable spares; Collection, Move | `move_cards` with `to_deck_spares`/`from_deck_spares` (staged), `get_deck`, `list_collection_cards` (`spares_of_deck`) | Both (linking another box or stopping: web only) |
 | Set condition | Collection item sheet | `set_condition` (staged) | Both |
-| Edit one copy: finish, printing, price paid, proxy, remove | Collection item sheet | `edit_copies`, `change_printing` (2026-11-28; up to 500 at once), `remove_from_collection` (staged), by card and container ("Loose" for copies in none) | Both (2026-11-11; the printing since 2026-11-28) |
+| Edit one copy: finish, printing, price paid, proxy, remove | Collection item sheet | `edit_copies` (`set`, `number` and `current_finish` say which copies, 2026-12-27), `change_printing` (2026-11-28; up to 500 at once), `remove_from_collection` (staged), by card and container ("Loose" for copies in none) | Both (2026-11-11; the printing since 2026-11-28) |
 | Mark a copy signed or altered, or set its language | Collection item sheet | — | **Gap (MCP)**: `edit_copies` doesn't set them |
 | Create or delete a binder, deck box or list | Collection | `create_container` (staged; `parent` makes a section, 2026-11-16), `delete_container` (staged, 2026-11-16: only an empty one, never a deck box) | Both (2026-11-16); the page's Delete also takes a box with cards (they are unfiled) and a deck box, which the MCP refuses |
 | Rename a binder, deck box or list, or move it into another as a section | Collection, an open container: Rename, Move | `update_container` (staged) | Both (2026-11-16) |

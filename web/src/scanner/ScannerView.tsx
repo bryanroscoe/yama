@@ -19,7 +19,7 @@ import { ModelsSetting } from "./ModelsSetting";
 import { scannerSettled, SpeedTest } from "./SpeedTest";
 import { NameIndex } from "./fuzzy";
 import { normaliseName } from "./parse";
-import { rectQuad } from "./image";
+import { halfTurn, rectQuad } from "./image";
 import { captureNote, cropTimesNote, deleteDiagnostics, diagnosticsOn, diagnosticsSummary, MAX_NOTE, setDiagnosticsOn, ScanRecord, stepAppeared, TimingRecord, type Appeared, type DiagnosticsSummary, type Outcome, type PrintingWay, type Reason, type SettleRule } from "./diagnostics";
 import type { StripQuality } from "./quality";
 import { readCloseup, readCollectorLines, readTitles, scanFrame, SURE, type CropTime } from "./pipeline";
@@ -53,7 +53,7 @@ import { OutlineTracker } from "./outline";
 import { GATE_DEFAULTS, Motion, PlacementGate } from "./gate";
 import { BACK_KEY, GATE_PASS_MS, GATE_SAYS, gateStatus, type GateFrame, type GateRead } from "./gateLoop";
 import { defaultCamera, nameCameras, resolveSaved, saveCamera, savedCamera, type NamedCamera } from "./cameras";
-import { browserCameraSource, draw, LINE_PART, sourceLabel, type CameraSource, type SourceInfo } from "./cameraSource";
+import { browserCameraSource, draw, sourceLabel, type CameraSource, type SourceInfo } from "./cameraSource";
 import { finderKey, FOUND_CARD, FOUND_FAILED, FOUND_NONE, loadNativeArt, loadNativeFinder, nativeCameraAvailable, nativeEmbed, nativeFinderAbility, NATIVE_GONE, openNativeCamera, saveNativeCamera, savedNativeCamera, unloadNativeArt, unloadNativeFinder, type NativeCamera, type NativeFinderAbility, type NativeLens } from "./nativeCamera";
 import { nativeId, nativeWanted, onNativeChange, saveNative, savedNative } from "./nativeModels";
 import { accelLine, saveGpu, savedGpu, type AccelReport, type WebAccel } from "./accel";
@@ -71,6 +71,7 @@ import { availableEngines, createScannerOcr, ENGINE_LABEL, engineOrder, plannedE
 import { HeldRead, type HeldVerdict } from "./heldRead";
 import { BARE_AGAINST_WEAK, Evidence, expectedOf, finishMarks, lineFinish, lineSeen, markBy, markOf, progressLine, proofOf, weakOnly, type FinishMark, type MarkVotes } from "./evidence";
 import type { GlyphRead } from "./mark";
+import { refindNote, refound } from "./refind";
 import { artDecides, artHas, artLead, fuseTitle, LEAD_FLOOR, LEAD_FRAMES, LEAD_MARGIN, LeadRun, leads, needsTitle, PROXY_LEAD_FLOOR, titleRead, type Fused, type LockRule } from "./fuse";
 import { worthReading } from "./quality";
 import { pickHeldQuad, sameHeldCard } from "./heldCard";
@@ -1352,6 +1353,8 @@ function ScannerScreen({
   const browserCam = useRef<CameraSource | null>(null);
   /** The camera frames are read from (cameraSource.ts): the app's own while it's open, else the browser's video. */
   const camSrc = (): CameraSource => nativeCam.current ?? (browserCam.current ??= browserCameraSource(() => videoRef.current));
+  /** A card's full-resolution cut from the camera's newest frame, to read text from: its corners are found again there, since the card may have moved (refind.ts). */
+  const cutCard = async (quad: Quad, maxSide?: number): Promise<Shot> => refound(await camSrc().around(quad, (hiCanvasRef.current ??= document.createElement("canvas")), maxSide), artRef.current);
   /**
    * The card finder in the app's own code (nativeModels.ts, NativeFinder.java; stage 3 of
    * docs/plans/scanner-match-cardvision.md): whether this APK can run it, this device's choice,
@@ -3376,7 +3379,7 @@ function ScannerScreen({
         }
         // How long the read waited after the card was named, and each crop's time (Scanner diagnostics).
         const timed = noteFirstRead(f.timing, times, startedAt, v.kind === "settled");
-        f.rec?.frame({ source: "first", reads, ...(glyph ? { glyph } : {}), ...qualityNote(quality), ...captureNote(read!.capture), cardPx: Math.round(cardHeight(read!.quad)), verdict: v, ...(skipped ? { skipped: true } : {}), ...timed });
+        f.rec?.frame({ source: "first", reads, ...(glyph ? { glyph } : {}), ...qualityNote(quality), ...captureNote(read!.capture), ...refindNote(read!), cardPx: Math.round(cardHeight(read!.quad)), verdict: v, ...(skipped ? { skipped: true } : {}), ...timed });
         if (v.kind === "settled" && !f.lineContradicts) {
           const hit = opts.printings.find((p) => p.scryfall_id === v.id)!;
           update({ options: [hit, ...choice.options.filter((p) => p !== hit)], readFirst: 1, chosen: hit, how: "collector", sure: true, settledId: hit.scryfall_id, raw, reading: false });
@@ -3985,7 +3988,7 @@ function ScannerScreen({
             viewRun = null;
             // The gate latches the card named, not this frame's best match (review of #278).
             if (gateRead) gateRead.key = viewTop.name;
-            const view = keepsView ? await camSrc().around(toVideo(r.quad), hiCanvasRef.current, side) : null;
+            const view = keepsView ? await cutCard(toVideo(r.quad), side) : null;
             if (stop) return;
             scanCtx.current = { ...artNote, top: Math.round(viewTop.score * 1000) / 1000, lead: Math.round(artLead(viewed.matches) * 1000) / 1000, lock: "leads", views: viewed.n };
             showArt({ ...r, matches: viewed.matches, pool: undefined }, viewTop, view, { leads: true });
@@ -4005,7 +4008,7 @@ function ScannerScreen({
               seekFrame({ art: artNote.art.slice(0, 3), lead: artNote.lead, cardPx: artNote.cardPx, glare: glareNote(glare), ...(r.haze ? { haze: glareNote(r.haze) } : {}), ...(r.views ? { views: r.views.n, viewTop: Math.round((r.views.matches[0]?.score ?? 0) * 1000) / 1000 } : {}) });
               return next(30);
             }
-            const view = keepsView ? await camSrc().around(toVideo(r.quad), hiCanvasRef.current, side) : null;
+            const view = keepsView ? await cutCard(toVideo(r.quad), side) : null;
             if (stop) return;
             lockBy(by);
             showArt(r, top, view, { leads: leading });
@@ -4032,7 +4035,7 @@ function ScannerScreen({
             // doesn't know yet are usually in the set being scanned).
             const reader = lockRef.current?.names ? { ...full, names: lockRef.current.names } : full;
             const quad = toVideo(r.quad);
-            const hi = await camSrc().around(quad, hiCanvasRef.current, side);
+            let hi = await cutCard(quad, side);
             // The view to send if it stays stuck ("Send this scan" on the chip, after SLOW_FIND_MS).
             if (!blockedName.current && !faceDown) {
               stuckShot.current = { shot: hi, art: artNote };
@@ -4047,6 +4050,9 @@ function ScannerScreen({
             const titles = await readTitles(hi.image, hi.quad, reader.ocr, {
               extended: proxyHere,
               isDone: (t) => fuseTitle(artUnknown ? [] : ranked, titleRead(t, reader), { agree }).kind !== "none",
+              // Its title was at the other end: the rest of the card is read that way up (its
+              // collector line was looked for at its top, in three of Bryan's scans of 21 to 23 Dec 2026).
+              flipped: () => (hi = { ...hi, quad: halfTurn(hi.quad) }),
             });
             if (stop) return;
             const title = titleRead(titles, reader);
@@ -4275,8 +4281,8 @@ function ScannerScreen({
           const artUnknown = !!locked && judged?.kind !== "in-set" && poolShare.current < KNOWN_ART;
           const ranked = artUnknown ? [] : [...r.matches, ...(r.pool ?? [])].sort((a, b) => b.score - a.score);
           // (A photo: its collector line is read however it looks, there being no other frame of it.)
-          const hi = { ...around(bmp, bmp.width, bmp.height, scaleQuad(r.quad, 1 / k), hiCanvasRef.current), still: true };
-          const read = identityOnly && !savingPhotos() ? null : hi;
+          let hi: Shot = { ...around(bmp, bmp.width, bmp.height, scaleQuad(r.quad, 1 / k), hiCanvasRef.current), still: true };
+          const read = () => (identityOnly && !savingPhotos() ? null : hi);
           // Art that leads every other card (fuse.ts) decides too, on the photo's one frame.
           const unlisted = r.matches[r.matches.length - 1]?.score;
           const lead = artLead(ranked, top, unlisted);
@@ -4288,7 +4294,7 @@ function ScannerScreen({
             bmp.close();
             if (current()) {
               scanCtx.current = photoCtx(artDecides(top.score, 1, 1) ?? "sure");
-              showArt(r, top, read, { leads: leading });
+              showArt(r, top, read(), { leads: leading });
             }
             return;
           }
@@ -4300,6 +4306,8 @@ function ScannerScreen({
               await readTitles(hi.image, hi.quad, reader.ocr, {
                 extended: proxyPhoto,
                 isDone: (t) => fuseTitle(ranked, titleRead(t, reader)).kind !== "none",
+                // (Read at its other end: that way up from here, as on the camera.)
+                flipped: () => (hi = { ...hi, quad: halfTurn(hi.quad) }),
               }),
               reader,
             ),
@@ -4308,7 +4316,7 @@ function ScannerScreen({
             bmp.close();
             if (current()) {
               scanCtx.current = photoCtx("title");
-              showArt(r, fused.match, read, { titled: true });
+              showArt(r, fused.match, read(), { titled: true });
             }
             return;
           }
@@ -4627,9 +4635,8 @@ function ScannerScreen({
     const readInto = async (src: CanvasImageSource, w: number, h: number, quad: Quad, f: Found, source: "hold" | "still" = "hold", locateMs?: number): Promise<"settled" | "read" | "blurred"> => {
       // A still is cut from itself; a camera frame, by the camera (at its full resolution).
       const cut0 = performance.now();
-      // From the camera, only the part of the card the line is read from, at full resolution (LINE_PART).
-      const read = source === "still" ? around(src, w, h, quad, hiCanvasRef.current!) : await camSrc().around(quad, hiCanvasRef.current!, undefined, LINE_PART);
-      const cutMs = Math.round(performance.now() - cut0);
+      const read = source === "still" ? around(src, w, h, quad, hiCanvasRef.current!) : await cutCard(quad);
+      const cutMs = Math.round(performance.now() - cut0 - (read.refind?.ms ?? 0));
       if (stop) return "read";
       setLiveShot(read);
       f.rec?.latestShot(read);
@@ -4646,7 +4653,7 @@ function ScannerScreen({
       }
       // Where the time went (Scanner diagnostics): finding the card, cutting it from the full frame, each crop's read.
       // With what the camera said of the frame (its focus and exposure), so a soft one can be told apart.
-      const note = { source, ...qualityNote(quality), ...captureNote(read.capture), cardPx: Math.round(cardHeight(quad) * (source === "still" ? 1 : camSrc().fullScale())), zoom: camRef.current.zoom, ...(locateMs != null ? { locateMs: Math.round(locateMs) } : {}), cutMs, ...cropTimesNote(times) };
+      const note = { source, ...qualityNote(quality), ...captureNote(read.capture), ...refindNote(read), cardPx: Math.round(cardHeight(quad) * (source === "still" ? 1 : camSrc().fullScale())), zoom: camRef.current.zoom, ...(locateMs != null ? { locateMs: Math.round(locateMs) } : {}), cutMs, ...cropTimesNote(times) };
       if (!sharp) {
         ev.markUnread();
         // Too blurred for the text reader, but the mark's shape may still show (mark.ts).
@@ -5330,7 +5337,7 @@ function ScannerScreen({
             if (camGen.current !== gen) return;
             await proven(
               reads,
-              (v) => f.rec?.frame({ source: "later", reads, ...qualityNote(quality), ...captureNote(read.capture), cardPx: Math.round(cardHeight(read.quad)), verdict: v, ...(skipped ? { skipped: true } : {}), ...(glyph ? { glyph } : {}), ...noteFirstRead(f.timing, times, startedAt, v.kind === "settled") }),
+              (v) => f.rec?.frame({ source: "later", reads, ...qualityNote(quality), ...captureNote(read.capture), ...refindNote(read), cardPx: Math.round(cardHeight(read.quad)), verdict: v, ...(skipped ? { skipped: true } : {}), ...(glyph ? { glyph } : {}), ...noteFirstRead(f.timing, times, startedAt, v.kind === "settled") }),
               glyph,
             );
           })().catch((e: unknown) => console.warn("Couldn't read the collector line for its row", e))),
@@ -5442,15 +5449,15 @@ function ScannerScreen({
           if (busy || ended || !row.finding) return;
           busy = true;
           try {
-            hiCanvasRef.current ??= document.createElement("canvas");
-            const view = await camSrc().around(quad, hiCanvasRef.current, undefined, LINE_PART);
+            const view = await cutCard(quad);
+            if (ended || !row.finding) return;
             const reads: string[] = [];
             let quality: StripQuality | null = null;
             let sharp = true;
             let glyph: FinishMark | null = null;
             for await (const text of readCollectorLines(view.image, view.quad, await ocrEngine(), { gate: (q) => ((quality = q), (sharp = worthReading(q))), done: (r) => ev.frameDone(r), glyph: (g) => (glyph = g.mark) })) reads.push(text);
             if (ended || !row.finding) return;
-            const note = { source: "later" as const, ...qualityNote(quality), ...captureNote(view.capture), cardPx: Math.round(cardHeight(quad) * camSrc().fullScale()), ...(glyph ? { glyph } : {}) };
+            const note = { source: "later" as const, ...qualityNote(quality), ...captureNote(view.capture), ...refindNote(view), cardPx: Math.round(cardHeight(quad) * camSrc().fullScale()), ...(glyph ? { glyph } : {}) };
             if (!sharp) {
               ev.markUnread();
               f.rec?.frame({ ...note, reads: [], skipped: true });
