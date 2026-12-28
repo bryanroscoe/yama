@@ -15,6 +15,16 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-27-colour-test-sheet",
+    date: "2026-12-27",
+    title: "A colour test sheet for foil and other paper",
+    items: [
+      "Cards print darker and greyer on foil. The colour test sheet (Layout, Quality) prints one card at eight labeled brightness and saturation settings, so you can pick the best one by eye on your own paper.",
+      "Keep the pick in that paper's print profile. It's used when you choose the profile, never just because a card is foil.",
+    ],
+    link: { to: "/print", label: "Open Print proxies" },
+  },
+  {
     id: "2026-12-27-holo-sticker-spot",
     date: "2026-12-27",
     title: "Leave a spot for a holo sticker",
