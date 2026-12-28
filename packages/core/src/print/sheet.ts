@@ -29,6 +29,7 @@ import {
   type Placed,
   type Rect,
 } from "./layout";
+import { paperGaugeBox, paperGaugeOps, paperGauges, type PaperGauge } from "./paperGauges";
 import { pt, rgb, type PdfOp, type PdfPage } from "./pdf";
 import { activeRegistrationLength, cutRadius, SCM_CLEAR_ZONE, scmAlphaBands, scmFor, scmReach } from "./silhouette";
 import { backOf, type ImageRef, type PrintCard, type PrintProject, type PrintSettings } from "./types";
@@ -871,20 +872,85 @@ export function sheetPages(
 /** How far each side of the cut-test scales reaches from the printed card edge, and its steps, mm. */
 export const CUT_TEST_REACH = 2.5;
 export const CUT_TEST_STEP = 0.5;
+/** Half a cut-test scale's lines, mm. */
+const CUT_TEST_HALF = 4;
+
+/** One scale on the cut test sheet: across a card's edge, where the cut should cross its red 0. */
+export interface CutTestScale {
+  /** The card's number as printed in its top left corner: its slot's place on the full sheet, from 1, whichever slots are cut. */
+  card: number;
+  /** Its front slot (0-based, row by row). */
+  slot: number;
+  edge: "top" | "bottom" | "left" | "right";
+  /** "x" scales (across a card's sides) read R and L; "y" scales (across its top and bottom) read D and U. */
+  reads: "x" | "y";
+  /** Where the printed card edge crosses the scale's middle (its red 0), mm on the page as laid out. */
+  at: { x: number; y: number };
+  /** The scale with its numbers and letters, so nothing else prints on it. */
+  box: Rect;
+}
+
+/** Where nothing goes on a cut test sheet: the marks' clear zones, and the Cameo 5 Alpha's scan bands on 4-mark sheets. */
+function cutTestKeepOut(g: Grid, s: PrintSettings): { marks: Rect[]; bands: Rect[] } {
+  const { clear } = registrationMarks(g, s);
+  const found = s.registration === "scm" ? scmFor(s) : null;
+  const bands = s.registration === "scm" && s.scmMarks === 4 && found && "layout" in found ? scmAlphaBands(g.pageW, g.pageH, s, found.layout.length) : [];
+  return { marks: clear, bands };
+}
 
 /**
- * The cut-test sheet: registration marks, every card trim as a thin grey line, and across each
- * card edge a ±2.5 mm scale (0.5 mm lines, red at 0, numbered every 1 mm, lettered L/R or U/D).
- * Left/right and top/bottom scales are staggered at 35% / 65% so neighbouring cards in tight
- * 4×2 or 3×3 grids never overlap each other's scales. Cut on plain paper with this project's cut
- * file (.studio3, .dxf or .svg); where the cut crosses each scale gives Cut offset (Landed right /
- * Landed down).
+ * The cut test sheet's scales, card by card, each card's top, bottom, left then right. Its side
+ * scales sit 35% (left) and 65% (right) down the card and its top and bottom ones 35% and 65%
+ * across, so neighbouring cards in tight grids never share one; a scale that would run into a
+ * mark's clear zone or an Alpha scan band is left off.
+ */
+export function cutTestScales(s: PrintSettings, slots?: number[]): CutTestScale[] {
+  const g = grid(s);
+  if (g.problem || !g.perPage) return [];
+  const skip = new Set(s.skip);
+  const active = slots ?? Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !skip.has(i));
+  const { trims } = sheetTrims(s, active);
+  const { marks, bands } = cutTestKeepOut(g, s);
+  const keepOut = [...marks, ...bands];
+  const far = CUT_TEST_REACH + 1.2;
+  const seen = new Set<string>();
+  const out: CutTestScale[] = [];
+  trims.forEach((t, i) => {
+    const spots: [CutTestScale["edge"], number, number][] = [
+      ["top", t.x + t.w * 0.35, t.y],
+      ["bottom", t.x + t.w * 0.65, t.y + t.h],
+      ["left", t.x, t.y + t.h * 0.35],
+      ["right", t.x + t.w, t.y + t.h * 0.65],
+    ];
+    for (const [edge, x, y] of spots) {
+      const reads = edge === "left" || edge === "right" ? "x" : "y";
+      const key = `${reads}${x.toFixed(2)},${y.toFixed(2)}`;
+      if (seen.has(key)) continue;
+      const box: Rect =
+        reads === "x" ? { x: x - far - 1.5, y: y - CUT_TEST_HALF - 2.5, w: 2 * (far + 1.5), h: 2 * CUT_TEST_HALF + 4 } : { x: x - CUT_TEST_HALF - 2.5, y: y - far - 1.5, w: 2 * CUT_TEST_HALF + 4, h: 2 * (far + 1.5) };
+      if (keepOut.some((c) => overlapsRect(box, c))) continue;
+      seen.add(key);
+      out.push({ card: active[i]! + 1, slot: active[i]!, edge, reads, at: { x, y }, box });
+    }
+  });
+  return out;
+}
+
+/**
+ * The cut-test sheet: registration marks, every card trim as a thin grey line with its number in
+ * its top left corner, across each card edge a ±2.5 mm scale (0.5 mm lines, red at 0, numbered
+ * every 1 mm, lettered L/R or U/D: cutTestScales), and lettered paper-edge gauges in the margins.
+ * Photographed before it is cut, the gauges show where the printer put the page on the paper and
+ * whether it printed at 100%; cut with this project's cut file (.studio3, .dxf or .svg) and
+ * photographed on the mat, where the cut crosses each scale gives the Cut offset (Landed right /
+ * Landed down), and readCutTest tells a shift it can cancel from a turn or stretch it can't.
  */
 export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, about?: SheetAbout): PdfPage[] {
   const g = grid(s);
   if (g.problem || !g.perPage) return [];
   const { trims } = sheetTrims(s, slots);
   if (!trims.length) return [];
+  const unskipped = Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !s.skip.includes(i));
   const ops: PdfOp[] = [];
   const black: [number, number, number] = [0, 0, 0];
   const grey: [number, number, number] = [0.55, 0.55, 0.55];
@@ -908,25 +974,18 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
     color,
   });
 
-  const { clear: markClear } = registrationMarks(g, s);
-  const foundScm = s.registration === "scm" ? scmFor(s) : null;
-  const alphaBands = s.registration === "scm" && s.scmMarks === 4 && foundScm && "layout" in foundScm ? scmAlphaBands(g.pageW, g.pageH, s, foundScm.layout.length) : [];
+  const { marks: markClear, bands: alphaBands } = cutTestKeepOut(g, s);
   const scaleKeepOut = [...markClear, ...alphaBands];
-  const half = 4;
+  const half = CUT_TEST_HALF;
   const steps = Math.round(CUT_TEST_REACH / CUT_TEST_STEP);
-  const seen = new Set<string>();
-  // Where each scale is drawn, its numbers and letters included, so the labels keep off them.
-  const scaleBoxes: Rect[] = [];
-  const scale = (vertical: boolean, at: number, mid: number) => {
-    const key = `${vertical ? "v" : "h"}${at.toFixed(2)},${mid.toFixed(2)}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    const far = CUT_TEST_REACH + 1.2;
-    const box: Rect = vertical
-      ? { x: at - far - 1.5, y: mid - half - 2.5, w: 2 * (far + 1.5), h: 2 * half + 4 }
-      : { x: mid - half - 2.5, y: at - far - 1.5, w: 2 * half + 4, h: 2 * (far + 1.5) };
-    if (scaleKeepOut.some((c) => overlapsRect(box, c))) return;
-    scaleBoxes.push(box);
+  const far = CUT_TEST_REACH + 1.2;
+  const scales = cutTestScales(s, slots);
+  const gauges = cutTestGauges(s);
+  // Where each scale and gauge is drawn, numbers and letters included, so the labels keep off them.
+  const scaleBoxes: Rect[] = [...scales.map((k) => k.box), ...gauges.map((x) => paperGaugeBox(g, x))];
+  for (const k of scales) {
+    const vertical = k.reads === "x";
+    const [at, mid] = vertical ? [k.at.x, k.at.y] : [k.at.y, k.at.x];
     for (let i = -steps; i <= steps; i++) {
       const d = i * CUT_TEST_STEP;
       const whole = Math.abs(d - Math.round(d)) < 1e-9;
@@ -941,7 +1000,7 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
     }
     if (vertical) ops.push(centred("L", at - far, mid, 5), centred("R", at + far, mid, 5));
     else ops.push(centred("U", mid, at - far, 5), centred("D", mid, at + far, 5));
-  };
+  }
 
   const radius = cutRadius(s);
   const trimLines = trims.flatMap((t) => {
@@ -956,13 +1015,15 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
   for (const seg of clipLines(trimLines, scaleKeepOut, 0.1)) {
     ops.push(line(seg.x1, seg.y1, seg.x2, seg.y2, 0.08, grey));
   }
-  for (const t of trims) {
-    // Stagger both vertical and horizontal scales (35% / 65%) so adjacent cards never overlap.
-    scale(true, t.x, t.y + t.h * 0.35);
-    scale(true, t.x + t.w, t.y + t.h * 0.65);
-    scale(false, t.y, t.x + t.w * 0.35);
-    scale(false, t.y + t.h, t.x + t.w * 0.65);
-  }
+  // Each card's number in its top left corner, so a photo of one scale says whose it is.
+  // By slot, so a sheet of only some slots numbers them as the reader does.
+  trims.forEach((t, i) => {
+    const number = String((slots ?? unskipped)[i]! + 1);
+    const size = Math.min(11, t.w / 6, t.h / 6);
+    const [x, y] = [t.x + Math.min(5, t.w / 8) + helveticaWidth(number, size) / 2, t.y + Math.min(4.2, t.h / 10)];
+    const box = { x: x - 3, y: y - 2, w: 6 + helveticaWidth(number, size), h: 4 };
+    if (!scaleKeepOut.some((c) => overlapsRect(box, c))) ops.push(centred(number, x, y, size, grey));
+  });
 
   // Word-wrapped words inside a card, clear of all four edge scales and Alpha scan bands; null when they don't fit.
   type Para = { text: string; color: [number, number, number] };
@@ -1015,13 +1076,12 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
   };
   const instructions: Para[] = [
     { text: "CUT TEST SHEET", color: red },
-    { text: "Print at 100% (Scale to Fit off) on plain paper, then cut with this project's cut file (.studio3 or .dxf).", color: black },
-    { text: "Grey lines are the printed card edges; the red line on each scale is 0. Scale lines are 0.5 mm apart, numbered every 1 mm.", color: black },
+    { text: "Print at 100% (Scale to Fit off) on plain paper. Before cutting, photograph it or read the lettered edge gauges: the gap from the paper's edge to each blue line, 4 mm if the print sits right.", color: black },
+    { text: "Cut it with this project's cut file (.studio3 or .dxf) and, before unloading the mat, photograph or read every scale by its card's number: where the cut crosses it (red is 0, lines 0.5 mm apart; R and D plus, L and U minus).", color: black },
     {
-      text: "Read where the cut crosses each scale (L/R on sides, U/D on top/bottom; R and D are plus, L and U minus). If Cut offset is 0, enter the reading under Cutter -> Cut offset; if an offset is already saved, ADD this remaining reading to it, then download the cut file again.",
+      text: "Type them under Cutter -> Read the cut test sheet, which adds them to the saved Cut offset and tells a shift it fixes from a turn or stretch it can't. Setting Cut offset by hand? ADD this remaining reading to it, then download the cut file again.",
       color: black,
     },
-    { text: "Opposite edges disagreeing by over 0.5 mm means the print was scaled.", color: black },
   ];
   // The settings this sheet was made with go inside the second card, where no scale is; with one
   // card, under the instructions if they fit, else in a margin clear of the scales.
@@ -1055,6 +1115,24 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
     const taken = first.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").map((o) => labelTextBox(g, o));
     ops.push(...labelOps(g, labelled, settingsText, "front", undefined, undefined, settingsFit(s, "front", about), { exclude: [...scaleBoxes, ...taken], horizontalFirst: true }));
   }
+  ops.push(...paperGaugeOps(g, gauges));
 
   return [{ width: pt(g.pageW), height: pt(g.pageH), ...(turnedToPortrait(g, s) ? { portrait: true } : {}), ops }];
+}
+
+/**
+ * The cut test sheet's paper-edge gauges, lettered A, B, C ... round the sheet (so they're never
+ * taken for a card's number), where the margins have room clear of the cards, the scales, the
+ * marks and the Alpha's scan bands. They keep clear of every slot, cut or not, and are placed
+ * before the labels, which keep off them: they depend on nothing but the layout, so a sheet of
+ * only some slots letters them as the reader does.
+ */
+export function cutTestGauges(s: PrintSettings): PaperGauge[] {
+  const g = grid(s);
+  if (g.problem || !g.perPage) return [];
+  const every = Array.from({ length: g.perPage }, (_, i) => i);
+  const { trims } = sheetTrims(s, every);
+  const { marks, bands } = cutTestKeepOut(g, s);
+  const grow = (r: Rect) => ({ x: r.x - 1, y: r.y - 1, w: r.w + 2, h: r.h + 2 });
+  return paperGauges(g, "back", [...trims.map(grow), ...marks, ...bands, ...cutTestScales(s, every).map((k) => k.box)]);
 }

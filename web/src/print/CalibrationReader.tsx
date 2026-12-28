@@ -26,7 +26,7 @@ import {
   type SheetFeed,
   type SheetTurn,
 } from "@yama/core/print";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ActionBar, Button, CheckRow, Details, Field, StatusPill } from "../components/ui";
 import { canLocalMacPreview, openPdf, saveFile } from "../download";
 import { calibrationPdf, type ProfileWords } from "./render";
@@ -123,6 +123,11 @@ export function CalibrationReader({
   // was lost then comes back as the same sheet, which the log keeps once.
   const [sheetId, setSheetId] = useState(newId);
   const [unlogged, setUnlogged] = useState(false);
+  // As in CutReader: the settings or profile can change while a sheet is being saved, and then its numbers aren't for them.
+  const target = `${layout} ${s.landscape} ${s.profileId ?? ""} ${log?.profile ?? ""}`;
+  const latest = useRef(target);
+  latest.current = target;
+  const [moved, setMoved] = useState(false);
   /**
    * Keeps this sheet in the profile's log, then uses its numbers if asked and clears the boxes for
    * the next one. If saving fails, nothing changes, so the readings stay to try again.
@@ -131,6 +136,7 @@ export function CalibrationReader({
     const record = fix && typeof fix !== "string" ? calibrationRecord(s, readings, fix, today(), sheetId, scales, activePaper) : null;
     // A sheet read this far off was misread: its numbers still apply (held at the limits), but it stays out of the log.
     setUnlogged(!!record && !!log && !calibrationRecordFits(record));
+    setMoved(false);
     if (record && log && onRecord && calibrationRecordFits(record)) {
       setSaving(true);
       try {
@@ -139,6 +145,10 @@ export function CalibrationReader({
         return; // the caller shows the error
       } finally {
         setSaving(false);
+      }
+      if (latest.current !== target) {
+        setMoved(!!next);
+        return;
       }
     }
     if (next) onApply(next);
@@ -310,6 +320,11 @@ export function CalibrationReader({
                 log === null && <p className="small dim">Save these settings as a profile to keep a calibration log.</p>
               )}
             </div>
+          )}
+          {moved && (
+            <p className="small pp-layout-warn">
+              <StatusPill tone="warn">Check</StatusPill> The sheet is in the log, but the settings changed while it was saving, so the back alignment was left as it is.
+            </p>
           )}
           {unlogged && (
             <p className="small pp-layout-warn">

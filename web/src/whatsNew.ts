@@ -15,6 +15,16 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-27-cut-test-reader",
+    date: "2026-12-27",
+    title: "Read the cut test sheet for your Cut offset",
+    items: [
+      "The cut test sheet numbers its cards and has lettered gauges at the paper's edges. Read the gauges before cutting to check the printer, then each card's scales after cutting: Read the cut test sheet (Layout, Cutter) works out the Cut offset and says if the cut is also turned or stretched, which no offset fixes.",
+      "Each sheet goes in your print profile's cut log, kept by mat, so you can use the average of several sheets.",
+    ],
+    link: { to: "/print", label: "Open Print proxies" },
+  },
+  {
     id: "2026-12-27-print-recommended",
     date: "2026-12-27",
     title: "Recommended print settings are marked",

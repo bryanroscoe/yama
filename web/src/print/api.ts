@@ -1,7 +1,7 @@
 // The print project endpoints (server/src/print.rs) and MPC Autofill's image search
 // (server/src/mpc.rs, through the server: mpcfill.com sends no CORS headers).
 import type { MpcImage } from "@yama/core/plan";
-import type { CalibrationRecord, ImageRef, PrintProject } from "@yama/core/print";
+import type { CalibrationRecord, CutRecord, ImageRef, PrintProject } from "@yama/core/print";
 import { api } from "../api";
 
 export type Visibility = "private" | "link" | "public";
@@ -119,6 +119,8 @@ export interface Profile {
   settings: unknown;
   /** Every calibration sheet read for this printer and paper (core cleanCalibrationLog reads it). */
   calibration_log?: unknown;
+  /** Every cut test sheet cut for this printer and its cutter (core cleanCutLog reads it). */
+  cut_log?: unknown;
   created_at: string;
   updated_at: string;
 }
@@ -135,6 +137,14 @@ const sheetAt = (id: string, record: string) => `/api/print/profiles/${encodeURI
 export const skipCalibration = (id: string, record: string, skip: boolean) => api<Profile>(sheetAt(id, record), { method: "PUT", json: { skip } });
 /** Takes one sheet out of the log. */
 export const removeCalibration = (id: string, record: string) => api<Profile>(sheetAt(id, record), { method: "DELETE" });
+
+/** Adds a cut test sheet to a profile's cut log (once per record id). */
+export const addCut = (id: string, record: CutRecord) => api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}/cuts`, { method: "POST", json: { record } });
+const cutAt = (id: string, record: string) => `/api/print/profiles/${encodeURIComponent(id)}/cuts/${encodeURIComponent(record)}`;
+/** Leaves a cut sheet out of the average, or puts it back. */
+export const skipCut = (id: string, record: string, skip: boolean) => api<Profile>(cutAt(id, record), { method: "PUT", json: { skip } });
+/** Takes a cut sheet out of the log. */
+export const removeCut = (id: string, record: string) => api<Profile>(cutAt(id, record), { method: "DELETE" });
 export const deleteProfile = (id: string) => api<{ deleted: string }>(`/api/print/profiles/${encodeURIComponent(id)}`, { method: "DELETE" });
 
 // ── the print log ───────────────────────────────────────────────────────────

@@ -532,7 +532,15 @@ included. Marking changes no setting.
   virtual page), plus R12 `.dxf` export (opens in Silhouette Studio Free Edition on any paper size) and
   cleaned `.svg` cut templates (cut outlines only, no registration marks). A plain-paper **Cut test
   sheet (PDF)** with staggered ±2.5 mm edge scales dials in **Cut offset** (`Landed right` /
-  `Landed down`, ±3 mm) and flags any card or shifted cut crossing Studio's 10 mm cut border.
+  `Landed down`, ±3 mm) and flags any card or shifted cut crossing Studio's 10 mm cut border (on a
+  borderless Card Maker sheet, its 3.5 mm border). Since 27 Dec 2026 the sheet numbers its cards and
+  prints lettered gauges at the paper's edges, and **Read the cut test sheet** (Layout, Cutter) reads
+  it twice: the gauges before cutting (where the printer put the page, and a warning when it didn't
+  print at 100%), then every card's scales after cutting. It fits the readings to one shift, which
+  Cut offset cancels, plus a turn and a stretch, which no offset can, and says which to look at (a
+  crooked sheet on the mat or a misread mark, or a scaled print or the cutter's distance setting).
+  Each sheet goes in the print profile's **cut log**, kept by mat, with **Use the average**; fix a
+  shift there or in Studio's own Print & Cut calibration, never both.
   Custom Silhouette layouts also gain configurable mark arm length (5–20 mm), adaptive corner
   clearing, and the full step-by-step guide; Cameo 5 cut force goes up to 50 across Layout, the
   print log and MCP. Cutting steps cover Electrostatic Mat bed power/protective sheet setup,
@@ -729,7 +737,9 @@ list, mark one in progress or done, and note a cut tried on a print or how it ca
 profiles with their back alignment and calibration log, create/clone or update a print profile
 (including per-paper back alignment and cutter mat), and add a sheet to a profile's log, setting
 the back alignment to the log's average when asked (`get_print_profiles`, `save_print_profile`,
-`record_print_calibration`).
+`record_print_calibration`). Since 27 Dec 2026 it reads a profile's cut log too, and adds a cut
+test sheet to it, setting Cut offset to the average of the sheets cut on the profile's mat when
+asked (`record_cut_check`).
 
 Since 16 Dec 2026 a project marked done offers **Add to collection**: whole sets of its cards as
 proxies, unfiled or in a box, each under the printing it pictures or Yama's reference printing,

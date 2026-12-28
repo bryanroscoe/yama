@@ -416,10 +416,13 @@ export function frontDeltaFromBaseline(measured: FrontPose, baseline?: Pick<Fron
  *
  * Flipping a sheet is a reflection: `mirrorColumns` mirrors X (`dx -> -dx, dy -> +dy`), otherwise
  * Y (`dx -> +dx, dy -> -dy`), and any reflection reverses rotation handedness (`turn -> -turn`).
- * Since Yama shifts backs by `o` then rotates by `backRotate` about the page centre, adding an
- * extra rigid move `R(dθ_b) · q + dt_b` yields:
+ * The delta is measured on the printed paper, so it comes after the printer's own error, not
+ * before it. Yama draws a back point `q` at `R(θ)(q + o)` about the page centre; the saved settings
+ * cancel the printer, so the printer turns a drawn `p` into `R(-θ_0) p - o_0`. For the backs to
+ * land where the front did, at `R(dθ_b) q + dt_b`:
  *   θ_new = θ_0 + dθ_b
- *   o_new = o_0 + R(-θ_new) · dt_b
+ *   o_new = R(-dθ_b) · (o_0 + dt_b)
+ * (exact for a straight baseline front; one turned 0.7° leaves a few hundredths of a mm).
  */
 export function backSettingsForFrontDelta(
   s: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">,
@@ -430,11 +433,12 @@ export function backSettingsForFrontDelta(
   const dX = g.mirrorColumns ? -delta.x : delta.x;
   const dY = g.mirrorColumns ? delta.y : -delta.y;
   const nextTurn = s.backRotate + dTurn;
-  const rad = (-nextTurn * Math.PI) / 180;
+  const rad = (-dTurn * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
-  const nextX = s.backOffsetX + dX * cos - dY * sin;
-  const nextY = s.backOffsetY + dX * sin + dY * cos;
+  const [oX, oY] = [s.backOffsetX + dX, s.backOffsetY + dY];
+  const nextX = oX * cos - oY * sin;
+  const nextY = oX * sin + oY * cos;
   const clamped = Math.abs(nextTurn) > 3 + 0.025 || Math.abs(nextX) > 50 + 0.05 || Math.abs(nextY) > 50 + 0.05;
   return {
     backDelta: { backRotate: dTurn, backOffsetX: dX, backOffsetY: dY },
