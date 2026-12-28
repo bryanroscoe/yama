@@ -60,6 +60,11 @@ The app and the web view report the same shape:
   - an output with NaN or infinity, or outputs that are all zeros;
   - in the web view, a run with no answer in 10 s or a compile with none in 30 s: every model on that
     worker's GPU goes to the CPU, since a second call beside a stuck one can wait for ever;
+  - in the app, a look for the card watched for 5 s with no answer, since 27 Dec 2026 (issue #331;
+    `NativeFinder.watch`). The app's finder stops and the web view's takes over for the session. The
+    thread waiting inside the driver can't be stopped, so it's left there, and until its run ends a
+    load that comes to that NPU or GPU passes it over (`LiteRtRuntime.stuck`): for good, if it never
+    does;
   - the web GPU device being lost, which is how iOS Safari's WebKit reports running out of memory.
     A loss mid-run ends that run's wait at once, and a loss before the session was handed over
     still counts.
@@ -128,7 +133,8 @@ for Play's model-delivery service, which Yama doesn't use. The app's manifest re
 
   Each tier is compiled with that accelerator alone and with automatic CPU fallback off.
   `AcceleratorChain.choose` runs the parity check. A tier that doesn't compile, doesn't agree or
-  gives NaN is listed with its reason, and the next is tried.
+  gives NaN is listed with its reason, and the next is tried. A tier with a
+  run stuck in it is passed over the same way.
 - `NativeFinder` and `ScannerCameraPlugin` take `.tflite` beside `.onnx`. A file kept under
   `<name>-<12 hex>.tflite` loads through `LiteRtDetector` or `LiteRtEmbedder`, and an `.onnx` file
   through `OrtDetector` or `OrtEmbedder` as before. Both report through `status()`. Which runtime

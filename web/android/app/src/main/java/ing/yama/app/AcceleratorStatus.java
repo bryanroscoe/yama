@@ -24,6 +24,11 @@ final class AcceleratorStatus {
     static final String GPU = "gpu";
     static final String CPU = "cpu";
 
+    /** A model that says where it runs. */
+    interface Placed {
+        AcceleratorStatus status();
+    }
+
     /** One tier tried: whether it ran, and why not. */
     static final class Try {
         final String tier;

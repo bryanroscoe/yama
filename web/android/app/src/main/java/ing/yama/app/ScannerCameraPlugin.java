@@ -547,8 +547,9 @@ public class ScannerCameraPlugin extends Plugin {
                 }
                 CardFinder.Constants k = constants(c);
                 String id = key + "|" + k.scene + "|" + k.detInput + "|" + k.rotations + "|" + k.refineFill + "|" + k.refineMinSide + "|" + k.cardAspect + "|" + shortSide;
-                // Loaded again for another model, or after it failed (ticking the option again tries once more).
-                if (!id.equals(finder.key()) || !finder.loaded() || finder.failure() != null) {
+                // Loaded again for another model, or after it failed (ticking the option again tries
+                // once more), or when the one loaded is stuck in a find that never answered.
+                if (!id.equals(finder.key()) || !finder.loaded() || finder.failure() != null || finder.stuck()) {
                     byte[] model = NativeFinder.readModel(NativeFinder.modelDir(getContext().getFilesDir()), key);
                     if (model == null) {
                         call.reject("The app doesn't have that model yet", "need-model");
@@ -746,6 +747,7 @@ public class ScannerCameraPlugin extends Plugin {
                     pageFinder = finder.testFinder();
                     pageFinderFor = finder.generation();
                 }
+                finder.needIdle();
                 CardFinder.Result r = pageFinder.find(new CardFinder.Frame(width, height, rgba, 0));
                 JSObject ret = new JSObject();
                 // The page's frames are kept as negative numbers, apart from the camera's.

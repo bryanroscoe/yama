@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * A `.tflite` model of the scanner's run by LiteRT (Google AI Edge, the successor of TensorFlow Lite),
@@ -46,6 +47,28 @@ final class LiteRtRuntime {
     private static volatile String unavailable;
     private static volatile boolean checked;
     private static volatile Set<Accelerator> available;
+
+    /** Runs that should have ended by now and haven't, and the tier each is inside. */
+    private static final Map<Object, String> STUCK = new ConcurrentHashMap<>();
+
+    /**
+     * `run`, on `tier`, hasn't answered in far longer than one takes (NativeFinder). Until it ends
+     * ({@link #ended}) no load turns to that GPU or NPU: a driver that hangs in one call may hang in
+     * the next, and models are loaded on one thread. A run that never ends rules its tier out until
+     * the app restarts. The CPU is never ruled out: nothing else could run the model.
+     */
+    static void stuck(Object run, String tier) {
+        if (!AcceleratorStatus.CPU.equals(tier)) STUCK.put(run, tier);
+    }
+
+    static void ended(Object run) {
+        STUCK.remove(run);
+    }
+
+    /** Why `tier` is passed over: a run is stuck in it, or else `otherwise` (null: try it). */
+    static String skip(String tier, String otherwise) {
+        return STUCK.containsValue(tier) ? "an earlier run on it never answered" : otherwise;
+    }
 
     /** Why LiteRT can't run here (null when it can): its library isn't in the APK for this processor, or didn't load. Checked once. */
     static String unavailable(String nativeLibDir) {
@@ -146,8 +169,11 @@ final class LiteRtRuntime {
         }
     }
 
-    /** One tier of the chain: compiles `file` for `accelerator` alone (no quiet fallback to the CPU). */
-    private static AcceleratorChain.Tier tier(String tier, String engine, Accelerator accelerator, File file, String nativeLibDir, String[] in, String[] out, String skip) {
+    /**
+     * One tier of the chain: compiles `file` for `accelerator` alone (no quiet fallback to the CPU),
+     * unless `skip` says why not, or a run is stuck in it by the time its turn comes.
+     */
+    static AcceleratorChain.Tier tier(String tier, String engine, Accelerator accelerator, File file, String nativeLibDir, String[] in, String[] out, String skip) {
         return new AcceleratorChain.Tier() {
             @Override
             public String tier() {
@@ -161,7 +187,8 @@ final class LiteRtRuntime {
 
             @Override
             public AcceleratorChain.Runner open() throws Exception {
-                if (skip != null) throw new IllegalStateException(skip);
+                String why = skip(tier, skip);
+                if (why != null) throw new IllegalStateException(why);
                 CompiledModel.Options options = new CompiledModel.Options(accelerator);
                 if (accelerator == Accelerator.CPU) options.setCpuOptions(new CompiledModel.CpuOptions(THREADS, null, null));
                 else options.disableAutoFallbackToCpu();

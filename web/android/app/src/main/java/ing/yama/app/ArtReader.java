@@ -5,7 +5,7 @@ package ing.yama.app;
  * the card itself, on ONNX Runtime's CPU) or LiteRtEmbedder (a `.tflite` network on the NPU, GPU or
  * CPU, the warp done by CardWarp). NativeFinder hands either the card's crop of a frame.
  */
-interface ArtReader extends AutoCloseable {
+interface ArtReader extends AcceleratorStatus.Placed, AutoCloseable {
 
     /**
      * The embedding of the card at `quad` (x0, y0, … in scene pixels) in an RGBA `scene` of w × h, for
@@ -17,9 +17,6 @@ interface ArtReader extends AutoCloseable {
     int rows();
 
     int dim();
-
-    /** Where it runs, and every tier tried. */
-    AcceleratorStatus status();
 
     @Override
     void close();
