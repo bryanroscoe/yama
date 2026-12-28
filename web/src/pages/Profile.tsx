@@ -5,7 +5,7 @@ import { api, publicOrigin, type Sharing } from "../api";
 import { advancedOf, useMe } from "../auth";
 import { contactHref } from "../components/PowerOnly";
 import { Button, ButtonLink, ErrorText, Loading, PageHeader } from "../components/ui";
-import { tab } from "../nav";
+import { WORKSHOP } from "../nav";
 import { useCopy } from "../decks/ShareDeck";
 import { isNative } from "../native";
 import { AccountSettings } from "./AccountSettings";
@@ -71,8 +71,8 @@ export function ProfilePage() {
       <Link to="/new"><b>What's new</b><span>What has changed in Yama lately.</span></Link>
       <a href={contactHref()}><b>Help</b><span>How to reach the person who runs Yama.</span></a>
       {me.is_admin && <Link to="/admin"><b>Admin</b><span>Who can sign in, accounts, usage and the server.</span></Link>}
-      {/* With Advanced on (Settings). Phones only: the laptop rail has the Workshop tab (profile.css). */}
-      {advancedOf(me) && <Link to={tab("workshop").to} className="you-workshop"><b>Workshop</b><span>Plans, getting the cards, swap sheets and the lab.</span></Link>}
+      {/* With Advanced on (Settings). Phones only: the laptop rail has the Workshop's tabs (profile.css). */}
+      {advancedOf(me) && <Link to={WORKSHOP.to} className="you-workshop"><b>Workshop</b><span>Plans, getting the cards, swap sheets, printing proxies and simulations.</span></Link>}
     </nav>
     <AccountSettings />
   </main>;

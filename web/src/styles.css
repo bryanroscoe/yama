@@ -1043,7 +1043,9 @@ body::before {
 }
 
 /* The strip of the current tab's pages (components/TabSections.tsx), above the page: an
-   underlined row, the current page's entry text-colored over a 2 px rule. */
+   underlined row, the current page's entry text-colored over a 2 px rule. The full laptop rail
+   lists them itself (.nav-pages), so the strip is for phones, the slim rail, and a page whose tab
+   the rail doesn't have. */
 .tab-sections {
   display: flex;
   gap: 0 22px;
@@ -1094,10 +1096,19 @@ body::before {
 .tab-sections[data-more="start end"] {
   mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
 }
+@media (min-width: 900px) {
+  .tab-sections.for-phone,
+  .shell[data-rail="full"] > .tab-sections.in-rail {
+    display: none;
+  }
+}
 @media (max-width: 899px) {
   .tab-sections {
     gap: 0 18px;
     font-size: var(--t-15);
+  }
+  .tab-sections.for-laptop {
+    display: none;
   }
 }
 
@@ -1133,10 +1144,12 @@ body::before {
   color: var(--text);
 }
 /* Phones: the wordmark and you are in the top bar, and Workshop is a row on the You page, so the
-   bar keeps its five tabs. The rail's toggle and tooltips are a laptop's. */
+   bar keeps its five tabs. The rail's toggle, tooltips and lists of pages are a laptop's. */
 .nav .nav-top,
 .nav a.nav-workshop,
 .nav a.nav-cards,
+.nav .nav-heading,
+.nav .nav-pages,
 .nav .rail-foot,
 .rail-tip {
   display: none;
@@ -1176,16 +1189,19 @@ body::before {
     height: 100dvh;
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    padding: calc(20px + env(safe-area-inset-top)) 16px 16px;
+    gap: 2px;
+    padding: calc(20px + env(safe-area-inset-top)) 16px 0;
     overflow-y: auto;
+    /* Clear of you at the foot, which stays put over the scrolled list (RailPages scrolls to it). */
+    scroll-padding-bottom: 140px;
   }
   .nav a {
     display: flex;
     align-items: center;
     justify-content: flex-start;
     gap: 14px;
-    min-height: 48px;
+    flex: none;
+    min-height: max(42px, var(--target));
     padding: 0 14px;
     border-radius: var(--r-nav);
     font-size: var(--t-base);
@@ -1210,13 +1226,38 @@ body::before {
   .nav a.nav-scan {
     display: none;
   }
+  /* The open tab's pages, under its name. The page you are on has the pill, so its tab doesn't. */
+  .nav .nav-pages {
+    display: grid;
+    flex: none;
+    margin-bottom: 8px;
+  }
+  .nav .nav-pages a {
+    gap: 8px;
+    min-height: var(--target);
+    padding-left: 50px;
+    font-size: var(--t-15);
+    white-space: nowrap;
+  }
+  .nav-inner > a.active:has(+ .nav-pages a.active) {
+    background: none;
+  }
+  /* The Workshop's tabs, under its name; a rule in the slim rail. */
+  .nav .nav-heading {
+    display: block;
+    flex: none;
+    margin: 10px 0 0;
+    padding: 0 14px 2px;
+    font-size: var(--t-sm);
+    color: var(--dim);
+  }
   /* The wordmark, which goes home, and the rail's toggle at the other end of its row. */
   .nav .nav-top {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    margin: 4px 0 20px 14px;
+    margin: 4px 0 12px 14px;
   }
   /* Not a tab: no pill behind it. */
   .nav a.nav-home {
@@ -1255,9 +1296,14 @@ body::before {
     width: 20px;
     height: 20px;
   }
+  /* You stay at the window's foot while a rail taller than the window scrolls behind. */
   .nav .rail-foot {
     display: grid;
     margin-top: auto;
+    position: sticky;
+    bottom: 0;
+    padding-bottom: 16px;
+    background: var(--ground);
   }
 }
 
@@ -1389,6 +1435,13 @@ body::before {
     width: 48px;
     padding: 0;
   }
+  .shell[data-rail="slim"] .nav .nav-heading {
+    width: 32px;
+    margin: 8px 0;
+    padding: 0;
+    border-top: 1px solid var(--line);
+  }
+  .shell[data-rail="slim"] .nav-heading > span,
   .shell[data-rail="slim"] .nav-inner > a > span,
   .shell[data-rail="slim"] .rail-me-text,
   .shell[data-rail="slim"] .rail-bug > span {
