@@ -210,12 +210,17 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
             "lanczos" => "upscaled (Lanczos)",
             _ => "upscaled (AI below 600 dpi, Lanczos above)",
         },
-        match (s["avoidStamp"].as_bool().unwrap_or(true), s["coverStamp"].as_bool().unwrap_or(false)) {
-            (_, true) => "painted out when printed",
-            (true, false) => "avoided where another picture has none",
-            (false, false) => "left alone",
+        match (s["avoidStamp"].as_bool().unwrap_or(true), &s["coverStamp"]) {
+            // The frame's notch stays, for a real holo sticker.
+            (_, Value::String(v)) if v == "spot" => "emptied when printed, keeping the notch as a spot for a sticker",
+            (_, Value::Bool(true)) => "painted out when printed",
+            (true, _) => "avoided where another picture has none",
+            (false, _) => "left alone",
         }
     );
+    if let Some(colour) = colour_words(s) {
+        let _ = writeln!(out, "Pictures print with {colour}.");
+    }
     let _ = writeln!(out, "{}", sheet_words(s, &cards));
     let flip = match s["flip"].as_str().unwrap_or("long") {
         "hand" => "turned over by hand",
@@ -1536,6 +1541,9 @@ fn profile_words(p: &Value, full: bool) -> String {
     };
     let own_sheet = if sheet.dfc_own_sheet { ", on their own sheets" } else { "" };
     let _ = write!(out, " Double-faced cards: {dfc_backs}{own_sheet}.");
+    if let Some(colour) = colour_words(s) {
+        let _ = write!(out, " Pictures print with {colour}.");
+    }
     let log: Vec<Value> = p["calibration_log"].as_array().cloned().unwrap_or_default();
     if log.is_empty() {
         out.push_str(" Calibration log: empty.\n");
@@ -1744,8 +1752,36 @@ fn patch_numbers(args: &Value, key: &str, allowed: &[(&str, f64)], settings: &mu
     Ok(())
 }
 
+/// Reads the `colour` arg into `settings`: whole numbers for the first three, gamma to 0.01, in the
+/// ranges the page's own fields have (types.ts cleanSettings).
+fn patch_colour(args: &Value, settings: &mut serde_json::Map<String, Value>) -> AppResult<()> {
+    let Some(v) = args.get("colour").filter(|v| !v.is_null()) else { return Ok(()) };
+    let o = v.as_object().ok_or_else(|| AppError::bad("colour must be an object"))?;
+    for (k, val) in o {
+        let (low, high, step) = match k.as_str() {
+            "brightness" | "contrast" => (-40.0, 40.0, 1.0),
+            "saturation" => (-60.0, 60.0, 1.0),
+            "gamma" => (0.5, 2.0, 100.0),
+            _ => return Err(AppError::bad(format!("colour.{k}: unknown field"))),
+        };
+        let n = val.as_f64().filter(|n| (low..=high).contains(n)).ok_or_else(|| AppError::bad(format!("colour.{k}: a number from {low} to {high}")))?;
+        let n = (n * step).round() / step;
+        settings.insert(k.clone(), json!(if n == 0.0 { 0.0 } else { n }));
+    }
+    Ok(())
+}
+
+/// The colour settings that aren't "no change", in words: "brightness +20, saturation +15".
+fn colour_words(s: &Value) -> Option<String> {
+    let mut said: Vec<String> = ["brightness", "contrast", "saturation"].iter().filter_map(|k| s[*k].as_f64().filter(|n| *n != 0.0).map(|n| format!("{k} {}", signed(n, 0)))).collect();
+    if let Some(gamma) = s["gamma"].as_f64().filter(|n| *n != 1.0) {
+        said.push(format!("gamma {gamma}"));
+    }
+    (!said.is_empty()).then(|| said.join(", "))
+}
+
 /// `save_print_profile`: create a new print profile (optionally cloning an existing one's settings)
-/// or update an existing one's metadata, back alignment, cutter mat/offset, or flip/orientation.
+/// or update an existing one's metadata, back alignment, cutter mat/offset, flip/orientation or colour.
 pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     let Ctx { st, user, .. } = c;
     let pool = &st.pool;
@@ -1781,6 +1817,7 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
     let mut patch_settings = serde_json::Map::new();
     patch_numbers(args, "back", &[("backRotate", 3.0), ("backOffsetX", 50.0), ("backOffsetY", 50.0)], &mut patch_settings)?;
     patch_numbers(args, "cut_shift", &[("cutShiftX", 3.0), ("cutShiftY", 3.0)], &mut patch_settings)?;
+    patch_colour(args, &mut patch_settings)?;
     if let Some(mat) = arg::opt_text(args, "cut_mat", 20)? {
         if !matches!(mat, "sticky" | "electrostatic") {
             return Err(AppError::bad("cut_mat: sticky or electrostatic"));
@@ -1809,7 +1846,7 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         && default_arg.is_none()
         && patch_settings.is_empty()
     {
-        return Err(AppError::bad("Give at least one field to change (name, printer, paper, notes, default, back, cut_mat, cut_shift, flip or landscape)."));
+        return Err(AppError::bad("Give at least one field to change (name, printer, paper, notes, default, back, cut_mat, cut_shift, flip, landscape or colour)."));
     }
 
     if let Some(wanted) = target {
@@ -2398,7 +2435,7 @@ mod tests {
         let doc = json!({"cards": [
             {"id": "a", "name": "Sol Ring", "count": 2, "front": {"src": "mpc", "id": "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE", "source": "MrTeferi", "dpi": 1200, "stamp": true}},
             {"id": "b", "name": "Delver of Secrets", "count": 1, "backName": "Insectile Aberration", "front": {"src": "scryfall", "id": "6ad8011d-3471-4369-9d68-b264cc027487", "set": "isd", "number": "51"}, "back": null}
-        ], "settings": {"dpi": 1200}});
+        ], "settings": {"dpi": 1200, "coverStamp": "spot", "brightness": 20, "saturation": -15, "gamma": 1.2}});
         let (doc, copies) = crate::print::clean_doc(&doc).unwrap();
         crate::print::save(&pool, &a, "proj-secret-1", "SECRET blue", &doc, copies, crate::print::Base::New, None).await.unwrap();
 
@@ -2407,6 +2444,8 @@ mod tests {
         let (err, one) = call(&app, &a_key, "get_print_projects", json!({"project": "secret blue"})).await;
         assert!(!err, "{one}");
         assert!(one.contains("1 best (1200 dpi)") && one.contains("1 low") && one.contains("has a holo stamp"), "{one}");
+        assert!(one.contains("holo stamps emptied when printed, keeping the notch as a spot for a sticker"), "{one}");
+        assert!(one.contains("Pictures print with brightness +20, saturation -15, gamma 1.2."), "{one}");
         assert!(one.contains("No picture yet: Insectile Aberration"), "{one}");
         assert!(one.contains("Low resolution (upscaled when printed): Delver of Secrets (300 dpi)"), "{one}");
         assert!(one.contains("a double-faced card's back face prints behind its front"), "{one}");
@@ -2906,6 +2945,15 @@ mod tests {
         assert_eq!((p_str.as_str(), pa_str.as_str(), n_str.as_str()), ("", "", ""));
         assert_eq!(serde_json::from_str::<Value>(&s_str).unwrap()["cutMat"], json!("sticky"));
 
+        // A foil stock's colour, picked off the colour test sheet: said and stored, 0 puts it back.
+        let (err, foil) = call(&app, &a_key, "save_print_profile", json!({"profile": new_id, "colour": {"brightness": 20, "saturation": 15, "gamma": 1.2}})).await;
+        assert!(!err && foil.contains("Pictures print with brightness +20, saturation +15, gamma 1.2."), "{foil}");
+        let (s_str,): (String,) = sqlx::query_as("SELECT settings FROM print_profiles WHERE id = ?").bind(&new_id).fetch_one(&pool).await.unwrap();
+        let stored: Value = serde_json::from_str(&s_str).unwrap();
+        assert_eq!((stored["brightness"].as_f64(), stored["saturation"].as_f64(), stored["gamma"].as_f64(), &stored["cutMat"]), (Some(20.0), Some(15.0), Some(1.2), &json!("sticky")));
+        let (err, plain) = call(&app, &a_key, "save_print_profile", json!({"profile": new_id, "colour": {"brightness": 0, "saturation": 0, "gamma": 1}})).await;
+        assert!(!err && !plain.contains("Pictures print with"), "{plain}");
+
         // Updating the base profile preserves its calibration log.
         let (err, base_up) = call(&app, &a_key, "save_print_profile", json!({"profile": "prof-base-01", "default": true, "notes": "Updated note"})).await;
         assert!(!err && base_up.contains("(default)") && base_up.contains("Calibration log: 1 sheet"), "{base_up}");
@@ -2948,6 +2996,9 @@ mod tests {
             json!({"name": "Bad mat", "cut_mat": "standard"}),
             json!({"name": "Bad shift", "cut_shift": {"cutShiftX": 9.0}}),
             json!({"name": "Bad shift key", "cut_shift": {"extra": 1.0}}),
+            json!({"name": "Bad colour", "colour": {"brightness": 41}}),
+            json!({"name": "Bad gamma", "colour": {"gamma": 0}}),
+            json!({"name": "Bad colour key", "colour": {"hue": 10}}),
         ] {
             let (err, msg) = call(&app, &a_key, "save_print_profile", bad_args.clone()).await;
             assert!(err, "expected error for {bad_args}: {msg}");

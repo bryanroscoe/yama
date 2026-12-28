@@ -182,6 +182,8 @@ describe("the laptop rail", () => {
     expect(host.querySelector(".nav-pages")).toBeNull();
     expect(host.querySelector(".tab-sections.for-laptop")?.className).not.toContain("in-rail");
     await act(async () => client.setQueryData(["me"], { id: "u1", email: "pat@example.com", display_name: "Pat Rivers", is_admin: false, advanced: true }));
+    // The query tells the page on its next tick.
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
     expect(host.querySelector(".nav-heading")?.textContent).toBe("Workshop");
     expect(tabs().map((a) => a.textContent)).toEqual(["Play", "Decks", "Cards", "Scan", "Collection", "Playgroup", "Plans", "Print", "Simulations"]);
     expect([...host.querySelectorAll(".nav-pages a")].map((a) => a.textContent)).toEqual(["Projects", "Custom cards", "Print log"]);

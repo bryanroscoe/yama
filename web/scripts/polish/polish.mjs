@@ -915,7 +915,8 @@ async function shoot() {
     // pages (/precons/..., /u/..., /d/...).
     const appRoute = (u) => appMatchers.some((m) => m.re.test(u.pathname));
     const allowed = (u) =>
-      u.origin === base.origin && !NEVER_VISIT.some((re) => re.test(u.pathname)) && (!only || only.test(u.pathname)) && !(exclude && exclude.test(u.pathname));
+      // A blob: link has the page's origin too, and nothing to visit.
+      u.protocol === base.protocol && u.origin === base.origin && !NEVER_VISIT.some((re) => re.test(u.pathname)) && (!only || only.test(u.pathname)) && !(exclude && exclude.test(u.pathname));
     const enqueue = (u, force = false) => {
       u.hash = "";
       if (!allowed(u)) return;

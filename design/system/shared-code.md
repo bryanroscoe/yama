@@ -1,7 +1,9 @@
 # Shared code in the app
 
 What the web app has one of, so a page doesn't grow its own. `web/src/conventions.test.ts` fails
-when a page goes round one of these. Add a section here with each new shared piece.
+when a page goes round one of these. Every component is
+listed in [components.md](components.md), the general ones are drawn at Admin, Design; add a section here for one that
+needs explaining.
 
 ## Formatting: `@yama/core` (`packages/core/src/format.ts`)
 

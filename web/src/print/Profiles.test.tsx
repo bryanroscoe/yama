@@ -78,9 +78,14 @@ describe("print profiles", () => {
     await show({ ...HOME, profileId: "home0001" });
     const facts = rows().map((r) => [...r.querySelectorAll("dl > div")].map((d) => [...d.children].map((c) => c.textContent)));
     expect(facts).toEqual([
-      [["Printer", "ET-8550"], ["Paper", "Not set"], ["Page", "Letter, landscape"], ["Backs", "By hand, other end first"]],
-      [["Printer", "Not set"], ["Paper", "Thin glossy"], ["Page", "Letter, portrait"], ["Backs", "Duplex, long edge"]],
+      [["Printer", "ET-8550"], ["Paper", "Not set"], ["Page", "Letter, landscape"], ["Backs", "By hand, other end first"], ["Colour", "No change"]],
+      [["Printer", "Not set"], ["Paper", "Thin glossy"], ["Page", "Letter, portrait"], ["Backs", "Duplex, long edge"], ["Colour", "No change"]],
     ]);
+    // A foil stock's own colour.
+    profiles = [START[0]!, { ...START[1]!, settings: cleanSettings({ page: "letter", flip: "long", brightness: 20, saturation: 15 }) }];
+    await act(async () => client.invalidateQueries());
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(rows()[1]!.textContent).toContain("Brightness +20, saturation +15");
     expect(rows()[0]!.querySelector("details")).toBeNull();
     const notes = rows()[1]!.querySelector("details")!;
     expect(notes.open).toBe(false);

@@ -5,6 +5,10 @@
 import {
   bleedMm,
   calibrationPages,
+  COLOUR_TRIES,
+  colourTestPages,
+  colourTestProject,
+  colourWords,
   changesColour,
   cutRadius,
   cutSlotsFor,
@@ -18,6 +22,7 @@ import {
   imageKey,
   imagesNeeded,
   jpegInfo,
+  mendEdges,
   paginate,
   sheetPages,
   sheetTrims,
@@ -33,12 +38,14 @@ import {
   type ImageRef,
   type JpegInfo,
   type PrintMode,
+  type PrintCard,
   type PrintProject,
   type PrintSettings,
   type SheetAbout,
   type SplitBackPairing,
   type Upscale,
   type YamaPictureSpec,
+  withColour,
 } from "@yama/core/print";
 import { BUILD_COMMIT } from "../clientBuild";
 import { getCustomCard } from "./customApi";
@@ -131,7 +138,7 @@ const release = (c: HTMLCanvasElement) => {
 
 function toJpeg(c: HTMLCanvasElement, quality: number): Promise<Blob> {
   return new Promise((resolve, reject) =>
-    c.toBlob((b) => (b ? resolve(b) : reject(new Error("The browser couldn't make a picture: it may be out of memory. Try fewer sheets at once, a lower resolution, or smaller files (Layout, Pictures)."))), "image/jpeg", quality),
+    c.toBlob((b) => (b ? resolve(b) : reject(new Error("The browser couldn't make a picture: it may be out of memory. Try fewer sheets at once, a lower resolution, or smaller files (Layout, Quality)."))), "image/jpeg", quality),
   );
 }
 
@@ -160,6 +167,23 @@ function edgeColor(img: ImageBitmap): string {
   return n ? `rgb(${Math.round(r / n)} ${Math.round(g / n)} ${Math.round(b / n)})` : "#000";
 }
 
+/** The picture with any stray line at its edge replaced (core mendEdges); the same one when it has none. */
+async function mended(img: ImageBitmap): Promise<ImageBitmap> {
+  const c = canvasOf(img.width, img.height);
+  try {
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return img;
+    ctx.drawImage(img, 0, 0);
+    const px = ctx.getImageData(0, 0, c.width, c.height);
+    if (!mendEdges(px)) return img;
+    const next = await createImageBitmap(px);
+    img.close();
+    return next;
+  } finally {
+    release(c);
+  }
+}
+
 /** The card a picture shows and the bleed it already has, in its own pixels. */
 function ownCard(img: { width: number; height: number }, source: ImageRef["src"], s: PrintSettings, knownBleedMm = 0) {
   // Scryfall's and 0-bleed Yama scans are the card exactly; bleed-tolerant Yama backs carry known real bleed around a 63 × 88 mm Magic card;
@@ -183,8 +207,8 @@ export interface RedrawOptions {
   source: ImageRef["src"];
   /** Known real bleed already baked into a built-in Yama picture (mm around a 63 × 88 mm card). */
   knownBleedMm?: number;
-  /** Paint out a holo stamp if the picture has one. */
-  cover?: boolean;
+  /** Paint out a holo stamp if the picture has one, or empty it for a sticker ("spot"). */
+  cover?: boolean | "spot";
   signal?: AbortSignal;
   onProgress?: (label: string) => void;
 }
@@ -240,6 +264,8 @@ export async function redraw(blob: Blob, s: PrintSettings, bleed: number, opts: 
   }
   try {
     const own = ownCard(img, opts.source, s, opts.knownBleedMm ?? 0);
+    // A stray line at the edge of a picture without bleed would be stretched into the bleed.
+    if (own.b === 0 && opts.source !== "yama" && img.width * img.height <= AI_MAX_PIXELS) img = await mended(img);
     const fill = s.bleedFill === "black" ? "#000" : edgeColor(img);
     const upscaled = upscaleMethod(own.dpi, img.width * img.height, s);
     const colour = changesColour(s) ? { brightness: s.brightness, contrast: s.contrast, saturation: s.saturation, gamma: s.gamma } : null;
@@ -257,7 +283,7 @@ export async function redraw(blob: Blob, s: PrintSettings, bleed: number, opts: 
       // Never past MAX_PIXELS, however small the picture began.
       const k = upscaled === "none" ? 1 : Math.min(s.dpi / own.dpi, Math.sqrt(MAX_PIXELS / (img.width * img.height)));
       const done = await processPicture(
-        { pixels, width: img.width, height: img.height, cover: !!opts.cover, cardW: own.card.w, cardH: own.card.h, method: upscaled, target: upscaled === "none" ? null : { width: Math.round(img.width * k), height: Math.round(img.height * k) }, colour },
+        { pixels, width: img.width, height: img.height, cover: opts.cover ?? false, cardW: own.card.w, cardH: own.card.h, method: upscaled, target: upscaled === "none" ? null : { width: Math.round(img.width * k), height: Math.round(img.height * k) }, colour },
         opts.onProgress,
         opts.signal,
       );
@@ -525,9 +551,10 @@ async function redrawYamaTileCard(
   }
 }
 
-// Painted out when asked, unless the picture is known to have none: Yama's scanned card back and
+// Painted out (or emptied for a sticker) when asked, unless the picture is known to have none: Yama's scanned card back and
 // custom cards have no holo stamp, and scanning 12 megapixels wastes memory.
-export const coversStamp = (ref: ImageRef, s: Pick<PrintSettings, "coverStamp">) => !!s.coverStamp && ref.src !== "yama" && ref.src !== "custom" && !(ref.src === "mpc" && ref.stamp === false);
+export const coversStamp = (ref: ImageRef, s: Pick<PrintSettings, "coverStamp">): PrintSettings["coverStamp"] =>
+  ref.src !== "yama" && ref.src !== "custom" && !(ref.src === "mpc" && ref.stamp === false) && s.coverStamp;
 
 /** Render a custom card directly at the sheet's exact DPI and requested bleed mm, preserving exact geometry through optional colour adjustments. */
 async function prepareCustom(ref: Extract<ImageRef, { src: "custom" }>, s: PrintSettings, bleed: number, opts: { signal?: AbortSignal; onProgress?: (label: string) => void }): Promise<Ready> {
@@ -715,6 +742,61 @@ export function calibrationPdf(s: PrintSettings, profile?: ProfileWords): Blob {
   const now = new Date();
   rememberSheet(s);
   return new Blob(writePdf(calibrationPages(s, localDay(now), sheetAbout(now, profile)), new Map(), { title: "Calibration sheet", duplex: duplexEdge(s) }) as BlobPart[], { type: "application/pdf" });
+}
+
+/** The colour test's sharpest: its colour is what's judged, and eight pictures at 1200 dpi would take long and weigh much. */
+const COLOUR_TEST_DPI = 600;
+
+/** The settings the sheet prints with: the project's, less its own colour, which each card sets, and no sharper than the test needs. */
+export const colourTestSettings = (s: PrintSettings): PrintSettings => ({
+  ...withColour(s, COLOUR_TRIES[0]!.colour),
+  dpi: Math.min(s.dpi, COLOUR_TEST_DPI) as PrintSettings["dpi"],
+  upscale: s.upscale === "ai" ? "lanczos" : s.upscale,
+});
+
+/** One card at each of the colour test's settings, named on the cards. The picture is got and upscaled once, then coloured for each. */
+export async function colourTestPdf(
+  s: PrintSettings,
+  card: Pick<PrintCard, "name" | "front" | "bleed">,
+  opts: { stock?: string; signal?: AbortSignal; onProgress?: (label: string) => void; profile?: ProfileWords } = {},
+): Promise<Blob> {
+  if (!card.front) throw new Error(`${card.name} has no picture yet.`);
+  const p = colourTestProject(colourTestSettings(s), card, opts.stock);
+  const plain = await prepare(card.front, p.settings, opts);
+  const ready = new Map<string, Ready>();
+  const img = await createImageBitmap(plain.data);
+  const c = canvasOf(img.width, img.height);
+  try {
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    if (!ctx) throw new Error("The browser couldn't change the picture's colour.");
+    for (const { letter, colour } of COLOUR_TRIES) {
+      if (opts.signal?.aborted) throw new DOMException("Stopped", "AbortError");
+      const key = `${plain.key} ${letter}`;
+      if (!changesColour(colour)) {
+        ready.set(letter, { ...plain, key });
+        continue;
+      }
+      opts.onProgress?.(`Coloring ${letter}: ${colourWords(colour)}`);
+      ctx.drawImage(img, 0, 0);
+      const done = await processPicture(
+        { pixels: ctx.getImageData(0, 0, c.width, c.height).data.buffer as ArrayBuffer, width: c.width, height: c.height, cover: false, cardW: s.cardW, cardH: s.cardH, method: "none", target: null, colour },
+        undefined,
+        opts.signal,
+      );
+      ctx.putImageData(new ImageData(new Uint8ClampedArray(done.pixels), done.width, done.height), 0, 0);
+      const data = await toJpeg(c, jpegQuality(s));
+      const info = jpegInfo(new Uint8Array(await data.slice(0, 256 * 1024).arrayBuffer()));
+      if (!info) throw new Error("The browser made a picture the PDF can't hold.");
+      ready.set(letter, { ...plain, key, info, data });
+    }
+  } finally {
+    img.close();
+    release(c);
+  }
+  const now = new Date();
+  const pages = colourTestPages(p, (letter) => ready.get(letter) ?? null, localDay(now), sheetAbout(now, opts.profile));
+  const images = new Map([...ready.values()].map((r) => [r.key, { ...r.info, length: r.data.size, data: r.data }]));
+  return new Blob(writePdf(pages, images, { title: "Colour test sheet" }) as BlobPart[], { type: "application/pdf" });
 }
 
 const fileSafe = (s: string) => s.replace(/[\\/:*?"<>|]+/g, "").trim() || "card";

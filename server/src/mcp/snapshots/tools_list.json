@@ -1257,7 +1257,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Create a new print profile (optionally cloning settings and printer from copy_from) or update an existing one's name, printer, paper, notes, default flag, back alignment, cutter mat/offset, flip or orientation. Saves directly.",
+      "description": "Create a new print profile (optionally cloning settings and printer from copy_from) or update an existing one's name, printer, paper, notes, default flag, back alignment, cutter mat/offset, flip, orientation or colour. Saves directly.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1282,6 +1282,34 @@
                 "maximum": 3,
                 "minimum": -3,
                 "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "colour": {
+            "additionalProperties": false,
+            "description": "Picture colour, such as the pick from their colour test sheet on foil. 0 (gamma 1) is no change.",
+            "properties": {
+              "brightness": {
+                "maximum": 40,
+                "minimum": -40,
+                "type": "integer"
+              },
+              "contrast": {
+                "maximum": 40,
+                "minimum": -40,
+                "type": "integer"
+              },
+              "gamma": {
+                "description": "Above 1 lifts dark parts.",
+                "maximum": 2,
+                "minimum": 0.5,
+                "type": "number"
+              },
+              "saturation": {
+                "maximum": 60,
+                "minimum": -60,
+                "type": "integer"
               }
             },
             "type": "object"

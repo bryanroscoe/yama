@@ -1,0 +1,109 @@
+/* Admin, Design (DesignPage.tsx): only how the pieces are laid out. Never restyle a piece here:
+   the page would show something the app doesn't. */
+
+.ds-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.ds-section > h2 {
+  margin: 0;
+  font-weight: 800;
+  font-size: var(--t-28);
+}
+.ds-piece {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-3);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--line);
+}
+.ds-piece > h3 {
+  margin: 0;
+  font-size: var(--t-18);
+}
+.ds-piece > * {
+  max-width: 100%;
+}
+.ds-piece > .page-head {
+  width: 100%;
+}
+.ds-value {
+  font-family: var(--body);
+  font-size: var(--t-sm);
+  line-height: 1.4;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.ds-value b {
+  color: var(--text);
+}
+.ds-swatches,
+.ds-corners {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: var(--s-2);
+}
+.ds-swatches li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.ds-swatch {
+  height: 56px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-tile);
+}
+.ds-type {
+  margin: 0;
+  line-height: 1.1;
+}
+.ds-type.is-display {
+  font-family: var(--display);
+  font-weight: 800;
+}
+.ds-space {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.ds-space > span:first-child {
+  height: 16px;
+  background: var(--text);
+}
+.ds-corners li {
+  padding: var(--s-4) var(--s-3);
+  background: var(--raised);
+  text-align: center;
+}
+.ds-art {
+  width: min(100%, 560px);
+  height: 220px;
+  display: flex;
+  align-items: flex-end;
+  padding: var(--s-3);
+}
+.ds-art-name {
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: var(--t-28);
+}
+.ds-cards {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--s-3);
+}
+.ds-cards .card-img,
+.ds-cards .card-fallback {
+  width: 160px;
+}
+.ds-thumb {
+  width: 48px;
+  border-radius: var(--card-radius);
+}
