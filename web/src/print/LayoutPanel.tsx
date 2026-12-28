@@ -58,11 +58,13 @@ import {
   type Upscaler,
 } from "@yama/core/print";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ask } from "../components/confirm";
 import { HelpPopover } from "../components/HelpPopover";
 import { canLocalMacPreview, openPdf, saveFile } from "../download";
 import { CalibrationReader } from "./CalibrationReader";
 import { CutReader } from "./CutReader";
+import { MenuSeparator, MoreMenu } from "../components/MoreMenu";
 import { ActionBar, Button, CheckRow, Details, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
 import { addCalibration, addCut, defaultsKey, deleteProfile, listProfiles, profilesKey, putProfile, removeCalibration, removeCut, skipCalibration, skipCut, type Profile } from "./api";
 import { matchingProfile, profileWords } from "./ExportDialog";
@@ -220,6 +222,7 @@ interface Draft {
 }
 
 function ProfileForm({
+  title,
   draft: d,
   saving,
   error,
@@ -227,6 +230,7 @@ function ProfileForm({
   onSave,
   onCancel,
 }: {
+  title: string;
   draft: Draft;
   saving: boolean;
   error: unknown;
@@ -234,6 +238,9 @@ function ProfileForm({
   onSave: () => void;
   onCancel: () => void;
 }) {
+  // It opens from a menu that closes, in place of the profile it edits: focus and the scroll follow it.
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => form.current?.focus(), []);
   const text = (key: "name" | "printer" | "paper", label: string, max: number) => (
     <Field label={label}>
       <input value={d[key]} maxLength={max} disabled={saving} onChange={(e) => setD({ ...d, [key]: e.target.value })} />
@@ -241,17 +248,21 @@ function ProfileForm({
   );
   return (
     <form
+      ref={form}
+      tabIndex={-1}
+      aria-label={title}
       className="pp-profile-form"
       onSubmit={(e) => {
         e.preventDefault();
         if (d.name.trim() && !saving) onSave();
       }}
     >
+      <h4>{title}</h4>
       {text("name", "Profile name", 80)}
       {text("printer", "Printer", 120)}
       {text("paper", "Paper or card stock", 120)}
-      <Field label="Printer settings and notes (quality, paper type, color, what worked)">
-        <textarea rows={3} value={d.notes} maxLength={2000} disabled={saving} onChange={(e) => setD({ ...d, notes: e.target.value })} />
+      <Field label="Notes">
+        <textarea rows={4} placeholder="Printer settings, color, what worked" value={d.notes} maxLength={2000} disabled={saving} onChange={(e) => setD({ ...d, notes: e.target.value })} />
       </Field>
       <CheckRow checked={d.default} disabled={saving} onChange={(e) => setD({ ...d, default: e.target.checked })}>
         New projects start with this profile
@@ -267,6 +278,19 @@ function ProfileForm({
       {!!error && <ErrorText error={error} small />}
     </form>
   );
+}
+
+/** What every profile says about itself, in the same order, so they compare at a glance. */
+function profileFacts(p: Profile): [string, string | null][] {
+  const s = cleanSettings(p.settings);
+  const { pageW, pageH } = grid(s);
+  const page = s.page === "custom" ? `${s.pageW} × ${s.pageH} mm` : PAGE_SIZES[s.page].label.replace(/ \(.*/, "");
+  return [
+    ["Printer", p.printer || null],
+    ["Paper", p.paper || null],
+    ["Page", `${page}, ${pageW > pageH ? "landscape" : "portrait"}`],
+    ["Backs", turnedByHand(s) ? `By hand, ${s.flip === "hand-same" ? "same" : "other"} end first` : `Duplex, ${s.flip} edge`],
+  ];
 }
 
 /** The account's print profiles: use one on this project, update one from it, make one the default. */
@@ -305,61 +329,132 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
   });
   const profiles = q.data?.profiles ?? [];
   const using = matchingProfile(s, profiles);
+  // A new profile is usually another paper for the same printer.
+  const base = using ?? profiles.find((p) => p.id === s.profileId) ?? profiles.find((p) => p.default);
   const edit = (p: Profile, settings: unknown = p.settings): Draft => ({ nonce: Date.now(), id: p.id, name: p.name, printer: p.printer, paper: p.paper, notes: p.notes, default: p.default, settings });
+  const list = useRef<HTMLUListElement>(null);
+  const send = (d: Draft) => {
+    if (qc.isMutating({ mutationKey: PROFILE_SAVE_KEY }) > 0) return;
+    save.mutate(d);
+  };
+  const open = (d: Draft) => (save.reset(), setDraft(d));
+  const update = async (p: Profile) => {
+    if (await ask({ title: `Update "${p.name}"?`, body: "This project's settings replace the ones it has.", confirm: "Update profile" })) send(edit(p, s));
+  };
+  const drop = async (p: Profile) => {
+    const logged = cleanCalibrationLog(p.calibration_log).length + cleanCutLog(p.cut_log).length > 0;
+    if (await ask({ title: `Delete "${p.name}"?`, body: logged ? "Its notes, calibration log and cut log go too." : p.notes ? "Its notes go too." : undefined, confirm: "Delete profile", danger: true })) remove.mutate(p.id);
+  };
+  const form = draft && (
+    <ProfileForm
+      key={draft.nonce}
+      title={profiles.some((p) => p.id === draft.id) ? "Edit profile" : "New profile"}
+      draft={draft}
+      saving={anySaving}
+      error={save.error}
+      onChange={setDraft}
+      onSave={() => send(draft)}
+      onCancel={() => {
+        save.reset();
+        setDraft(null);
+        // Back to the profile it was opened from, not the top of the page.
+        [...(list.current?.children ?? [])].find((li): li is HTMLElement => li instanceof HTMLElement && li.dataset.profile === draft.id)?.focus();
+      }}
+    />
+  );
   return (
     <>
-      <p className="small dim">{using ? `This project uses "${using.name}".` : "This project's settings aren't any profile's."}</p>
       {q.error && <ErrorText error={q.error} small />}
       {profiles.length > 0 && (
-        <ul className="pp-profiles">
+        <ul className="pp-profiles" ref={list}>
           {profiles.map((p) => (
-            <li key={p.id} className="pp-profile">
-              <span>
-                <b>{p.name}</b> {p.default && <StatusPill tone="good">Default</StatusPill>}
-                {(p.printer || p.paper) && <span className="small dim"> {[p.printer, p.paper].filter(Boolean).join(", ")}</span>}
-              </span>
-              {p.notes && <span className="small dim pp-profile-notes">{p.notes}</span>}
-              <ActionBar>
-                <Button size="small" disabled={anySaving || using?.id === p.id} onClick={() => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip, calibrationCorrected: x.calibrationCorrected, profileId: p.id }), "profile")}>
-                  Use
-                </Button>
-                <Button size="small" variant="quiet" disabled={anySaving} onClick={() => (save.reset(), setDraft(edit(p, s)))}>
-                  Update {p.name}
-                </Button>
-                <Button size="small" variant="quiet" disabled={anySaving} onClick={() => (save.reset(), setDraft(edit(p)))}>
-                  Edit
-                </Button>
-                <Button size="small" variant="quiet" danger disabled={anySaving || remove.isPending} onClick={() => remove.mutate(p.id)}>
-                  Delete
-                </Button>
-              </ActionBar>
+            <li key={p.id} className="pp-profile" data-profile={p.id} tabIndex={-1}>
+              {draft?.id === p.id ? (
+                form
+              ) : (
+                <>
+                  <div className="pp-profile-head">
+                    <h4>{p.name}</h4>
+                    {p.default && <StatusPill>Default</StatusPill>}
+                  </div>
+                  <dl className="pp-profile-facts small">
+                    {profileFacts(p).map(([label, value]) => (
+                      <div key={label}>
+                        <dt>{label}</dt>
+                        <dd className={value ? undefined : "dim"}>{value ?? "Not set"}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  {p.notes.trim() && (
+                    <Details label="Notes">
+                      <p className="small pp-profile-notes">{p.notes.trim()}</p>
+                    </Details>
+                  )}
+                  <ActionBar align="between">
+                    {using?.id === p.id ? (
+                      <StatusPill tone="good">In use</StatusPill>
+                    ) : (
+                      <Button
+                        size="small"
+                        aria-label={`Use ${p.name}`}
+                        disabled={anySaving}
+                        onClick={() => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip, calibrationCorrected: x.calibrationCorrected, profileId: p.id }), "profile")}
+                      >
+                        Use
+                      </Button>
+                    )}
+                    <MoreMenu
+                      size="small"
+                      variant="outline"
+                      title={p.name}
+                      label={
+                        <>
+                          More<span className="visually-hidden"> for {p.name}</span>
+                        </>
+                      }
+                    >
+                      <Button disabled={anySaving} onClick={() => open(edit(p))}>
+                        Edit
+                      </Button>
+                      {using?.id !== p.id && (
+                        <Button disabled={anySaving} onClick={() => void update(p)}>
+                          Update from this project
+                        </Button>
+                      )}
+                      {!p.default && (
+                        <Button disabled={anySaving} onClick={() => send({ ...edit(p), default: true })}>
+                          Make default
+                        </Button>
+                      )}
+                      <MenuSeparator />
+                      <Button danger disabled={anySaving || remove.isPending} onClick={() => void drop(p)}>
+                        Delete
+                      </Button>
+                    </MoreMenu>
+                  </ActionBar>
+                </>
+              )}
             </li>
           ))}
         </ul>
       )}
-      {draft ? (
-        <ProfileForm
-          key={draft.nonce}
-          draft={draft}
-          saving={anySaving}
-          error={save.error}
-          onChange={setDraft}
-          onSave={() => {
-            if (qc.isMutating({ mutationKey: PROFILE_SAVE_KEY }) > 0) return;
-            save.mutate(draft);
-          }}
-          onCancel={() => (save.reset(), setDraft(null))}
-        />
-      ) : (
+      {/* A new one, or one deleted elsewhere while it was being edited. */}
+      {draft && !profiles.some((p) => p.id === draft.id) && form}
+      {!draft && (
         <ActionBar>
-          <Button size="small" disabled={anySaving} onClick={() => (save.reset(), setDraft({ nonce: Date.now(), id: newProfileId(), name: "", printer: "", paper: "", notes: "", default: !profiles.length, settings: s }))}>
-            Save these settings as a profile
+          <Button
+            size="small"
+            disabled={anySaving}
+            onClick={() => open({ nonce: Date.now(), id: newProfileId(), name: "", printer: base?.printer ?? "", paper: "", notes: "", default: !profiles.length, settings: s })}
+          >
+            New profile
           </Button>
           <Button size="small" variant="quiet" onClick={() => set((x) => ({ ...DEFAULT_SETTINGS, sort: x.sort }))}>
-            Reset to Yama's defaults
+            Use Yama's defaults
           </Button>
         </ActionBar>
       )}
+      {!draft && save.error && <ErrorText error={save.error} small />}
       {remove.error && <ErrorText error={remove.error} small />}
     </>
   );
@@ -700,10 +795,10 @@ export function ProfileBar({ settings: s, set, onOpenProfiles }: { settings: Pri
                 save.mutate(base);
               }}
             >
-              {save.isPending ? "Updating…" : `Update ${base.name}`}
+              {save.isPending ? "Updating…" : "Update profile"}
             </Button>
             <Button size="small" disabled={anySaving} onClick={() => putBack(base)}>
-              Reset to {base.name}
+              Reset to profile
             </Button>
           </ActionBar>
         </>
@@ -711,7 +806,7 @@ export function ProfileBar({ settings: s, set, onOpenProfiles }: { settings: Pri
         <div className="pp-profile-row">
           <span className="small dim">Custom settings</span>
           <Button size="small" variant="quiet" onClick={() => putBack(fallback)}>
-            Reset to {fallback.name}
+            Reset to default
           </Button>
         </div>
       ) : profiles.length ? (

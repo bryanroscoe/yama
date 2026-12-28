@@ -1,0 +1,130 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanSettings, type PrintSettings } from "@yama/core/print";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mock = vi.hoisted(() => ({ api: vi.fn(), ask: vi.fn() }));
+vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), api: mock.api }));
+vi.mock("../components/confirm", () => ({ ask: mock.ask }));
+import { LayoutPanel } from "./LayoutPanel";
+
+const at = { created_at: "2026-12-06T10:00:00Z", updated_at: "2026-12-06T10:00:00Z" };
+const HOME = cleanSettings({ page: "letter", landscape: true, flip: "hand" });
+const profiles = [
+  { ...at, id: "home0001", name: "Home", printer: "ET-8550", paper: "", notes: "", default: true, settings: HOME },
+  { ...at, id: "duplex01", name: "A long name for thin glossy duplex", printer: "", paper: "Thin glossy", notes: "Best on High.\nLet it dry.", default: false, settings: cleanSettings({ page: "letter", flip: "long" }) },
+];
+
+let host: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+let client: QueryClient;
+let writes: { path: string; method: string; json?: Record<string, unknown> }[];
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  writes = [];
+  mock.ask.mockReset();
+  mock.api.mockReset();
+  mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: Record<string, unknown> }) => {
+    if (init?.method) {
+      writes.push({ path, method: init.method, json: init.json });
+      return {};
+    }
+    if (path === "/api/print/profiles") return { profiles, max: 50 };
+    throw new Error(`unexpected ${path}`);
+  });
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  client.clear();
+});
+
+const show = async (settings: PrintSettings, set: (f: (s: PrintSettings) => PrintSettings) => void = vi.fn()) => {
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <LayoutPanel settings={settings} set={set} initialTab="profiles" />
+      </QueryClientProvider>,
+    ),
+  );
+  // The profiles arrive a tick later.
+  await act(async () => new Promise((r) => setTimeout(r, 0)));
+};
+const rows = () => [...host.querySelectorAll<HTMLElement>(".pp-profile")];
+const press = (label: string, within: ParentNode = document) =>
+  act(async () => [...within.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === label)!.click());
+const more = async (i: number, label: string) => {
+  await act(async () => rows()[i]!.querySelector<HTMLButtonElement>(".more-menu > button")!.click());
+  await press(label, document.querySelector(".more-menu-items")!);
+};
+const field = (label: string) => [...host.querySelectorAll("label")].find((l) => l.textContent?.startsWith(label))!.querySelector("input")!;
+
+describe("print profiles", () => {
+  it("says the same facts about every profile, notes folded", async () => {
+    await show({ ...HOME, profileId: "home0001" });
+    const facts = rows().map((r) => [...r.querySelectorAll("dl > div")].map((d) => [...d.children].map((c) => c.textContent)));
+    expect(facts).toEqual([
+      [["Printer", "ET-8550"], ["Paper", "Not set"], ["Page", "Letter, landscape"], ["Backs", "By hand, other end first"]],
+      [["Printer", "Not set"], ["Paper", "Thin glossy"], ["Page", "Letter, portrait"], ["Backs", "Duplex, long edge"]],
+    ]);
+    expect(rows()[0]!.querySelector("details")).toBeNull();
+    const notes = rows()[1]!.querySelector("details")!;
+    expect(notes.open).toBe(false);
+    expect(notes.textContent).toContain("Let it dry.");
+    // The one in use says so in place of its Use button.
+    expect(rows()[0]!.textContent).toContain("In use");
+    expect(rows()[0]!.querySelector('[aria-label="Use Home"]')).toBeNull();
+  });
+
+  it("uses a profile in one press, keeping the project's own order", async () => {
+    let s: PrintSettings = { ...HOME, sort: "name", profileId: "home0001" } as PrintSettings;
+    await show(s, (f) => (s = f(s)));
+    await press("Use A long name for thin glossy duplex");
+    expect(s).toMatchObject({ flip: "long", profileId: "duplex01", sort: "name" });
+  });
+
+  it("asks before deleting or updating, and does neither on Cancel", async () => {
+    await show({ ...HOME, profileId: "home0001" });
+    mock.ask.mockResolvedValue(false);
+    await more(1, "Delete");
+    await more(1, "Update from this project");
+    expect(mock.ask).toHaveBeenCalledTimes(2);
+    expect(writes).toEqual([]);
+    mock.ask.mockResolvedValue(true);
+    await more(1, "Update from this project");
+    expect(writes.at(-1)).toMatchObject({ path: "/api/print/profiles/duplex01", method: "PUT", json: { paper: "Thin glossy", notes: "Best on High.\nLet it dry.", settings: { flip: "hand", profileId: null } } });
+    await more(1, "Delete");
+    expect(writes.at(-1)).toMatchObject({ path: "/api/print/profiles/duplex01", method: "DELETE" });
+  });
+
+  it("makes a profile the default without touching its settings", async () => {
+    await show({ ...HOME, profileId: "home0001" });
+    await more(1, "Make default");
+    expect(writes).toMatchObject([{ path: "/api/print/profiles/duplex01", method: "PUT", json: { default: true, name: "A long name for thin glossy duplex", settings: { flip: "long" } } }]);
+  });
+
+  it("edits in the profile's own place, and Cancel goes back to it", async () => {
+    await show({ ...HOME, profileId: "home0001" });
+    await more(1, "Edit");
+    expect(rows()[1]!.querySelector("form")).not.toBeNull();
+    expect(field("Profile name").value).toBe("A long name for thin glossy duplex");
+    await press("Cancel", rows()[1]!);
+    expect(host.querySelector("form")).toBeNull();
+    expect(document.activeElement).toBe(rows()[1]);
+  });
+
+  it("starts a new profile with the printer in use", async () => {
+    await show({ ...HOME, profileId: "home0001" });
+    await press("New profile");
+    expect(field("Printer").value).toBe("ET-8550");
+    expect(field("Paper or card stock").value).toBe("");
+  });
+});
