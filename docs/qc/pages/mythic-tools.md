@@ -6,7 +6,7 @@ routes:
 files:
   - web/src/bridges/mythic/
   - web/src/pages/mythicImport.ts
-looked: never
+looked: 2026-12-27 4493ed598559 laptop and phone, first screens, production
 worked: never
 ---
 

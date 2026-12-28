@@ -25,7 +25,7 @@ files:
   - web/src/plan/source-pricing.ts
   - web/src/plan/live-stock.ts
   - web/src/plan/useLiveStock.ts
-looked: never
+looked: 2026-12-27 d9f60992cf25 laptop and phone, first screens, production
 worked: never
 ---
 

@@ -4,7 +4,7 @@ routes:
   - /decks/changes
 files:
   - web/src/advisor/
-looked: never
+looked: 2026-12-27 dd6f208524ff laptop and phone, first screens, production
 worked: never
 ---
 

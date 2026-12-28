@@ -10,8 +10,8 @@ files:
   - web/src/components/Bracket.tsx
   - web/src/components/DeckTabs.tsx
   - web/src/components/SearchPicker.tsx
-looked: 2026-12-27 0ddeffa7deea laptop, mobile
-worked: 2026-12-27 0ddeffa7deea laptop
+looked: 2026-12-27 f2d093ab2fc3 laptop and phone
+worked: 2026-12-27 f2d093ab2fc3 laptop
 ---
 
 The colors, type, spacing, corners and every general component, drawn by the app's own code (Admin, Design). It's where a change to a shared piece is checked, and what a new page is built from. [design/system/components.md](../../../design/system/components.md) says when to use each.

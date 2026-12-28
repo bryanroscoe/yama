@@ -6,7 +6,7 @@ files:
   - web/src/decks/BuildChoices.tsx
   - web/src/decks/build-choices.css
   - web/src/decks/buildCatalog.ts
-looked: never
+looked: 2026-12-27 c783465c911c laptop and phone, first screens, production
 worked: never
 ---
 

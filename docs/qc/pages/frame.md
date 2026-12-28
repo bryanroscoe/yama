@@ -36,6 +36,9 @@ The laptop's rail, the phone's top bar and bottom tabs, a tab's list of pages, t
 ## Works
 
 - Each tab opens its page and is marked current there and on every page under it.
+- On a laptop, the open tab lists its pages under it, the one you're on marked; on a phone, and beside the slim rail, a strip above the page does.
+- With Advanced on, the rail has Plans, Print and Simulations under Workshop; on a phone they are one row on the You page and one strip.
+- On a short window the rail's tabs scroll on their own, and never under the wordmark or you.
 - On a laptop, Collapse sidebar folds the rail to icons with a tooltip each; the choice survives a reload.
 - A page opened by a link starts at its top; Back returns to where you were.
 - Every page names the browser tab.

@@ -10,7 +10,7 @@ files:
   - web/src/lab/confidence.tsx
   - web/src/lab/Evidence.tsx
   - web/src/lab/lab.css
-looked: never
+looked: 2026-12-27 8ef95d6f1553 laptop and phone, first screens, production
 worked: never
 ---
 

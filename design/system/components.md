@@ -50,7 +50,7 @@ Adding a component means adding its row here in the same change (`npm test` fail
 | Install offer, and its row in Settings | `InstallBanner.tsx`, `InstallSetting.tsx` | Home, You |
 | You, in the rail and the top bar | `RailMe.tsx` | the frame. Has `TopBarMe`. |
 | The slim rail's names on hover | `RailTip.tsx` | the frame |
-| A tab's list of pages | `TabSections.tsx` | the frame |
+| A tab's list of pages | `TabSections.tsx` | the frame: `RailPages` under the open tab in the laptop's full rail, the strip on a phone and beside the slim rail |
 | The site notice in the footer | `SiteNotice.tsx` | the frame, sign in |
 | "Viewing as" banner | `ViewBanner.tsx` | the frame |
 | The logo | `Wordmark.tsx` | the frame, sign in. Has `YamaMark`. |

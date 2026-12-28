@@ -10,7 +10,7 @@ files:
   - web/src/decks/deckIndex.ts
   - web/src/decks/preconRates.ts
   - web/src/decks/PublicDefaultPrompt.tsx
-looked: never
+looked: 2026-12-27 06db8922440d laptop and phone, first screens, production
 worked: never
 ---
 

@@ -18,7 +18,7 @@ files:
   - web/src/components/Rulings.tsx
   - web/src/cardDetail.ts
   - web/src/offline/
-looked: never
+looked: 2026-12-27 42eaad6e0f6a laptop and phone, first screens, production
 worked: never
 ---
 

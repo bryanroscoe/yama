@@ -6,7 +6,7 @@ files:
   - web/src/pages/Home.tsx
   - web/src/pages/homePage.css
   - web/src/pages/StartHere.tsx
-looked: never
+looked: 2026-12-27 8e34e1896008 laptop and phone, first screens, production
 worked: never
 ---
 

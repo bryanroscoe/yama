@@ -4,7 +4,7 @@ routes:
   - /check
 files:
   - web/src/check/
-looked: never
+looked: 2026-12-27 ae784a13a5c9 laptop and phone, first screens, production
 worked: never
 ---
 

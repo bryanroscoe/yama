@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/plan/WishList.tsx
   - web/src/plan/wishlist.css
-looked: never
+looked: 2026-12-27 3fd8ca7c417b laptop and phone, first screens, production
 worked: never
 ---
 

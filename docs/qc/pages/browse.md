@@ -4,7 +4,7 @@ routes:
   - /decks/browse
 files:
   - web/src/browse/
-looked: never
+looked: 2026-12-27 4cf9db9d873c laptop and phone, first screens, production
 worked: never
 ---
 

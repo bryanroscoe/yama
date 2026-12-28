@@ -14,7 +14,7 @@ files:
   - web/public/docs/
   - web/public/site-prose-v1.css
   - web/public/site-notice.html
-looked: never
+looked: 2026-12-27 d0fbb14e6805 laptop and phone, first screens, production
 worked: never
 ---
 

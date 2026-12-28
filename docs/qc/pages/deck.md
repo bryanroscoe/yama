@@ -24,7 +24,7 @@ files:
   - web/src/components/statsText.ts
   - web/src/components/deckCheck.ts
   - web/src/components/deckChoices.ts
-looked: never
+looked: 2026-12-27 0e2f2d182ba7 laptop and phone, first screens, production
 worked: never
 ---
 

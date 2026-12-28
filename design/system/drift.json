@@ -50,7 +50,7 @@
   "web/src/print/print.css": {"spacing":2,"corners":1,"colors":10},
   "web/src/research/research.css": {"spacing":26,"corners":11,"colors":2},
   "web/src/scanner/scanner.css": {"spacing":26,"corners":7,"colors":46},
-  "web/src/styles.css": {"spacing":58,"corners":10,"colors":2},
+  "web/src/styles.css": {"spacing":61,"corners":10,"colors":2},
   "web/src/table/gameHistory.css": {"corners":2},
   "web/src/table/home.css": {"spacing":21,"corners":20,"colors":1},
   "web/src/table/layouts.css": {"spacing":1,"corners":2,"colors":1},

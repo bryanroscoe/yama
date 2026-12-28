@@ -21,7 +21,7 @@ files:
   - web/src/pages/containerTree.ts
   - web/src/decks/CollectSheet.tsx
   - web/src/decks/collect.css
-looked: never
+looked: 2026-12-27 33758ba96b4f laptop and phone, first screens, production
 worked: never
 ---
 

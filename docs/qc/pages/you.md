@@ -20,7 +20,7 @@ Your page: the way to sharing, settings, assistants, what's new, help and the ad
 ## Works
 
 - Each setting saves as it's changed and survives a reload.
-- Advanced shows and hides Workshop.
+- Advanced shows and hides Workshop: three tabs in the laptop's rail, a row here on a phone.
 - Deleting the account says what goes and asks once more. Try it only on a local account.
 
 ## Look for

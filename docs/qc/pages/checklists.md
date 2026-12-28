@@ -5,7 +5,7 @@ routes:
   - /decks/checklists/:id
 files:
   - web/src/checklist/
-looked: never
+looked: 2026-12-27 e30be79bdae5 laptop and phone, first screens, production
 worked: never
 ---
 

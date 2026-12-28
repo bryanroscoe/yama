@@ -13,7 +13,7 @@ files:
   - web/src/table/history.ts
   - web/src/table/logEdit.ts
   - web/src/components/ArtMosaic.tsx
-looked: never
+looked: 2026-12-27 33534350ec51 laptop and phone, first screens, production
 worked: never
 ---
 

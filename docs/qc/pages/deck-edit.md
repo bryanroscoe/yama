@@ -9,7 +9,7 @@ files:
   - web/src/decks/AddCards.tsx
   - web/src/components/SearchPicker.tsx
   - web/src/components/search-picker.css
-looked: never
+looked: 2026-12-27 6679bc76f109 laptop and phone, first screens, production
 worked: never
 ---
 
