@@ -7,6 +7,7 @@ import {
   cleanCalibrationLog,
   cleanCutLog,
   cleanSettings,
+  colourWords,
   cutBorderProblem,
   cutSlotsFor,
   cutTrims,
@@ -57,38 +58,22 @@ import {
   type Upscale,
   type Upscaler,
 } from "@yama/core/print";
-import { useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ask } from "../components/confirm";
 import { HelpPopover } from "../components/HelpPopover";
 import { canLocalMacPreview, openPdf, saveFile } from "../download";
 import { CalibrationReader } from "./CalibrationReader";
+import { ColourTest } from "./ColourTest";
 import { CutReader } from "./CutReader";
 import { MenuSeparator, MoreMenu } from "../components/MoreMenu";
 import { ActionBar, Button, CheckRow, Details, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
 import { addCalibration, addCut, defaultsKey, deleteProfile, listProfiles, profilesKey, putProfile, removeCalibration, removeCut, skipCalibration, skipCut, type Profile } from "./api";
 import { matchingProfile, profileWords } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
-import { newLineId } from "./fill";
+import { keepProfile, newProfileId, PROFILE_SAVE_KEY } from "./profileCache";
 import { cutFileName, cutTemplateDxfFile, cutTemplateStudio3File, cutTestPdf, studio3FileName } from "./render";
 import { ScmSteps } from "./ScmSteps";
-
-/** Shared mutation key so ProfileBar and Profiles never send overlapping profile writes. */
-const PROFILE_SAVE_KEY = ["print-profile-save"] as const;
-
-/** Puts a profile as the server saved it in the list at once: a second press before the list is read again mustn't send the old one back. */
-const keepProfile = (qc: QueryClient, saved: Profile) => {
-  qc.setQueryData<{ profiles: Profile[]; max: number }>(profilesKey, (old) => {
-    if (!old) return old;
-    const rest = old.profiles.map((x) => (x.id === saved.id ? saved : saved.default && x.default ? { ...x, default: false } : x));
-    return { ...old, profiles: rest.some((x) => x.id === saved.id) ? rest : [...rest, saved] };
-  });
-  void qc.invalidateQueries({ queryKey: profilesKey });
-  void qc.invalidateQueries({ queryKey: defaultsKey });
-};
-
-/** A new profile's id: 32 letters and digits, so a project can name it in its settings (at most 32 characters a value). */
-const newProfileId = () => newLineId().replace(/-/g, "").slice(0, 32);
 
 export type LayoutTab = "sheet" | "backs" | "cutter" | "quality" | "profiles";
 
@@ -304,6 +289,7 @@ function profileFacts(p: Profile): [string, string | null][] {
     ["Paper", p.paper || null],
     ["Page", `${page}, ${pageW > pageH ? "landscape" : "portrait"}`],
     ["Backs", turnedByHand(s) ? `By hand, ${s.flip === "hand-same" ? "same" : "other"} end first` : `Duplex, ${s.flip} edge`],
+    ["Colour", colourWords(s).replace(/^./, (c) => c.toUpperCase())],
   ];
 }
 
@@ -1600,6 +1586,7 @@ export function LayoutPanel({
               </Button>
             </ActionBar>
             <p className="small dim">Using an ICC ColorSync profile in your printer dialog? Leave brightness, contrast and saturation at 0 and gamma at 1.</p>
+            <ColourTest settings={s} set={set} project={project} />
           </>
         )}
 
