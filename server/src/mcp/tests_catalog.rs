@@ -790,8 +790,10 @@ fn descriptions_are_short_and_written_for_anyone() {
     // over MCP) about 260, to about 34,860; set_print_project_art (17 Dec 2026, pick/replace card
     // artwork on an in-progress print project) about 315, to about 35,175; record_cut_check (27 Dec
     // 2026, Bryan: "Then we should know by how much it's off on the cutter") about 250, to
-    // about 35,425.
-    assert!(total <= 35_500, "the descriptions are {total} characters in all");
+    // about 35,425; collect_deck (27 Dec 2026, a precon in hand couldn't be put in the collection),
+    // update_deck's box, save_deck's printings and which copies edit_copies means (the same day)
+    // about 520, to about 35,945.
+    assert!(total <= 36_000, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
     for word in his {

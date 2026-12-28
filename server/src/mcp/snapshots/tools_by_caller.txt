@@ -1,4 +1,4 @@
-## script key, power user: 99 tools
+## script key, power user: 100 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -66,6 +66,7 @@ add_lab_games	write
 rerun_lab_run	write
 cancel_lab_run	write
 add_to_collection	write
+collect_deck	write
 move_cards	write
 set_condition	write
 update_deck	write
@@ -99,7 +100,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## OAuth sign-in, power user: 99 tools
+## OAuth sign-in, power user: 100 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -167,6 +168,7 @@ add_lab_games	write
 rerun_lab_run	write
 cancel_lab_run	write
 add_to_collection	write
+collect_deck	write
 move_cards	write
 set_condition	write
 update_deck	write
@@ -200,7 +202,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## script key: 99 tools
+## script key: 100 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -268,6 +270,7 @@ add_lab_games	write
 rerun_lab_run	write
 cancel_lab_run	write
 add_to_collection	write
+collect_deck	write
 move_cards	write
 set_condition	write
 update_deck	write
@@ -301,7 +304,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## OAuth sign-in: 99 tools
+## OAuth sign-in: 100 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -369,6 +372,7 @@ add_lab_games	write
 rerun_lab_run	write
 cancel_lab_run	write
 add_to_collection	write
+collect_deck	write
 move_cards	write
 set_condition	write
 update_deck	write
@@ -402,7 +406,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## Ask Claude, power user: 97 tools
+## Ask Claude, power user: 98 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -470,6 +474,7 @@ add_lab_games	write
 rerun_lab_run	write
 cancel_lab_run	write
 add_to_collection	write
+collect_deck	write
 move_cards	write
 set_condition	write
 update_deck	write
@@ -501,7 +506,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## OAuth sign-in limited to reading and staging, power user: 97 tools
+## OAuth sign-in limited to reading and staging, power user: 98 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -569,6 +574,7 @@ add_lab_games	write
 rerun_lab_run	write
 cancel_lab_run	write
 add_to_collection	write
+collect_deck	write
 move_cards	write
 set_condition	write
 update_deck	write
@@ -653,7 +659,7 @@ list_deck_versions	read
 list_collection_cards	read
 get_research_sources	read
 
-## script key, an account with no stores, datasets or lab runs: 84 tools
+## script key, an account with no stores, datasets or lab runs: 85 tools
 import_mythic_game
 get_research
 save_research
@@ -706,6 +712,7 @@ mark_bought
 swap_in_prints
 mark_installed
 add_to_collection
+collect_deck
 move_cards
 set_condition
 update_deck

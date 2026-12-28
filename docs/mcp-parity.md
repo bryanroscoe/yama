@@ -62,7 +62,7 @@ that every advertised tool in three evolving projects has an identical implement
 | Exact qualifying-source draw probabilities | `get_mana_probability`; hypergeometric, with caller-defined sources and explicit assumptions |
 | Early land sequencing and colored payment | `test_mana`; bounded seeded trials, tapped lands, distinct source assignments, coverage, trace, policy and sampling intervals |
 | Persistent lists, snapshots, comparisons and restores | Existing immutable deck versions; `list_deck_versions`, `get_deck_analysis(version)`, `compare_decks`, `save_deck` |
-| Reviewable full-list construction or replacement | `save_deck`, with full validation, stale-version rejection, and deck plus applied marker committed atomically |
+| Reviewable full-list construction or replacement | `save_deck`, with full validation, the printings the list names, stale-version rejection, and deck plus applied marker committed atomically |
 | Real-game results and gameplay simulation | Existing deck/plan tools and Phase / Forge lab tools; research popularity is not substituted for evidence |
 | Discoverable workflows and addressable data | Three prompts; source resource and owner-checked deck/card resource templates |
 

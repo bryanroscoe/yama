@@ -131,7 +131,7 @@
 
     <section id="catalog">
       <h2>The complete tool catalog</h2>
-      <p>99 tools, checked December 27, 2026. Availability depends on the caller and the account: Ask Claude omits apply and discard, a read-only connection omits everything that writes, and the store, dataset and lab tools are listed once your account has stores, a dataset or lab runs. Expand a group for the tool names your client may display.</p>
+      <p>100 tools, checked December 27, 2026. Availability depends on the caller and the account: Ask Claude omits apply and discard, a read-only connection omits everything that writes, and the store, dataset and lab tools are listed once your account has stores, a dataset or lab runs. Expand a group for the tool names your client may display.</p>
       <details><summary>Cards, rules and sources (7)</summary><dl>
         <dt><code>search_cards</code></dt><dd>Search Yama's local card catalog with its supported Scryfall-style grammar; answers with rows of data, a page at a time, each with Yama's card rating, and sorts by it.</dd>
         <dt><code>get_cards</code></dt><dd>Read Oracle text, legality, the Reserve List, printing history (first, last and announced printings), Yama's card rating and why, rulings, dated prices and your owned copies.</dd>
@@ -151,10 +151,10 @@
         <dt><code>list_deck_versions</code></dt><dd>List saved versions for inspection, comparison or a proposed restore.</dd>
         <dt><code>get_public_deck</code></dt><dd>Read a public Moxfield or Archidekt list without saving it.</dd>
         <dt><code>edit_deck</code></dt><dd>Stage additions and removals to a saved deck.</dd>
-        <dt><code>save_deck</code></dt><dd>Stage a complete, validated 100-card Commander deck as a new deck or replacement.</dd>
+        <dt><code>save_deck</code></dt><dd>Stage a complete, validated 100-card Commander deck as a new deck or replacement, keeping the printings the list names.</dd>
         <dt><code>new_configuration</code></dt><dd>Stage a configuration of a deck (a Bracket 3 build of it, say): a copy of its list or a complete list of its own, kept with the deck.</dd>
         <dt><code>delete_deck</code></dt><dd>Stage deleting a deck or one of its configurations; recorded games keep their record.</dd>
-        <dt><code>update_deck</code></dt><dd>Stage renaming a deck or declaring its bracket.</dd>
+        <dt><code>update_deck</code></dt><dd>Stage renaming a deck, declaring its bracket or linking the box its cards are in.</dd>
       </dl></details>
       <details><summary>Commander recommendations and combos (2)</summary><dl>
         <dt><code>get_commander_recommendations</code></dt><dd>Read EDHREC suggestions with sample sizes, theme/budget options and local ownership filtering.</dd>
@@ -173,13 +173,14 @@
         <dt><code>split_playgroup</code></dt><dd>Stage a new group from selected account members of a group you own, moving explicit finished games you recorded (including ungrouped games). Results stay; old offline writes and app history editing are disabled for moved games.</dd>
         <dt><code>list_playgroups</code></dt><dd>List your playgroups and members, or read one group's stats: records, commanders, seats, win conditions and head-to-head.</dd>
       </dl></details>
-      <details><summary>Collection (14)</summary><dl>
+      <details><summary>Collection (15)</summary><dl>
         <dt><code>get_collection_summary</code></dt><dd>Read collection totals, dated market value, what you paid and each binder, deck box and list.</dd>
         <dt><code>list_collection_cards</code></dt><dd>Read quantities, proxies and containers, with each card's rating, optional filters (the Reserve List among them) and a sort by rating.</dd>
         <dt><code>add_to_collection</code></dt><dd>Stage adding copies to a container.</dd>
+        <dt><code>collect_deck</code></dt><dd>Stage adding a deck you have in hand to your collection, in its deck box: which copies are new, which move in from elsewhere, and exact copies when a deck holds one land in several arts.</dd>
         <dt><code>move_cards</code></dt><dd>Stage moving copies between your containers, or up to 500 moves at once as one change.</dd>
         <dt><code>set_condition</code></dt><dd>Stage condition updates.</dd>
-        <dt><code>edit_copies</code></dt><dd>Stage correcting copies: finish, proxy, note or price paid.</dd>
+        <dt><code>edit_copies</code></dt><dd>Stage correcting copies: finish, proxy, note or price paid, for one printing or all of a card's copies in a container.</dd>
         <dt><code>change_printing</code></dt><dd>Stage filing copies under another printing of the same card, or up to 500 such corrections at once as one change.</dd>
         <dt><code>remove_from_collection</code></dt><dd>Stage removing copies you no longer have.</dd>
         <dt><code>create_container</code></dt><dd>Stage making a new binder, deck box, box or list, or a section inside one.</dd>
