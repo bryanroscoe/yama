@@ -15,6 +15,16 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-27-one-calibration-sheet",
+    date: "2026-12-27",
+    title: "One calibration sheet for the backs and the cutter",
+    items: [
+      "The calibration sheet (Layout, Backs) now has your Silhouette marks and a ruler across every card's edges, front and back. Read it against a light, then cut it and read where the cut landed.",
+      "Read the cut test sheet (Layout, Cutter) takes the backs' edges too and sets the back alignment, handy for card stock too thick or shiny to see through.",
+    ],
+    link: { to: "/print", label: "Open Print proxies" },
+  },
+  {
     id: "2026-12-27-cut-test-reader",
     date: "2026-12-27",
     title: "Read the cut test sheet for your Cut offset",

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cutTestGauges, cutTestScales, DEFAULT_SETTINGS, grid, scmSettings, type CutRecord, type PrintSettings } from "@yama/core/print";
+import { backEdgeScales, cutTestGauges, cutTestScales, DEFAULT_SETTINGS, grid, scmSettings, type CutRecord, type PrintSettings } from "@yama/core/print";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -134,6 +134,29 @@ describe("reading the cut test sheet", () => {
     expect(record.readings["1-left"]).toBeCloseTo(0.3, 9);
     expect(record.readings["8-top"]).toBeCloseTo(-0.2, 9);
     expect(onApply).toHaveBeenCalledTimes(1);
+  });
+
+  it("sets the back alignment too from a cut calibration sheet's back edges, less the cut's own error", async () => {
+    const onApply = vi.fn();
+    const onApplyBacks = vi.fn();
+    const hand: PrintSettings = { ...s, flip: "hand-same", backOffsetX: 0.1, backOffsetY: 0, backRotate: 0 };
+    const backBox = (card: number, edge: string) => host.querySelector<HTMLInputElement>(`input[aria-label="Back of card ${card}, ${edge} scale, where the cut crosses it in mm"]`)!;
+    await show(<CutReader settings={hand} slots={slots} onApply={onApply} />);
+    expect(host.querySelector("input[aria-label^='Back of card']")).toBeNull();
+    await show(<CutReader settings={hand} slots={slots} onApply={onApply} onApplyBacks={onApplyBacks} />);
+    // The cut landed 0.3 mm right and 0.2 mm up of the front, so from the back 0.3 mm left; the backs need 0.5 mm right.
+    const backs = backEdgeScales(hand);
+    const { mirrorColumns } = grid(hand);
+    for (const k of backs.filter((x) => [1, 4, 5, 8].includes(x.card))) {
+      const v = k.reads === "x" ? 0.5 + (mirrorColumns ? -0.3 : 0.3) : mirrorColumns ? -0.2 : 0.2;
+      await set(backBox(k.card, k.edge === "left" ? "left side" : k.edge === "right" ? "right side" : k.edge), v.toFixed(2));
+    }
+    expect(text()).toContain("Read the fronts' scales above too");
+    await readShift([1, 4, 5, 8]);
+    expect(text()).toContain("Backs right 0.1 → 0.6 mm, Backs down 0 → 0 mm");
+    await press("Use these numbers");
+    expect(onApply).toHaveBeenCalledWith({ cutShiftX: 0.3, cutShiftY: -0.8 });
+    expect(onApplyBacks).toHaveBeenCalledWith({ backRotate: 0, backOffsetX: 0.6, backOffsetY: 0 });
   });
 
   it("doesn't put a sheet's offset on settings that changed while it was saving", async () => {

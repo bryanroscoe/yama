@@ -538,6 +538,9 @@ function CutMatAndFiles({ settings: s, set, project, slots }: { settings: PrintS
           DXF (Studio Free)
         </Button>
       </ActionBar>
+      <p className="small dim">
+        Printing backs too? The calibration sheet (Backs) has these marks and edge scales on it, front and back, so one sheet checks both.
+      </p>
       {studio3Issue ? (
         <p className="small dim">{studio3Issue}</p>
       ) : (
@@ -573,7 +576,7 @@ function CutMatAndFiles({ settings: s, set, project, slots }: { settings: PrintS
           </p>
         )}
       </fieldset>
-      {!g.problem && trims.length > 0 && !cutScanBlocked && <ProfileCutCheck settings={s} slots={slots} onApply={(next) => set((x) => ({ ...x, ...next }), "cutShift")} />}
+      {!g.problem && trims.length > 0 && !cutScanBlocked && <ProfileCutCheck settings={s} slots={slots} onApply={(next) => set((x) => ({ ...x, ...next }), "cutShift")} onApplyBacks={(next) => set((x) => ({ ...x, ...next }))} />}
     </div>
   );
 }

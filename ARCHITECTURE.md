@@ -5073,6 +5073,20 @@ one, he chose one sheet photographed twice: before cutting (the printer) and aft
   cutter makes, is shown but not logged, and the server refuses it. The server works out what a
   sheet says from its readings, never taking a caller's word, and a retried add changes nothing, so
   it can't put back an offset corrected since. The calibration log's retry now does the same.
+- **On the calibration sheet too.** The first release put all this on the Cut Test Sheet alone, a
+  separate one-page PDF. Bryan, the same day, holding the calibration sheet: "it still doesn't seem
+  to have ... the ruling or whatever, on the edges of the cards on the front and the back. It also
+  doesn't seem to have the silhouette marks on it." So that one sheet now does both jobs: its front
+  prints the project's registration marks and the Cut Test Sheet's own scales (`cutTestScales`, the
+  same places and card numbers, so the same reader reads either), and its back a scale across every
+  back's edges (`backEdgeScales`). A scale that would sit under the turn-over note moves along its
+  edge, or is left off where the note covers all of it; the label moves into a card when the scales
+  take its margin. Read against a light first, then cut. The back's edges, less the cut's own error
+  from the front's, are what the light would show there (`readBackEdges`, fitted by the same
+  `fitBackPage`), so the back alignment can be read on stock too thick or shiny to see through.
+  Those numbers are set with Cut offset but not logged: the calibration log's keys name
+  the see-through scales, which read the other way on each edge. The one-page Cut Test Sheet stays
+  for sheets without backs.
 - **How other cutters do it.** Silhouette Studio's Print & Cut calibration (Send, right-click the
   machine, Calibration) fixes an offset that is the same distance all round the image, and
   Silhouette says needing it should be rare; its Cut Line Distance calibration is a different

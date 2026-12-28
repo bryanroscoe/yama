@@ -195,7 +195,7 @@ export function CalibrationReader({
       <p className="small dim">
         Two low-ink pages. Test feed direction on plain paper first, then calibrate on the <b>same card stock</b> you print cards on (plain paper and heavy stock can feed in
         opposite vertical directions on rear-fed printers). Print page 1, then page 2 on its other side, and hold it against a window, bright lamp or phone flashlight with the
-        back's writing upright. With a Silhouette cutter, dial in Cut offset first (Cutter tab), then fine-tune Backs right/down on a real full-bleed cut sheet if needed.
+        back's writing upright. {s.registration === "none" ? "It has a scale across every card's edges too, front and back: cut it to see where your cuts land." : "It has the Silhouette marks and a scale across every card's edges, front and back: after reading it against the light, cut it with the project's cut file and type where the cut crossed them in Cutter, Read the cut test sheet."}
       </p>
       {scales.length > 0 && (
         <Details label="Type the calibration readings">

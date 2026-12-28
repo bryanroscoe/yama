@@ -4,7 +4,13 @@
 // readings fit one shift, which Cut offset cancels, and a turn and stretch, which it can't (core
 // shared/cutFit.ts). Each sheet goes in the cut log of the print profile the project uses, kept by
 // mat, so the offset to use is the average of several sheets, not the last.
+// The calibration sheet's front has these same scales and its backs have their own: with those read
+// too, the same button sets the back alignment (core readBackEdges).
 import {
+  backEdgeScales,
+  backSettingsWords,
+  calibrationBase,
+  CALIBRATION_MISFIT,
   CUT_AGREE_MM,
   CUT_BEND,
   CUT_MISFIT,
@@ -18,8 +24,10 @@ import {
   cutTestScales,
   grid,
   parseCalibrationReading,
+  readBackEdges,
   readCutTest,
   readCutTestGauges,
+  type BackFit,
   type CutFit,
   type CutMat,
   type CutRecord,
@@ -54,6 +62,7 @@ export function CutReader({
   settings: s,
   slots,
   onApply,
+  onApplyBacks,
   log,
   logPending = false,
   logBusy = false,
@@ -66,6 +75,8 @@ export function CutReader({
   /** The slots the cut test sheet prints (cutSlotsFor), so the card numbers match the sheet. */
   slots: number[];
   onApply: (next: CutFit) => void;
+  /** Sets the back alignment from the calibration sheet's back edges; without it their boxes aren't shown. */
+  onApplyBacks?: (next: BackFit) => void;
   /** The cut log of the profile this project uses; null when it uses none, so there's nowhere to keep one. */
   log?: { profile: string; paper?: string; records: CutRecord[] } | null;
   /** The profile's log hasn't loaded: a sheet waits for it rather than going unlogged. */
@@ -80,10 +91,12 @@ export function CutReader({
   const g = grid(s);
   const scales = cutTestScales(s, slots);
   const gauges = cutTestGauges(s);
+  const backs = onApplyBacks && !g.backProblem ? backEdgeScales(s) : [];
+  const base = calibrationBase(s);
   // Readings belong to the sheet they were read off: these cards, this mat, this offset. Any change
   // clears them, so an offset is never worked out from a cut file the sheet wasn't cut with.
   const at = (v: number) => Math.round(v * 1000) / 1000;
-  const layout = [g.pageW, g.pageH, s.cutMat, s.cutShiftX, s.cutShiftY, ...scales.map((k) => `${cutScaleKey(k)}@${at(k.at.x)},${at(k.at.y)}`), ...gauges.map((x) => `${x.label}${x.edge}@${at(x.at.x)},${at(x.at.y)}`)].join(" ");
+  const layout = [g.pageW, g.pageH, s.cutMat, s.cutShiftX, s.cutShiftY, ...scales.map((k) => `${cutScaleKey(k)}@${at(k.at.x)},${at(k.at.y)}`), ...gauges.map((x) => `${x.label}${x.edge}@${at(x.at.x)},${at(x.at.y)}`), ...(backs.length ? [s.flip, base.backRotate, base.backOffsetX, base.backOffsetY] : [])].join(" ");
   const [typed, setTyped] = useState<{ layout: string; values: Record<string, string> }>({ layout, values: {} });
   const values = typed.layout === layout ? typed.values : {};
   const setValue = (k: string, v: string) => {
@@ -95,7 +108,7 @@ export function CutReader({
   const name = (i: number) => `card ${scales[i]!.card} ${EDGE_WORDS[scales[i]!.edge].toLowerCase()}`;
   const parsed = scales.map((k) => parseCalibrationReading(values[cutScaleKey(k)] ?? ""));
   // On the cut test sheet a card's sides read R or L and its top and bottom D or U.
-  const fits = (k: CutTestScale, r: { dir: string | null }) => !r.dir || (k.reads === "x" ? r.dir === "R" || r.dir === "L" : r.dir === "D" || r.dir === "U");
+  const fits = (k: Pick<CutTestScale, "reads">, r: { dir: string | null }) => !r.dir || (k.reads === "x" ? r.dir === "R" || r.dir === "L" : r.dir === "D" || r.dir === "U");
   const unreadable = scales.flatMap((k, i) => ((values[cutScaleKey(k)] ?? "").trim() && !parsed[i] ? [name(i)] : []));
   const wrongWay = scales.flatMap((k, i) => (parsed[i] && !fits(k, parsed[i]!) ? [name(i)] : []));
   const readings = scales.map((k, i) => (parsed[i] && fits(k, parsed[i]!) ? parsed[i]!.value : null));
@@ -108,6 +121,13 @@ export function CutReader({
     gaugeReads.map((v) => (v === null || Number.isNaN(v) ? null : v)),
   );
   const cards = [...new Set(scales.map((k) => k.card))];
+  const backCards = [...new Set(backs.map((k) => k.card))];
+  const backKey = (k: { card: number; edge: CutTestScale["edge"] }) => `back-${k.card}-${k.edge}`;
+  const backName = (i: number) => `back of card ${backs[i]!.card} ${EDGE_WORDS[backs[i]!.edge].toLowerCase()}`;
+  const backParsed = backs.map((k) => parseCalibrationReading(values[backKey(k)] ?? ""));
+  const backBad = backs.flatMap((k, i) => ((values[backKey(k)] ?? "").trim() && (!backParsed[i] || !fits(k, backParsed[i]!)) ? [backName(i)] : []));
+  const backReadings = backs.map((k, i) => (backParsed[i] && fits(k, backParsed[i]!) ? backParsed[i]!.value : null));
+  const backRead = backReadings.some((v) => v !== null);
 
   const records = log?.records ?? [];
   const summary = cutSummary(records, s.cutMat);
@@ -144,13 +164,21 @@ export function CutReader({
         return;
       }
     }
-    if (next) onApply(next);
+    if (next) {
+      onApply(next);
+      if (backFix) onApplyBacks?.(backFix.next);
+    }
     setTyped({ layout, values: {} });
     setSheetId(newId());
   };
 
   const reading = fit && typeof fit !== "string" ? fit : null;
   const misread = !!reading && reading.checked && (reading.spread > CUT_MISFIT || reading.worst.by > CUT_OUTLIER);
+  // The backs, less the cut's own error: only once the front's readings can be trusted for it.
+  const backResult = backRead && reading && !misread ? readBackEdges(s, { fit: reading, readings, scales }, backReadings, backs) : null;
+  const backFit = backResult && typeof backResult !== "string" ? backResult : null;
+  const backMisread = !!backFit && backFit.spread > CALIBRATION_MISFIT;
+  const backFix = backFit && !backMisread ? backFit : null;
   const bent = !!reading && !misread && reading.bend > CUT_BEND;
   const onLine = !!reading && !misread && !bent && reading.checked && reading.covers && Math.hypot(reading.shift.x, reading.shift.y) <= CUT_ON_LINE;
   // Which of the turn and stretch does more of what an offset can't, to say where to look.
@@ -161,7 +189,7 @@ export function CutReader({
   return (
     <Details label="Read the cut test sheet">
       <p className="small dim">
-        One sheet, read twice. <b>Before cutting</b>, photograph it or read the lettered edge gauges: the printer. <b>After cutting</b>, with the sheet still on the mat, read
+        One sheet, read twice: the cut test sheet, or the front of the calibration sheet (Backs), which has the same marks and scales. <b>Before cutting</b>, photograph it or read the lettered edge gauges: the printer. <b>After cutting</b>, with the sheet still on the mat, read
         every scale by its card's number: the cutter. Type where the line sits on each, like R 0.3 or U 0.5 (0 on the red line, or a signed number: plus is R or D). Leave a box
         empty if you can't read it.
       </p>
@@ -237,6 +265,49 @@ export function CutReader({
           </div>
         </fieldset>
       ))}
+      {backs.length > 0 && (
+        <Details label="Backs of a cut calibration sheet">
+          <p className="small dim">
+            Cut a calibration sheet printed on both sides? Turn the cards over and read the red scales across their edges, by the number on the back. Yama takes off what the cut
+            itself missed by (the readings above) and works out the back alignment. Good for card stock too thick or shiny to see through. The sheet's backs must have been printed
+            with {backSettingsWords({ ...s, ...base })}.
+          </p>
+          {backCards.map((card) => (
+            <fieldset key={card} className="pp-gauge-card">
+              <legend>Back of card {card}</legend>
+              <div className="pp-pair">
+                {backs.map((k) =>
+                  k.card === card ? (
+                    <Field
+                      key={backKey(k)}
+                      className="pp-num"
+                      label={
+                        <>
+                          {EDGE_WORDS[k.edge]} <span className="dim">{k.reads === "x" ? "R/L" : "D/U"}</span>
+                        </>
+                      }
+                    >
+                      <input
+                        type="text"
+                        placeholder={k.reads === "x" ? "R 0.5" : "D 0.5"}
+                        autoComplete="off"
+                        aria-label={`Back of card ${card}, ${EDGE_WORDS[k.edge].toLowerCase()} scale, where the cut crosses it in mm`}
+                        value={values[backKey(k)] ?? ""}
+                        disabled={saving}
+                        onChange={(e) => setValue(backKey(k), e.target.value)}
+                      />
+                    </Field>
+                  ) : null,
+                )}
+              </div>
+            </fieldset>
+          ))}
+          {backBad.length > 0 && <p className="small pp-layout-warn">Not a reading: {list(backBad)}. Side scales read R or L, top and bottom scales D or U, like R 0.5.</p>}
+          {backRead && !reading && <p className="small dim">Read the fronts' scales above too: the backs are worked out against where the cut landed.</p>}
+          {backRead && misread && <p className="small dim">Check the fronts' readings first: the backs are worked out against them.</p>}
+          {typeof backResult === "string" && <p className="small dim">{backResult}</p>}
+        </Details>
+      )}
       {unreadable.length > 0 && <p className="small pp-layout-warn">Not a reading: {list(unreadable)}. Type R, L, D or U and a number, like R 0.5.</p>}
       {wrongWay.length > 0 && <p className="small pp-layout-warn">Side scales read R or L, top and bottom scales D or U: check {list(wrongWay)}.</p>}
       <p className="small visually-hidden" aria-live="polite">
@@ -285,6 +356,23 @@ export function CutReader({
           <p className="small">
             Landed right {s.cutShiftX} → <strong>{reading.next.cutShiftX}</strong> mm, Landed down {s.cutShiftY} → <strong>{reading.next.cutShiftY}</strong> mm.
           </p>
+          {backMisread && (
+            <p className="small pp-layout-warn">
+              <StatusPill tone="warn">Check</StatusPill> The backs' readings miss one move of the whole page by {mm(backFit!.spread)} on average (most at {backName(backFit!.worst.index)}): look for a
+              misread. The back alignment stays as it is.
+            </p>
+          )}
+          {backFix && (
+            <p className="small">
+              Turn the backs {s.backRotate}° → <strong>{backFix.next.backRotate}°</strong>, Backs right {s.backOffsetX} → <strong>{backFix.next.backOffsetX}</strong> mm, Backs down{" "}
+              {s.backOffsetY} → <strong>{backFix.next.backOffsetY}</strong> mm.{" "}
+              {backFix.clamped
+                ? "That's as far as they go: check the readings."
+                : backFix.checked
+                  ? `The backs' readings fit one move of the whole page within ${mm(backFix.spread)}.`
+                  : "Read more of the backs' scales to check for a misread."}
+            </p>
+          )}
           <ActionBar>
             <Button size="small" disabled={logPending || saving} onClick={() => void keep(reading.next)}>
               Use these numbers
@@ -296,7 +384,9 @@ export function CutReader({
             )}
           </ActionBar>
           {log ? (
-            <p className="small dim">Either way the sheet goes in the cut log of "{log.profile}".</p>
+            <p className="small dim">
+              Either way the sheet goes in the cut log of "{log.profile}".{backFix ? " The backs' numbers are only set, not logged." : ""}
+            </p>
           ) : (
             log === null && <p className="small dim">Save these settings as a profile to keep a cut log.</p>
           )}
