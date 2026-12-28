@@ -608,13 +608,13 @@ async fn seeded_mana_model_respects_tapped_lands_and_reports_missing_coverage() 
 async fn market_never_substitutes_stale_foil_or_collectible_prices() {
     let st = testutil::state().await;
     seed(&st).await;
-    for (id, set, finish, date, usd) in [
-        ("stale", "old", "nonfoil", "2026-10-01", 0.1),
-        ("gold", "wc99", "nonfoil", "2026-10-30", 0.01),
-        ("foil", "new", "foil", "2026-10-30", 0.01),
+    for (id, set, set_type, finish, date, usd) in [
+        ("stale", "old", "expansion", "nonfoil", "2026-10-01", 0.1),
+        ("gold", "wc99", "memorabilia", "nonfoil", "2026-10-30", 0.01),
+        ("foil", "new", "expansion", "foil", "2026-10-30", 0.01),
     ] {
-        sqlx::query("INSERT INTO printings (scryfall_id,oracle_id,name,set_code,set_name,collector_number,lang,finishes,digital,set_type,updated_at) VALUES (?,'commander','Test Commander',?,'Test','2','en',?,0,IIF(?2 = 'wc99', 'memorabilia', 'expansion'),'now')")
-            .bind(id).bind(set).bind(json!([finish]).to_string()).execute(&st.pool).await.unwrap();
+        sqlx::query("INSERT INTO printings (scryfall_id,oracle_id,name,set_code,set_name,collector_number,set_type,lang,finishes,digital,updated_at) VALUES (?,'commander','Test Commander',?,'Test','2',?,'en',?,0,'now')")
+            .bind(id).bind(set).bind(set_type).bind(json!([finish]).to_string()).execute(&st.pool).await.unwrap();
         sqlx::query("INSERT INTO price_latest (scryfall_id,date,usd) VALUES (?,?,?)")
             .bind(id)
             .bind(date)

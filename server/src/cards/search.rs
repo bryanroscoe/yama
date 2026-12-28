@@ -44,8 +44,9 @@ macro_rules! real_card_sql {
 
 /// SQL for a printing (`p`) that is a real copy of its card, for a price that stands for the card:
 /// not one Scryfall files as memorabilia (World Championship decks and the other gold borders,
-/// Collectors' Edition, 30th Anniversary Edition, oversized and display cards) and not gold-bordered
-/// in any other set. No format allows those, and they sell for a fraction of the card: City of
+/// Collectors' Edition, 30th Anniversary Edition, most oversized and all display cards) and not
+/// gold-bordered in any other set. (Ten oversized Magic Player Rewards cards are filed as promos,
+/// so they still count: issue #355.) No format allows those, and they sell for a fraction of the card: City of
 /// Traitors was $51.93 for a World Championship copy when the cheapest legal one was $556.89.
 pub const REAL_CARD_SQL: &str = real_card_sql!();
 
