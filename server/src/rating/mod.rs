@@ -28,7 +28,9 @@
 //! that rank is in the top 5,000 and today's isn't, and its place in its own release is kept.
 //! A card not out yet is marked so, with its release date. Every card with a row that is under six
 //! months out, and every card not out yet, has the look-alike estimate ([`estimate`]); past 16
-//! weeks it stands beside the rating and doesn't feed it.
+//! weeks it stands beside the rating and doesn't feed it. When Card Kingdom is buying one of those
+//! cards, the reason says so, with its best nonfoil offer and the day ([`load_offers`]); that never
+//! feeds the rating either.
 //!
 //! The table is derived: [`refresh`] rebuilds it whole after each card import and price update,
 //! and at startup when [`METHOD`] changed. Bump [`METHOD`] whenever a number in here changes;
@@ -46,8 +48,9 @@ use std::collections::HashMap;
 /// look-alike estimate, and the new-card lines that read it. v3 (8 Dec 2026): the estimate for
 /// every card under six months out ([`ESTIMATE_MONTHS`]), not only under 16 weeks; ratings
 /// unchanged. v4 (23 Dec 2026): the combo term counts combos of two or three cards that decks
-/// really run ([`popular_combos`]), not every two-card combo on file.
-pub const METHOD: &str = "card-rating-v4";
+/// really run ([`popular_combos`]), not every two-card combo on file. v5 (27 Dec 2026): a card
+/// under six months out has Card Kingdom's offer in its reason ([`load_offers`]); ratings unchanged.
+pub const METHOD: &str = "card-rating-v5";
 
 /// Sol Ring's EDHREC page on 23 Nov 2026: 6.54 million decks, 83.8% of the decks that could.
 pub const TOTAL_DECKS: f64 = 7.8e6;
@@ -82,6 +85,11 @@ pub const PROVISIONAL_MONTHS: f64 = 6.0;
 /// months old"). `commander-decks`' box rule reads a new card's estimate as long
 /// (`piles.NEW_CARD_MONTHS`, months of 30.4375 days, as here).
 pub const ESTIMATE_MONTHS: f64 = 6.0;
+/// Card Kingdom's buylist is read for this long after the last day Yama has of it; past that a
+/// reason says nothing of it rather than give an old offer as today's.
+pub const OFFER_DAYS: i64 = 7;
+/// MTGJSON's series for what Card Kingdom pays for a nonfoil copy (prices/mtgjson.rs).
+const OFFER_SERIES: i64 = 23;
 /// Looks playable: a new card whose rank, read for its age, points inside this.
 pub const LOOKS_PLAYABLE_RANK: i64 = 5000;
 /// Looks playable before a card has a rank: an estimate this high. In the plan's check on cards
@@ -265,6 +273,9 @@ pub struct Facts {
     pub text: String,
     pub cmc: f64,
     pub rarity: u8,
+    /// What Card Kingdom pays for a nonfoil copy, at most, and the day it was read
+    /// ([`load_offers`]). Said in the reason; the rating never reads it.
+    pub offer: Option<(f64, String)>,
 }
 
 impl Facts {
@@ -427,6 +438,13 @@ pub struct Row {
     /// Its closest established cards, closest first, up to three.
     #[sqlx(default, json(nullable))]
     pub looks_like: Option<Vec<LookAlike>>,
+    /// Card Kingdom's best buylist offer for a nonfoil copy and its day, for a card under six
+    /// months out or not out yet. `None` is no offer on file, never 0. It stands beside the rating
+    /// as a reason and doesn't feed it.
+    #[sqlx(default)]
+    pub ck_offer_usd: Option<f64>,
+    #[sqlx(default)]
+    pub ck_offer_date: Option<String>,
 }
 
 /// One of a card's closest established cards.
@@ -591,6 +609,8 @@ fn blank_row(f: &Facts, status: Status, today: NaiveDate, at: &str) -> Row {
         computed_at: at.to_string(),
         estimate: None,
         looks_like: None,
+        ck_offer_usd: f.offer.as_ref().map(|(usd, _)| *usd),
+        ck_offer_date: f.offer.as_ref().map(|(_, day)| day.clone()),
     }
 }
 
@@ -768,8 +788,17 @@ fn weeks_words(w: f64) -> String {
     }
 }
 
-/// The one sentence that says why a card rates as it does.
+/// Why a card rates as it does, in one sentence. A card under six months out that Card Kingdom is
+/// buying gets a second one saying so.
 pub fn why(row: &Row, identity: u8) -> String {
+    let mut said = rated_why(row, identity);
+    if let (Some(usd), Some(day)) = (row.ck_offer_usd, &row.ck_offer_date) {
+        said.push_str(&format!(" Card Kingdom is buying it, for up to ${usd:.2} ({}).", day_words(day)));
+    }
+    said
+}
+
+fn rated_why(row: &Row, identity: u8) -> String {
     // "; plays like Open the Armory (Strong), so an estimate of 49" for a card with no rank to read.
     let estimate = || match (row.estimate, row.plays_like()) {
         (Some(e), Some(like)) => format!("; plays like {like}, so an estimate of {}", e.floor()),
@@ -924,9 +953,45 @@ pub async fn load_facts(pool: &SqlitePool) -> sqlx::Result<Vec<Facts>> {
                 text,
                 cmc,
                 rarity: a.rarity.unwrap_or(1),
+                offer: None,
             }
         })
         .collect())
+}
+
+/// Adds Card Kingdom's best buylist offer for a nonfoil copy to every card under six months out or
+/// not out yet (Bryan, 6 Dec 2026: "it is in the list of cards that card kingdom is buying btw so
+/// that might be a good signal"; measured in docs/plans/card-rating.md, "Card Kingdom's buylist").
+/// Nonfoil only, as measured there: the 51 cards it bought only in foil on 27 Dec 2026 were mostly
+/// bulk. A card with no offer on file keeps `None`: the store may not have listed its set yet, so
+/// nothing is said of it.
+pub async fn load_offers(pool: &SqlitePool, facts: &mut [Facts], today: NaiveDate) -> sqlx::Result<()> {
+    let at: HashMap<String, usize> =
+        facts.iter().enumerate().filter(|(_, f)| months_out(f, today).is_some_and(|m| m < ESTIMATE_MONTHS)).map(|(i, f)| (f.oracle_id.clone(), i)).collect();
+    let cards = serde_json::to_string(&at.keys().collect::<Vec<_>>()).unwrap_or_default();
+    let printings: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT p.scryfall_id, p.oracle_id FROM printings p
+          WHERE p.oracle_id IN (SELECT value FROM json_each(?)) AND p.digital IS NOT 1 AND IFNULL(p.set_type, '') NOT IN {NOT_DECK_SETS}"
+    )))
+    .bind(cards)
+    .fetch_all(pool)
+    .await?;
+    let ids: Vec<&str> = printings.iter().map(|(id, _)| id.as_str()).collect();
+    let (Some(day), offers) = crate::prices::current_values(pool, crate::prices::mtgjson::CARDKINGDOM, OFFER_SERIES, OFFER_SERIES, &ids).await? else {
+        return Ok(());
+    };
+    if NaiveDate::parse_from_str(&day, "%Y-%m-%d").is_ok_and(|d| (today - d).num_days() > OFFER_DAYS) {
+        return Ok(());
+    }
+    for (scryfall_id, oracle_id) in &printings {
+        let Some(cents) = offers.get(&(scryfall_id.clone(), OFFER_SERIES)).filter(|c| **c > 0) else { continue };
+        let offer = &mut facts[at[oracle_id]].offer;
+        let usd = *cents as f64 / 100.0;
+        if offer.as_ref().is_none_or(|(best, _)| usd > *best) {
+            *offer = Some((usd, day.clone()));
+        }
+    }
+    Ok(())
 }
 
 /// A printing's rarity as the estimate's kinds order it.
@@ -981,7 +1046,8 @@ pub async fn refresh(pool: &SqlitePool) -> anyhow::Result<Summary> {
 }
 
 async fn rebuild(pool: &SqlitePool, today: NaiveDate) -> anyhow::Result<Summary> {
-    let facts = load_facts(pool).await?;
+    let mut facts = load_facts(pool).await?;
+    load_offers(pool, &mut facts, today).await?;
     let tags = load_tags(pool).await?;
     let shares = color_shares(pool).await;
     let color_source = shares.source.clone();
@@ -1005,7 +1071,7 @@ async fn rebuild(pool: &SqlitePool, today: NaiveDate) -> anyhow::Result<Summary>
     })
 }
 
-/// Rows per INSERT: 32 values each, well under SQLite's 32,766 bound parameters.
+/// Rows per INSERT: 34 values each, well under SQLite's 32,766 bound parameters.
 const WRITE_CHUNK: usize = 500;
 
 /// Replace the table in one transaction, so a reader sees one rebuild or the other. Many rows
@@ -1021,7 +1087,7 @@ pub async fn write(pool: &SqlitePool, rows: &[Row]) -> sqlx::Result<()> {
             "INSERT INTO card_ratings (oracle_id, status, rating, tier, edhrec_rank, read_rank, play_share, color_share, age_share,
                 price_usd, price_date, combos, precon_printings, land, play_term, price_term, combo_term, precon_term, land_term,
                 first_printed, weeks_out, set_name, set_place, set_size, looks_playable, provisional, why, mark, method, computed_at,
-                estimate, looks_like) ",
+                estimate, looks_like, ck_offer_usd, ck_offer_date) ",
         );
         q.push_values(chunk, |mut b, r| {
             b.push_bind(&r.oracle_id)
@@ -1055,7 +1121,9 @@ pub async fn write(pool: &SqlitePool, rows: &[Row]) -> sqlx::Result<()> {
                 .push_bind(&r.method)
                 .push_bind(&r.computed_at)
                 .push_bind(r.estimate)
-                .push_bind(r.looks_like.as_ref().and_then(|l| serde_json::to_string(l).ok()));
+                .push_bind(r.looks_like.as_ref().and_then(|l| serde_json::to_string(l).ok()))
+                .push_bind(r.ck_offer_usd)
+                .push_bind(&r.ck_offer_date);
         });
         q.build().execute(&mut *tx).await?;
     }

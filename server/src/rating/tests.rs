@@ -514,3 +514,113 @@ fn a_rated_card_keeps_its_estimate_beside_its_rating_for_six_months() {
     // Established cards never carry one.
     assert_eq!(row("armory").estimate, None);
 }
+
+/// Card Kingdom's buylist beside a new card's rating (27 Dec 2026): its best nonfoil offer, dated,
+/// said in the reason of a card under six months out, and never in the number.
+#[tokio::test]
+async fn a_new_cards_reason_says_card_kingdom_is_buying_it() {
+    let pool = crate::db::test_pool().await;
+    let today = day("2026-12-27");
+    // (printing, card, first printed, set type, EDHREC rank, cents offered: nonfoil, foil)
+    let printings = [
+        ("fed-trk", "fed", "2026-11-13", "expansion", Some(15_961), Some(200), Some(1650)),
+        ("fed-alt", "fed", "2026-11-13", "expansion", Some(15_961), Some(230), None),
+        // Not a copy for a deck.
+        ("fed-gold", "fed", "2026-11-13", "memorabilia", Some(15_961), Some(9900), None),
+        ("foil-only", "foil", "2026-11-13", "expansion", Some(20_000), None, Some(500)),
+        ("not-buying", "none", "2026-11-13", "expansion", Some(20_001), None, None),
+        ("settling", "settling", "2026-07-10", "expansion", Some(9_000), Some(125), None),
+        ("old", "old", "2026-06-26", "expansion", Some(9_001), Some(300), None),
+        ("soon", "soon", "2027-02-05", "expansion", None, Some(75), None),
+    ];
+    let feed = crate::prices::mtgjson::CARDKINGDOM;
+    let read_on = crate::prices::day_of("2026-12-26").unwrap();
+    for (sid, oid, first, set_type, rank, nonfoil, foil) in printings {
+        sqlx::query("INSERT OR IGNORE INTO cards (oracle_id, name, type_line, color_identity, legalities, edhrec_rank, updated_at) VALUES (?1, ?1, 'Sorcery', 'W', ?2, ?3, 'now')")
+            .bind(oid)
+            .bind(if oid == "soon" { r#"{"commander":"not_legal"}"# } else { r#"{"commander":"legal"}"# })
+            .bind(rank)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, released_at, set_type, digital, updated_at)
+             VALUES (?, ?, 'x', 'x', 'Star Trek', '1', 'en', ?, ?, 0, 'now')",
+        )
+        .bind(sid)
+        .bind(oid)
+        .bind(first)
+        .bind(set_type)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO price_printing (scryfall_id) VALUES (?)").bind(sid).execute(&pool).await.unwrap();
+        for (series, cents) in [(23, nonfoil), (24, foil)] {
+            if let Some(cents) = cents {
+                sqlx::query("INSERT INTO price_point (printing, series, day, cents) SELECT id, ?, ?, ? FROM price_printing WHERE scryfall_id = ?")
+                    .bind(series)
+                    .bind(read_on - 5)
+                    .bind(cents)
+                    .bind(sid)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        }
+    }
+    let observe = async |feed: &str, on: i64| {
+        sqlx::query("INSERT INTO price_observation (feed, day, observed_at, printings) VALUES (?, ?, 'now', 1)").bind(feed).bind(on).execute(&pool).await.unwrap();
+    };
+    let row = async |oid: &str| row_for(&pool, oid).await.unwrap().unwrap();
+
+    // Card Kingdom's list has never been read: nothing is said of it.
+    rebuild(&pool, today).await.unwrap();
+    let before = row("fed").await;
+    assert_eq!((before.ck_offer_usd, before.ck_offer_date.as_deref()), (None, None));
+    assert!(!before.why.contains("Card Kingdom"), "{}", before.why);
+
+    // Its best nonfoil offer on any real printing, with the day the list was last read.
+    observe(feed, read_on).await;
+    rebuild(&pool, today).await.unwrap();
+    let fed = row("fed").await;
+    assert_eq!((fed.ck_offer_usd, fed.ck_offer_date.as_deref()), (Some(2.3), Some("2026-12-26")));
+    assert_eq!(fed.why, format!("{} Card Kingdom is buying it, for up to $2.30 (Dec 26, 2026).", before.why));
+    let mark: Mark = serde_json::from_str(&fed.mark).unwrap();
+    assert_eq!(mark.why, fed.why, "every list's mark carries the reason");
+    // Beside the rating, never in it.
+    assert_eq!((fed.rating, &fed.tier, fed.looks_playable, fed.estimate, fed.index()), (before.rating, &before.tier, before.looks_playable, before.estimate, before.index()));
+
+    // Only a foil offer, or none: silence, not "isn't buying it", and never $0.
+    for oid in ["foil", "none"] {
+        let r = row(oid).await;
+        assert_eq!(r.ck_offer_usd, None, "{oid}");
+        assert!(!r.why.contains("Card Kingdom"), "{}", r.why);
+    }
+    // Rated from its own rank but still under six months out; not out yet; and just past six months.
+    let settling = row("settling").await;
+    assert_eq!((settling.status.as_str(), settling.provisional), ("rated", true));
+    assert!(settling.why.ends_with(" Card Kingdom is buying it, for up to $1.25 (Dec 26, 2026)."), "{}", settling.why);
+    let soon = row("soon").await;
+    assert!(soon.why.starts_with("Not released yet (Feb 5, 2027)") && soon.why.ends_with("for up to $0.75 (Dec 26, 2026)."), "{}", soon.why);
+    assert_eq!((row("old").await.ck_offer_usd, row("old").await.provisional), (None, false));
+
+    // The store stops buying the better printing, then the card altogether.
+    let stop = async |sid: &str, on: i64| {
+        sqlx::query("INSERT INTO price_point (printing, series, day, cents) SELECT id, 23, ?, NULL FROM price_printing WHERE scryfall_id = ?").bind(on).bind(sid).execute(&pool).await.unwrap();
+    };
+    stop("fed-alt", read_on + 1).await;
+    observe(feed, read_on + 1).await;
+    rebuild(&pool, today).await.unwrap();
+    assert_eq!(row("fed").await.ck_offer_usd, Some(2.0));
+    stop("fed-trk", read_on + 2).await;
+    observe(feed, read_on + 2).await;
+    rebuild(&pool, day("2026-12-28")).await.unwrap();
+    assert_eq!(row("fed").await.ck_offer_usd, None);
+
+    // A list last read over a week ago says nothing about today.
+    assert!(row("settling").await.ck_offer_usd.is_some());
+    rebuild(&pool, day("2027-01-04")).await.unwrap();
+    assert!(row("settling").await.ck_offer_usd.is_some(), "seven days on");
+    rebuild(&pool, day("2027-01-05")).await.unwrap();
+    assert_eq!(row("settling").await.ck_offer_usd, None);
+}

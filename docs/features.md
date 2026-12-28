@@ -222,7 +222,7 @@ prices, the combos decks really run (Commander Spellbook) and the commander reco
 80 and up, Strong 68 and Playable 55, with Game Changer still its own mark. A small mark beside
 each card in search results, collection rows and pictures, and deck lists shows three bars filled
 to its tier, its rating and its EDHREC rank. The card page and the scanned card's sheet spell the
-tier out and say why in one sentence ("In about a quarter of blue decks."), crediting Scryfall,
+tier out and say why in a sentence ("In about a quarter of blue decks."), crediting Scryfall,
 Commander Spellbook and the commander records; the card page's "?" lists the card's own inputs.
 For its first 16 weeks a card's rank is read for its age (where cards of its rank and weeks out
 ended in a four-year backtest), with its place in its own release ("41st of Star Trek's 462") and
@@ -233,7 +233,9 @@ cards of its kind: "Not released yet (Feb 5, 2027); plays like Lion's Eye Diamon
 estimate of 64" (since 8 Dec 2026; the role tags are read daily). A rated card keeps that estimate
 until it is six months out: past 16 weeks it stands beside the rating without changing it, and its
 reason says it as one ("In under 1% of white decks; estimate 49 from what it plays like, Open the
-Armory (Strong)."). Search
+Armory (Strong)."). Since 27 Dec 2026 the reason of a card under six months out also says when Card
+Kingdom is buying it, with its best nonfoil offer and the day ("Card Kingdom is buying it, for up to
+$2.30 (Dec 27, 2026)."): a store's bet on demand, beside the rating and never in it. Search
 and the collection sort by rating, and the MCP card and collection tools return it and sort by it.
 
 ### Release calendar

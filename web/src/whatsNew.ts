@@ -15,6 +15,15 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-27-card-kingdom-buying",
+    date: "2026-12-27",
+    title: "See when Card Kingdom is buying a new card",
+    items: [
+      "A card under six months out now says when Card Kingdom is buying it, and for how much, beside its rating on the card page and the scanner's card sheet. It's a sign of demand and doesn't change the rating.",
+    ],
+    link: { to: "/cards", label: "Search cards" },
+  },
+  {
     id: "2026-12-27-real-printing-prices",
     date: "2026-12-27",
     title: "Prices skip copies you can't play",

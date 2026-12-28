@@ -92,7 +92,7 @@ pub struct Card {
     #[sqlx(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub releases_on: Option<String>,
-    /// Its rating, tier and the one sentence why (rating/, `card_ratings.mark`); `None` for a
+    /// Its rating, tier and the sentence or two saying why (rating/, `card_ratings.mark`); `None` for a
     /// card the rating leaves out (basic lands, banned cards, old cards without a rank).
     #[sqlx(json(nullable))]
     #[serde(skip_serializing_if = "Option::is_none")]
