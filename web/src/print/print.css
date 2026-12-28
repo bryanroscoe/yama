@@ -28,6 +28,12 @@
   margin-top: var(--s-3);
 }
 
+/* Custom cards and Print log: buttons on a phone; a laptop's rail or strip has both. */
+@media (min-width: 900px) {
+  .button.pp-phone-link {
+    display: none;
+  }
+}
 .pp-row {
   display: flex;
   align-items: center;

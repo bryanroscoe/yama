@@ -37,10 +37,13 @@ laptop has them in a left rail under the wordmark, which goes home, with you at 
 has a top bar (wordmark, search, you) and five tabs along the bottom, with Scan in Cards' place
 (since 22 Nov 2026: `/scan` opens the collection's scanner at once; card search is the top bar's
 magnifier). A tab with more than
-one page lists them in a strip above the page. You (your avatar) opens your public profile,
+one page lists them under it in the laptop's rail while you are in that tab (since 27 Dec 2026; a
+deck's page keeps them too), and in a strip above the page on a phone or beside the slim rail. You (your avatar) opens your public profile,
 Sharing settings, Settings, connecting an assistant, What's new, help and the admin area.
-Workshop holds plans, getting the cards, swap sheets, checklists, simulations, datasets and Mythic Tools: a
-rail tab on a laptop, a row on the You page on a phone. It shows with Advanced on (You,
+Workshop is a heading in the laptop's rail with three tabs of its own (since 27 Dec 2026): Plans
+(all plans, Get the cards, Swap cards, Checklists), Print (projects, custom cards, the print log)
+and Simulations (Lab runs, Try a change, Compare decks, datasets); Mythic Tools is under Playgroup
+there. On a phone Workshop is a row on the You page, with all of those pages in one strip. It shows with Advanced on (You,
 Settings): on by itself for admins, power users and an account that already has a plan, a lab
 run, a Mythic link or a wish, off for everyone else until they turn it on. It hides navigation
 only; the pages still open by link. Every older address still opens its page
