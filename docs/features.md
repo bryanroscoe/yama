@@ -604,7 +604,8 @@ included. Marking changes no setting.
   Since 27 Dec 2026 it is the cutter's test too: the front has the project's Silhouette marks and
   the Cut test sheet's scale across every card edge (each front numbered), and the back a red-0
   scale across every back's edges. After reading it against the light, cut it with the project's cut
-  file and type where the cut crossed them in Layout → Cutter, `Read the cut test sheet`; its
+  file and type where the cut crossed them in Layout → Cutter, `Read the cut test sheet`, with
+  `Sheet you printed` on Calibration sheet and `Printed with` matching the sheet's label; its
   `Backs of a cut calibration sheet` takes off the cut's own error and sets the back alignment too,
   for card stock light won't show through.
 - **Calibration log** (14 Dec 2026, after Card Maker's). Every sheet read goes in the calibration

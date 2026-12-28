@@ -182,7 +182,8 @@ export function backEdgeScales(project: PrintSettings): BackEdgeScale[] {
   if (g.problem || !g.perPage) return [];
   const plain: PrintSettings = { ...s, backOffsetX: 0, backOffsetY: 0 };
   const note = feedNote(g, { ...s, pageLabels: true }, `PAGE 1: ${feedWords(s)}`, "back")?.box;
-  const taken = [...(note ? [grow(note, 1)] : []), ...calibrationScales(project, g).map((k) => rungBox(k.drawn, outOf(k.edge), k.reads))];
+  const middle = { x: g.pageW / 2, y: g.pageH / 2 };
+  const taken = [...calibrationScales(project, g).map((k) => rungBox(k.drawn, outOf(k.edge), k.reads))];
   const out: BackEdgeScale[] = [];
   const seen = new Set<string>();
   cardSlots(g, s).forEach((slot, i) => {
@@ -192,7 +193,8 @@ export function backEdgeScales(project: PrintSettings): BackEdgeScale[] {
       const reads = edge === "left" || edge === "right" ? "x" : "y";
       const spot = EDGE_SCALE_PLACES.map((f) => ({ zero: edgeScaleAt(t0, edge, f), at: edgeScaleAt(t, edge, f) }))
         .map((p) => ({ ...p, box: edgeScaleBox(p.at, reads) }))
-        .find(({ box }, n) => !taken.some((c) => overlaps(box, c)) && (!n || !out.some((k) => overlaps(box, k.box))));
+        // The scale prints turned by Turn the backs; the turn-over note doesn't.
+        .find(({ box }) => !taken.some((c) => overlaps(box, c)) && !(note && overlaps(turnedBox(box, middle, s.backRotate), grow(note, 1))) && !out.some((k) => overlaps(box, k.box)));
       if (!spot) continue;
       const key = `${reads}${spot.at.x.toFixed(2)},${spot.at.y.toFixed(2)}`;
       if (seen.has(key)) continue;
@@ -363,6 +365,14 @@ function frontFurniture(s: PrintSettings, g: Grid, scales: ReturnType<typeof cal
   return { edges, clear, gauges: paperGauges(g, "front", avoid) };
 }
 
+/** The front's edge scales as the calibration sheet prints them: on every card, whatever slots the project's own cards fill. */
+export function calibrationFrontScales(project: PrintSettings): CutTestScale[] {
+  const s = calibrationSheetSettings(project);
+  const g = grid(s);
+  if (g.problem || !g.perPage) return [];
+  return frontFurniture(s, g, calibrationScales(s, g), cardSlots(g, s)).edges;
+}
+
 /** The calibration sheet's front paper gauges, numbered 1, 2, 3 ... as it prints them (the back's are lettered). */
 export function calibrationFrontGauges(project: PrintSettings): PaperGauge[] {
   const s = calibrationSheetSettings(project);
@@ -409,12 +419,15 @@ export function calibrationPages(project: PrintSettings, made?: string, about?: 
   // ---- Page 1, the front: card outlines, the pointers, the words, the feed note and the label.
   // Labelled whatever the cards' sheets do: the back's label is the record of what it was printed with.
   const labelled: PrintSettings = { ...s, pageLabels: true };
-  const { edges: frontEdges, clear: frontClear, gauges: frontGauges } = frontFurniture(s, g, scales, slots);
-  const backEdges = backEdgeScales(project);
-  const chrome = sheetChrome({ v: 1, name: `Calibration sheet (${kind})`, cards: [], back: null, settings: labelled }, [], "front", { sheet: 0, total: 1, mode: "duplex", backPage: 2, made, about, exclude: [...frontEdges.map((k) => k.box), ...frontGauges.map((x) => paperGaugeBox(g, x))] });
+  const furniture = frontFurniture(s, g, scales, slots);
+  const frontClear = furniture.clear;
+  let backEdges = backEdgeScales(project);
+  const chromeWith = (exclude: Rect[]) =>
+    sheetChrome({ v: 1, name: `Calibration sheet (${kind})`, cards: [], back: null, settings: labelled }, [], "front", { sheet: 0, total: 1, mode: "duplex", backPage: 2, made, about, exclude });
+  let chrome = chromeWith([...furniture.edges.map((k) => k.box), ...furniture.gauges.map((x) => paperGaugeBox(g, x))]);
   const front: PdfOp[] = [];
   for (const slot of slots) front.push(...outline(trimOf(frontCell(g, s, slot), s), GREY, frontClear));
-  front.push(...markOps(g, s), ...edgeScaleOps(g, frontEdges));
+  front.push(...markOps(g, s));
   // Each front's number (the cut test's: its slot's), in the first corner clear of the scales and marks.
   for (const slot of slots) {
     const t = trimOf(frontCell(g, s, slot), s);
@@ -439,14 +452,16 @@ export function calibrationPages(project: PrintSettings, made?: string, about?: 
     { text: "Read it from the back side against a window, lamp or flashlight: the instructions are there." },
     { ruler: 50 },
     {
-      text: `Then cut it${s.registration === "none" ? "" : " with this project's cut file"} and read where the cut crosses each card's edge scales, by its number (red is 0, lines 0.5 mm apart; R and D plus, L and U minus). Type them in Yama, Layout -> Cutter -> Read the cut test sheet.`,
+      text: `Then cut it${s.registration === "none" ? "" : " with this project's cut file"} and read where the cut crosses each card's edge scales, by its number (red is 0, lines 0.5 mm apart; R and D plus, L and U minus).${s.registration === "none" ? "" : " Type them in Yama, Layout -> Cutter -> Read the cut test sheet."}`,
     },
   ];
   const frontCard = trimOf(frontCell(g, s, frontSlot), s);
   // One card alone carries both sides' words: the front's in its top half, the back's in the half behind the other.
   const frontBox = slots.length === 1 ? { ...inner(frontCard), h: inner(frontCard).h / 2 } : inner(frontCard);
-  front.push(...([6, 5, 4, 3, 2].map((n) => frontWords.slice(0, n)).reduce<PdfOp[] | null>((done, w) => done ?? flowOps(g, w, frontBox, [...frontClear, ...keepOutOn(frontSlot, "front")]), null) ?? []));
-  // A label line the edge scales left no margin for goes in a card that carries neither side's words.
+  const frontFlow = (extra: Flow[]) =>
+    [6, 5, 4, 3, 2].map((n) => [...frontWords.slice(0, 1), ...extra, ...frontWords.slice(1, n)]).reduce<PdfOp[] | null>((done, w) => done ?? flowOps(g, w, frontBox, [...frontClear, ...keepOutOn(frontSlot, "front")]), null);
+  // A label line the edge scales left no margin for goes in a card that carries neither side's words,
+  // else with the front's words, else in the margin after all, over the scales it needs the room of.
   const said = chrome.label.flatMap((o) => (o.op === "text" ? [o.text] : [])).join(" ");
   const settingsWords = sheetSettingsWords(labelled, "front", about);
   const unsaid: Flow[] = [
@@ -454,16 +469,19 @@ export function calibrationPages(project: PrintSettings, made?: string, about?: 
     ...(chrome.label.length > 1 ? [] : [{ text: settingsWords }]),
   ];
   const spareSlot = slots.find((slot) => slot !== frontSlot && slot !== slots.find((x) => x !== frontSlot));
-  if (unsaid.length && spareSlot !== undefined) {
-    front.push(...(flowOps(g, unsaid, inner(trimOf(frontCell(g, s, spareSlot), s)), [...frontClear, ...keepOutOn(spareSlot, "front")]) ?? []));
-  }
-  front.push(...paperGaugeOps(g, frontGauges));
+  const spare = unsaid.length && spareSlot !== undefined ? flowOps(g, unsaid, inner(trimOf(frontCell(g, s, spareSlot), s)), [...frontClear, ...keepOutOn(spareSlot, "front")]) : null;
+  const withWords = unsaid.length && !spare ? frontFlow(unsaid) : null;
+  if (unsaid.length && !spare && !withWords) chrome = chromeWith([]);
+  front.push(...(spare ?? []), ...(withWords ?? frontFlow([]) ?? []));
+  const frontLabels = chrome.label.flatMap((o) => (o.op === "text" ? [textBox(g, o)] : []));
+  const free = (r: Rect) => !frontLabels.some((l) => overlaps(l, r));
+  front.push(...edgeScaleOps(g, furniture.edges.filter((k) => free(k.box))), ...paperGaugeOps(g, furniture.gauges.filter((x) => free(paperGaugeBox(g, x)))));
   front.push(...chrome.label, ...chrome.note);
 
   // ---- Page 2, the back: outlines and scales drawn with every back setting, card numbers, the words, gauges and label.
   const back: PdfOp[] = [];
-  for (const slot of slots) back.push(...outline(trimOf(backCell(g, s, slot), s), [0.75, 0.75, 0.75], backEdges.map((k) => k.box)));
-  back.push(...edgeScaleOps(g, backEdges));
+  const backOutlines = backEdges.map((k) => k.box);
+  for (const slot of slots) back.push(...outline(trimOf(backCell(g, s, slot), s), [0.75, 0.75, 0.75], backOutlines));
   const steps = Math.round(CALIBRATION_REACH / CALIBRATION_STEP);
   for (const k of scales) {
     const [o, axis] = [outOf(k.edge), axisOf(k)];
@@ -487,7 +505,7 @@ export function calibrationPages(project: PrintSettings, made?: string, about?: 
     { text: "Lines are 0.5 mm apart, longer each mm, numbered every 2 mm. Read where the dark line crosses each scale: R or L on top/bottom, D or U on sides, like R 0.5 or U 0.3." },
     { text: "Type them in Yama, Layout -> Backs -> Calibration sheet, by card number. It works out one turn and one move of the whole back page." },
     { text: `Edge gauges (letters here, numbers on front): gap from paper edge to blue line (${PAPER_GAP} mm if straight; opposite edges sum to ${2 * PAPER_GAP} mm, more means scaled).` },
-    { text: "After cutting, the red scales across each card's edges say where the cut landed on this side. Type them under the front's, in Layout -> Cutter." },
+    { text: `After cutting, the red scales across each card's edges say where the cut landed on this side.${s.registration === "none" ? "" : " Type them under the front's, in Layout -> Cutter."}` },
   ];
   const wordsSlot = backSlot ?? frontSlot;
   // Each card's number at its middle, to type its readings against; the card with the words has it first among them.
@@ -520,7 +538,7 @@ export function calibrationPages(project: PrintSettings, made?: string, about?: 
     ? `Corrections on: ${sheetOffsetsCompact({ ...s, offsetX: 0, offsetY: 0, cutShiftX: 0, cutShiftY: 0 }, "back") || "Back 0.00° R0.00 D0.00 mm"}`
     : "Corrections off (Back 0.00° R0.00 D0.00 mm)";
   const compactAll = compactExtra ? `${compactPrintedWith}, ${compactExtra}` : compactPrintedWith;
-  const backLabel = labelOps(
+  const backLabelWith = (exclude: Rect[]) => labelOps(
     g,
     labelled,
     `${printedAll}, calibration sheet${made ? `, ${made}` : ""}`,
@@ -528,14 +546,25 @@ export function calibrationPages(project: PrintSettings, made?: string, about?: 
     backNote.length ? backFn!.edge : undefined,
     backNoteBox,
     { mustFit: printedAll, compactText: `${compactAll}, calibration sheet${made ? `, ${made}` : ""}`, compactMustFit: compactAll },
-    { exclude: edgeBoxes },
+    { exclude },
   );
+  let backLabel = backLabelWith(edgeBoxes);
   // With no margin for the label, or one too short for all the settings, they go with the words: the sheet must say what it was printed with.
   const labelHasAll = backLabel.some((o) => o.op === "text" && o.text.includes(backSettingsWords(s)) && (!extraOffsets || o.text.includes(extraOffsets)));
   const words: Flow[] = [{ text: `Card ${slots.indexOf(wordsSlot) + 1}` }, ...backWords, ...(labelHasAll ? [] : [{ text: `${printedAll}.` }])];
   // On a small card, the words that matter most (how to read it before where to type it); on a tiny one, none.
   const shorter = [words, [0, 1, 2, 3, 4, 6, 7], [0, 1, 2, 3, 6, 7], [0, 1, 2, 3, 7], [0, 2, 3, 7], [0, 2, 7], [0, 2]].map((pick) => (Array.isArray(pick) && typeof pick[0] === "number" ? (pick as number[]).flatMap((i) => (words[i] ? [words[i]!] : [])) : (pick as Flow[])));
-  back.push(...(shorter.reduce<PdfOp[] | null>((done, w) => done ?? flowOps(g, w, wordsBox, [...keepOutOn(wordsSlot, "back"), ...backEdges.map((k) => k.box)]), null) ?? []));
+  const backFlow = (choices: Flow[][]) => choices.reduce<PdfOp[] | null>((done, w) => done ?? flowOps(g, w, wordsBox, [...keepOutOn(wordsSlot, "back"), ...backOutlines]), null);
+  // The last, two lines alone, is only for a sheet whose label has the settings.
+  let backText = backFlow(labelHasAll ? shorter : shorter.slice(0, -1));
+  if (!backText && !labelHasAll) {
+    // No room on the card either: in the margin after all, in place of the edge scales it covers.
+    backLabel = backLabelWith([]);
+    const over = backLabel.flatMap((o) => (o.op === "text" ? [textBox(g, o)] : []));
+    backEdges = backEdges.filter((k) => !over.some((l) => overlaps(l, turnedBox(k.box, c, s.backRotate))));
+    backText = backLabel.length ? backFlow(shorter) : backFlow([[{ text: `${compactAll}.` }]]);
+  }
+  back.push(...edgeScaleOps(g, backEdges), ...(backText ?? []));
   // The back's paper gauges sit in unrotated paper coordinates: card trims turn with backRotate,
   // while backLabel and backNote are already drawn unrotated in paper coordinates.
   const backAvoid = [
@@ -574,7 +603,8 @@ export function readCalibration(project: PrintSettings, readings: (number | null
  * the back reads, in backEdgeScales' order. The cut missed by its own error too, which the front's
  * scales say (`front`: their fit and the readings it came from); less that, seen from the back, a
  * reading is what a light held behind the sheet would show at that edge, so the fix is right for
- * cards cut once Cut offset is. For card stock too thick or shiny to see through.
+ * cards cut once Cut offset is. For card stock too thick or shiny to see through. `project` is the
+ * sheet's own settings: the back alignment it was printed with, whatever the project has now.
  */
 export function readBackEdges(
   project: PrintSettings,
@@ -584,6 +614,8 @@ export function readBackEdges(
 ): CalibrationFix | string {
   const g = grid(calibrationSheetSettings(project));
   const { fit } = front;
+  // From one part of the sheet, a tenth of a millimetre misread looks like a turn, and across the page that's most of one.
+  if (!fit.covers) return "Read the fronts of cards in opposite corners of the sheet too: the backs are worked out against where the cut landed all over it.";
   const a = (fit.turn * Math.PI) / 180;
   // The fit's shift is the average of the readings, so its turn and stretch run from the middle of the scales read.
   const middle = (reads: "x" | "y"): Pt => {
