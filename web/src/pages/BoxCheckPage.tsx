@@ -22,7 +22,7 @@ import { deviceFlag, setDeviceFlag } from "../decks/deckScan";
 import { useVerdictClock } from "../decks/useVerdictClock";
 import { holdSound } from "../sound";
 import { finishName, finishesOf, plural, shortDate, usd } from "@yama/core";
-import { addCard, addQty, checkBox, copyShort, fixCard, fixOps, keepsVerdict, loadBoxCheck, missingPlaces, moveOps, newBoxCheck, printingShort, removeCard, scannedPrintedAs, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type BoxLine, type Op } from "./boxCheck";
+import { addCard, addQty, checkBox, copyShort, fixCard, fixOps, keepsVerdict, lastCounted, loadBoxCheck, missingPlaces, moveOps, newBoxCheck, printingShort, removeCard, scannedPrintedAs, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type BoxLine, type Op } from "./boxCheck";
 import { PrintingChoice, postOps, readPrintingsOn, ReadPrintingsSetting, refreshCollection, scannedPrinting, setReadPrintings, useDraftFiling, WrongPrintings, type DraftFiling } from "./PrintingFixes";
 import { opIds, printingLabel } from "./collectionEdit";
 import { pathLabel } from "./containerTree";
@@ -356,7 +356,7 @@ function VerdictCard({ name, v, compact = false, todo = false }: { name: string;
 }
 
 function LastVerdict({ draft, lines }: { draft: BoxCheckDraft; lines: BoxLine[] }) {
-  const last = [...draft.cards].sort((a, b) => b.at - a.at)[0]!;
+  const last = lastCounted(draft.cards)!;
   return <VerdictCard name={last.name} v={verdictOf(lines, last)} todo />;
 }
 
@@ -471,13 +471,13 @@ function Camera({ box, where, draft, lines, items, preview, muted, onMute, readP
       cancelled = true;
     };
   }, [readPrintings]);
-  const counted = [...draft.cards].sort((a, b) => b.at - a.at);
-  const recent = counted.map((c) => c.name);
+  const recent = [...draft.cards].sort((a, b) => b.at - a.at).map((c) => c.name);
   // The last card counted since the camera opened: its verdict stays over the camera (keepsVerdict).
   // Counted, not listed: with it undone, the one before isn't said again.
   const newest = useRef(Date.now());
-  if (counted[0]) newest.current = Math.max(newest.current, counted[0].at);
-  const last = counted[0]?.at === newest.current ? counted[0] : null;
+  const counted = lastCounted(draft.cards);
+  if (counted) newest.current = Math.max(newest.current, counted.at);
+  const last = counted?.at === newest.current ? counted : null;
   const now = useVerdictClock(last?.at ?? 0);
   // The scanner has gone on to another card since: one filed here comes down. Another's answer has
   // been given since: any does, and stays down.

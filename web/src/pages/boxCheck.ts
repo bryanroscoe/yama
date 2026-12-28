@@ -416,6 +416,10 @@ export function verdictFor(line: BoxLine | undefined, key?: string): { kind: Ver
   return { kind: "ok", title: "Here", detail: line.here > 1 ? `${line.ok} of ${line.here} seen.` : "Yama has it here." };
 }
 
+/** The last copy counted: copies counted together share a time, and the last of them is the one put in last. */
+export const lastCounted = (cards: ScannedCard[]): ScannedCard | undefined =>
+  cards.reduce<ScannedCard | undefined>((a, b) => (a && a.at > b.at ? a : b), undefined);
+
 /**
  * Whether the last card counted keeps its verdict over the camera. One filed here clears after a
  * moment, or once the scanner reads another card. One to put right stays until the next card's

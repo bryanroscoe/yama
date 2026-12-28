@@ -44,7 +44,7 @@ beforeEach(async () => {
   root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   client.setQueryData(["containers"], boxes);
-  client.setQueryData(["collection", "box-check"], [row("Shock", "red"), row("Opt", "blue"), row("Ponder", "blue")]);
+  client.setQueryData(["collection", "box-check"], [row("Shock", "red"), row("Opt", "blue"), row("Ponder", "blue"), row("Negate", "red"), { ...row("Negate", "blue"), id: "negate-2" }]);
   act(() => root.render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/collection/check/red"]}>
@@ -61,7 +61,7 @@ afterEach(() => {
 });
 
 const over = () => document.querySelector(".over")!.textContent;
-const count = (name: string) => act(async () => void (await got.props!.onAccept!(card(name), 1, true)));
+const count = (name: string, copies = 1) => act(async () => void (await got.props!.onAccept!(card(name), copies, true)));
 const reading = (another: boolean, pending: ScanCandidate | null = null) => act(() => { Object.assign(got, { another, pending }); got.draw(); });
 
 it("keeps saying where a card is filed until the next card's answer", async () => {
@@ -101,4 +101,15 @@ it("clears a card that's where it belongs once the scanner reads another", async
   expect(over()).toBe("");
   await reading(false);
   expect(over()).toBe("");
+});
+
+it("says where the copy counted last goes when several are counted at once", async () => {
+  // One of the two is filed here and the other in Bulk Blue; both are counted in the same moment.
+  const at = Date.now() + 1000;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(at);
+  await count("Negate", 2);
+  clock.mockRestore();
+  expect(over()).toContain("Yama has it in Bulk Blue");
+  act(() => got.props!.onClose!());
+  expect(host.querySelector(".deck-check-verdict")!.textContent).toContain("Yama has it in Bulk Blue");
 });
