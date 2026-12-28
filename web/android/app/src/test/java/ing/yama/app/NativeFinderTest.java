@@ -406,14 +406,9 @@ public class NativeFinderTest {
             f.stop();
             onTheLoader(() -> {
                 assertTrue(f.stuck());
-                try {
-                    f.testFinder();
-                    org.junit.Assert.fail("a stuck finder was handed out");
-                } catch (IllegalStateException expected) {
-                    // The page hears of it.
-                }
                 use(f, new CardFinderTest.FakeDetector());
                 assertFalse(f.stuck());
+                f.needIdle();
                 byte[] rgba = CardFinderTest.frame(W, H, CardFinderTest.fixture().getJSONArray("frames").getJSONObject(0));
                 assertTrue(f.testFinder().find(new CardFinder.Frame(W, H, rgba, 0)).inView);
                 return null;
@@ -424,14 +419,46 @@ public class NativeFinderTest {
     }
 
     @Test
+    public void nothingOnTheLoaderTurnsToADriverTheRunningLoopIsStuckIn() throws Exception {
+        // The scanner still runs, and nothing has failed yet: the page asks for the art model now, or times the finder.
+        Hanging gpu = new Hanging(0);
+        NativeFinder f = hung(new ScannerFrames(), gpu);
+        try {
+            onTheLoader(() -> {
+                try {
+                    f.needIdle();
+                    org.junit.Assert.fail("the loader would have waited for the camera's find");
+                } catch (IllegalStateException expected) {
+                    // The page hears of it.
+                }
+                return null;
+            });
+            assertNotNull("the art model stays off that GPU", gpuPassedOver());
+            // Whether the find has failed is the watch's to say: the loop is let be, and its card handed over.
+            assertTrue(f.running());
+            assertNull(f.failure());
+            assertFalse("nor is it loaded again under the loop", f.stuck());
+            gpu.release.countDown();
+            assertNotNull(f.take(0, 20_000, 8));
+            assertNull("the GPU answered", gpuPassedOver());
+            f.settleMs = 20_000;
+            onTheLoader(() -> {
+                f.needIdle();
+                return null;
+            });
+        } finally {
+            gpu.release.countDown();
+            f.stop();
+        }
+    }
+
+    @Test
     public void aModelLetGoMidFindIsClosedOnceTheFindEnds() throws Exception {
         // Not hung, only at work: it's waited for, as it always was, so one model has gone before the next loads.
         Hanging busy = new Hanging(0);
         NativeFinder f = hung(new ScannerFrames(), busy);
         f.settleMs = 20_000;
         try {
-            // A loop at work is nobody's to wait for.
-            assertFalse(f.stuck());
             Thread answers = new Thread(() -> {
                 try {
                     Thread.sleep(100);

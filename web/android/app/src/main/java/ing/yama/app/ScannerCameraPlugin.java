@@ -747,6 +747,7 @@ public class ScannerCameraPlugin extends Plugin {
                     pageFinder = finder.testFinder();
                     pageFinderFor = finder.generation();
                 }
+                finder.needIdle();
                 CardFinder.Result r = pageFinder.find(new CardFinder.Frame(width, height, rgba, 0));
                 JSObject ret = new JSObject();
                 // The page's frames are kept as negative numbers, apart from the camera's.

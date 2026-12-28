@@ -48,14 +48,14 @@ final class LiteRtRuntime {
     private static volatile boolean checked;
     private static volatile Set<Accelerator> available;
 
-    /** Runs nobody waits for any more that still haven't ended, and the tier each is inside. */
+    /** Runs that should have ended by now and haven't, and the tier each is inside. */
     private static final Map<Object, String> STUCK = new ConcurrentHashMap<>();
 
     /**
-     * `run`, on `tier`, was given up on (NativeFinder). Until it ends ({@link #ended}) no model is
-     * loaded on that GPU or NPU: a driver that hangs in one call may hang in the next, and models are
-     * loaded on one thread. A run that never ends rules its tier out until the app restarts. The CPU
-     * is never ruled out: nothing else could run the model.
+     * `run`, on `tier`, hasn't answered in far longer than one takes (NativeFinder). Until it ends
+     * ({@link #ended}) no load turns to that GPU or NPU: a driver that hangs in one call may hang in
+     * the next, and models are loaded on one thread. A run that never ends rules its tier out until
+     * the app restarts. The CPU is never ruled out: nothing else could run the model.
      */
     static void stuck(Object run, String tier) {
         if (!AcceleratorStatus.CPU.equals(tier)) STUCK.put(run, tier);

@@ -96,10 +96,7 @@ final class NativeFinder {
     /** FIND_LIMIT_MS (a test's is shorter). */
     long findLimitMs = FIND_LIMIT_MS;
 
-    /**
-     * How long a run left behind (its loop stopped, or its model let go) is waited for, ms: several
-     * times a slow one. Then it's given up on, as one watched for FIND_LIMIT_MS is.
-     */
+    /** How long the loader's thread waits for a run under way to end, ms ({@link #settle}): several times a slow one. */
     static final long SETTLE_MS = 1000;
     /** SETTLE_MS (tests set their own). */
     long settleMs = SETTLE_MS;
@@ -111,8 +108,8 @@ final class NativeFinder {
         /** How long it has been watched, and when it was last looked at. */
         long watchedNs;
         long lookedAt = System.nanoTime();
-        /** Nobody waits for it any more: its GPU or NPU takes no other model until it ends. */
-        boolean givenUp;
+        /** Its GPU or NPU takes no other model until it ends. */
+        boolean held;
 
         Run(Object model, int loop) {
             this.model = model;
@@ -142,9 +139,9 @@ final class NativeFinder {
         return r.loop == 0 ? r.model != art : r.loop != loopGen;
     }
 
-    /** Under this object's lock: stop waiting for this run, wherever it is. */
-    private static void giveUp(Run r) {
-        r.givenUp = true;
+    /** Under this object's lock: keep other models off the GPU or NPU this run is on, until it ends. */
+    private static void hold(Run r) {
+        r.held = true;
         AcceleratorStatus where = statusOf(r.model);
         if (where != null) LiteRtRuntime.stuck(r, where.active());
     }
@@ -171,7 +168,7 @@ final class NativeFinder {
                 if (r.watchedNs >= findLimitMs * 1_000_000L) hung = r;
             }
             if (hung == null) return;
-            giveUp(hung);
+            hold(hung);
             AcceleratorStatus where = statusOf(hung.model);
             why = failed("no answer in " + findLimitMs / 1000 + " seconds" + (where == null ? "" : " from the " + where.active().toUpperCase(Locale.ROOT)));
         }
@@ -179,14 +176,16 @@ final class NativeFinder {
     }
 
     /**
-     * The loader thread, before it closes, loads or runs a model: wait a moment for the runs left
-     * behind to end, and give up on those that don't.
+     * The loader thread, before it loads or closes a model: wait a moment for the runs under way to
+     * end. A driver that hasn't answered one by then may have hung, so its GPU or NPU is kept for
+     * that run until it ends. (The running loop goes on: whether it has failed is {@link #watch}'s to say.)
      */
     private synchronized void settle() {
+        List<Run> under = new ArrayList<>(runs);
         long until = System.nanoTime() + settleMs * 1_000_000L;
         while (true) {
             boolean waiting = false;
-            for (Run r : runs) waiting |= leftBehind(r) && !r.givenUp;
+            for (Run r : under) waiting |= !r.held && runs.contains(r);
             if (!waiting) return;
             long left = (until - System.nanoTime()) / 1_000_000L;
             if (left <= 0) break;
@@ -198,7 +197,7 @@ final class NativeFinder {
                 break;
             }
         }
-        for (Run r : runs) if (leftBehind(r) && !r.givenUp) giveUp(r);
+        for (Run r : under) if (!r.held && runs.contains(r)) hold(r);
     }
 
     /** Under this object's lock: whether a run of `model` is under way. */
@@ -208,14 +207,25 @@ final class NativeFinder {
     }
 
     /**
-     * The loader thread: whether the card finder loaded is stuck in a find given up on, so it can't
-     * run again and has to be loaded afresh (a loop stopped before {@link #watch} was sure).
+     * The loader thread: whether the card finder loaded is stuck in the find of a loop stopped since
+     * (before {@link #watch} was sure), so it can't run again and has to be loaded afresh.
      */
     boolean stuck() {
         settle();
         synchronized (this) {
-            for (Run r : runs) if (r.model == detector && r.givenUp) return true;
+            for (Run r : runs) if (r.model == detector && r.held && leftBehind(r)) return true;
             return false;
+        }
+    }
+
+    /**
+     * The loader thread, before it runs the card finder itself (the speed test): throws when a find
+     * on the camera's frames, the running loop's or an earlier one's, still has it after a moment.
+     */
+    void needIdle() {
+        settle();
+        synchronized (this) {
+            for (Run r : runs) if (r.model == detector && r.held) throw new IllegalStateException("The app's card finder never finished an earlier frame");
         }
     }
 
@@ -762,12 +772,9 @@ final class NativeFinder {
     }
 
     /** A finder of its own for frames handed in from the page (the speed test), with the same model. */
-    CardFinder testFinder() {
-        if (stuck()) throw new IllegalStateException("The app's card finder never finished an earlier frame");
-        synchronized (this) {
-            if (detector == null) throw new IllegalStateException("The app's card finder isn't loaded");
-            return new CardFinder(detector, constants);
-        }
+    synchronized CardFinder testFinder() {
+        if (detector == null) throw new IllegalStateException("The app's card finder isn't loaded");
+        return new CardFinder(detector, constants);
     }
 
     /**
@@ -989,9 +996,12 @@ final class NativeFinder {
 
     /** Under this object's lock: the finder stops, and its loop is no longer the newest. Gives what `failure` says from now on. */
     private String failed(String why) {
+        String said = "The app's card finder stopped: " + why;
+        // Before `running`: whoever sees that it stopped can read why.
+        failure = said;
         running = false;
         loopGen++;
-        return failure = "The app's card finder stopped: " + why;
+        return said;
     }
 
     private void tellFailure(String why) {
