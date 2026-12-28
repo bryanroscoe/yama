@@ -22,7 +22,7 @@ import { useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { HelpPopover } from "../components/HelpPopover";
 import { ActionBar, Button, EmptyState, ErrorText, Field, Loading, PageHeader, Segmented, StatusPill } from "../components/ui";
-import { listProfiles, profilesKey, putProfile, type Profile } from "./api";
+import { listProfiles, patchProfile, profilesKey, putProfile, type Profile } from "./api";
 import { CalibrationSheet } from "./CalibrationReader";
 import { profileWords } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
@@ -120,13 +120,8 @@ function Bench({ profile, profiles }: { profile: Profile; profiles: Profile[] })
   const save = useMutation({
     mutationKey: PROFILE_SAVE_KEY,
     scope: { id: "print-profile-save" },
-    // Only these numbers change, on the profile as it is now: Claude or another device may have changed the rest.
-    mutationFn: async (next: Partial<Numbers>) => {
-      const now = (await listProfiles()).profiles.find((p) => p.id === profile.id);
-      if (!now) throw new Error("That profile was deleted.");
-      const { name, printer, paper, notes } = now;
-      return putProfile(now.id, { name, printer, paper, notes, default: now.default, settings: { ...cleanSettings(now.settings), ...next } });
-    },
+    // Only these numbers change, on the server's copy: Claude or another device may have changed the rest.
+    mutationFn: (next: Partial<Numbers>) => patchProfile(profile.id, next),
     onSuccess: (saved) => keepProfile(qc, saved),
     // Not saved: they stay in the form, to press Save again.
     onError: (_, next) => setDraft((d) => ({ ...next, ...d })),
@@ -145,7 +140,8 @@ function Bench({ profile, profiles }: { profile: Profile; profiles: Profile[] })
   };
 
   const kept = cleanSettings(profile.settings);
-  // A number on its way shows at once, so the next sheet is made and read from it.
+  // A number on its way shows at once; no sheet is made from it until it's saved, since a failed
+  // save puts the old one back and the sheet would then be read from numbers it wasn't printed with.
   const s: PrintSettings = { ...kept, ...(save.isPending ? save.variables : {}), profileId: profile.id, calibrationCorrected: corrected };
   const shown = { ...s, ...draft };
   const changed = Object.fromEntries(KEYS.filter((k) => shown[k] !== s[k]).map((k) => [k, shown[k]])) as Partial<Numbers>;
@@ -156,25 +152,28 @@ function Bench({ profile, profiles }: { profile: Profile; profiles: Profile[] })
   };
 
   const g = grid(s);
+  // Numbers can move the backs off the page: the form stays, to change them back.
+  const problem = g.problem || g.backProblem;
   const marks = s.registration !== "none";
   const slots = cutSlotsFor(s);
   const { pageW, pageH, trims } = sheetTrims(s, slots);
-  const cutIssue = !marks
+  const cutIssue = g.problem
+    ? g.problem
+    : !marks
     ? "This profile prints no Silhouette marks, so there's no cut to read. Choose a cutting machine in a project's Layout, Cutter, and update the profile from it."
     : slotsUnderMarks(g, s, slots).length || slotsInAlphaBands(g, s, slots).length
       ? "This profile's cards sit under the Silhouette marks, so the sheet can't be cut. Move them in a project's Layout and update the profile from it."
       : cutBorderProblem(pageW, pageH, cutTrims(trims, s), s);
 
-  if (g.problem || g.backProblem)
-    return (
-      <p className="pp-layout-warn">
-        <StatusPill tone="warn">Check</StatusPill> {g.problem || g.backProblem} Fix it in a project's Layout and update the profile from it.
-      </p>
-    );
   const byHand = turnedByHand(s);
   return (
     <div className="pp-cal-page">
       <div className="pp-cal-steps">
+        {problem && (
+          <p className="pp-layout-warn">
+            <StatusPill tone="warn">Check</StatusPill> {problem} Change the numbers saved here, or fix the layout in a project and update the profile from it.
+          </p>
+        )}
         <Segmented
           label="Step"
           value={step}
@@ -196,7 +195,7 @@ function Bench({ profile, profiles }: { profile: Profile; profiles: Profile[] })
             ))}
           </dl>
           <div className="pp-gauges">
-            <CalibrationSheet settings={s} onToggle={setCorrected} profile={profileWords(s, profiles)} primary />
+            <CalibrationSheet settings={s} onToggle={setCorrected} profile={profileWords(s, profiles)} primary busy={save.isPending} />
           </div>
           {byHand ? (
             <ol className="pp-tips">

@@ -10,7 +10,7 @@ files:
   - web/src/print/FeedGuide.tsx
   - web/src/print/Fold.tsx
   - web/src/print/print.css
-looked: never
+looked: 2026-12-28 2559f9eab2dd 1440, phone; made-up profiles, every step, a saved reading, a number off the page
 worked: never
 ---
 

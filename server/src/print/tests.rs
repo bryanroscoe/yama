@@ -409,6 +409,27 @@ async fn keeps_print_profiles_with_one_default() {
 }
 
 #[tokio::test]
+async fn patches_only_the_settings_sent_on_the_owners_profile() {
+    let (app, pool) = testutil::app().await;
+    let (_, token) = testutil::user(&pool, "patch@example.com").await;
+    let (_, other) = testutil::user(&pool, "patch-other@example.com").await;
+    profile_req(&app, &token, "profile-epson-1", json!({"name": "Epson", "printer": "ET-8550", "paper": "Matte", "notes": "Rear slot", "default": true, "settings": {"page": "letter", "brightness": 20, "backOffsetX": 0.1}})).await;
+    let patch = |id: &str, who: &str, body: Value| {
+        let (app, path, who) = (app.clone(), format!("/api/print/profiles/{id}"), who.to_string());
+        async move { testutil::send(&app, Method::PATCH, &path, Some(&who), Some(body)).await }
+    };
+    let (s, p) = patch("profile-epson-1", &token, json!({"settings": {"backOffsetX": 0.3, "cutMat": "electrostatic"}, "name": "Ignored"})).await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert_eq!(p["settings"], json!({"page": "letter", "brightness": 20, "backOffsetX": 0.3, "cutMat": "electrostatic"}));
+    assert_eq!((p["name"].as_str(), p["printer"].as_str(), p["paper"].as_str(), p["notes"].as_str(), p["default"].as_bool()), (Some("Epson"), Some("ET-8550"), Some("Matte"), Some("Rear slot"), Some(true)));
+    assert_eq!(patch("profile-epson-1", &other, json!({"settings": {"backOffsetX": 9}})).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(patch("profile-missing", &token, json!({"settings": {"backOffsetX": 1}})).await.0, StatusCode::NOT_FOUND);
+    for wrong in [json!({}), json!({"settings": {}}), json!({"settings": {"backOffsetX": {"a": 1}}})] {
+        assert_eq!(patch("profile-epson-1", &token, wrong).await.0, StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
 async fn keeps_a_calibration_log_on_the_profile_through_saves_and_out_of_shared_projects() {
     let (app, pool) = testutil::app().await;
     let (_, token) = testutil::user(&pool, "calibration@example.com").await;

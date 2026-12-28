@@ -459,7 +459,7 @@ export function calibrationPages(project: PrintSettings, made?: string, about?: 
     { text: "Read it from the back side against a window, lamp or flashlight: the instructions are there." },
     { ruler: 50 },
     {
-      text: `Then cut it${s.registration === "none" ? "" : " with its own cut file (Yama, Layout -> Backs)"} and read where the cut crosses each card's edge scales, by its number (red is 0, lines 0.5 mm apart; R and D plus, L and U minus).${s.registration === "none" ? "" : " Type them in Yama, Layout -> Cutter -> Read the cut test sheet."}`,
+      text: `Then cut it${s.registration === "none" ? "" : " with its own cut file (beside this PDF in Yama)"} and read where the cut crosses each card's edge scales, by its number (red is 0, lines 0.5 mm apart; R and D plus, L and U minus).${s.registration === "none" ? "" : " Type them in Yama: Calibrate -> Cut, or Layout -> Cutter in a project."}`,
     },
     ...(cornerWords(s) ? [{ text: cornerWords(s) }] : []),
   ];
@@ -511,9 +511,9 @@ export function calibrationPages(project: PrintSettings, made?: string, about?: 
     { text: "CALIBRATION SHEET, PAGE 2 (BACK)", color: BLUE },
     { text: "Hold this side against a window, bright lamp or phone flashlight, writing upright. The dark line showing through is where the blue 0 line should be." },
     { text: "Lines are 0.5 mm apart, longer each mm, numbered every 2 mm. Read where the dark line crosses each scale: R or L on top/bottom, D or U on sides, like R 0.5 or U 0.3." },
-    { text: "Type them in Yama, Layout -> Backs -> Calibration sheet, by card number. It works out one turn and one move of the whole back page." },
+    { text: "Type them in Yama by card number: Calibrate -> Backs, or Layout -> Backs in a project. It works out one turn and one move of the whole back page." },
     { text: `Edge gauges (letters here, numbers on front): gap from paper edge to blue line (${PAPER_GAP} mm if straight; opposite edges sum to ${2 * PAPER_GAP} mm, more means scaled).` },
-    { text: `After cutting, the red scales across each card's edges say where the cut landed on this side.${s.registration === "none" ? "" : " Type them under the front's, in Layout -> Cutter."}` },
+    { text: `After cutting, the red scales across each card's edges say where the cut landed on this side.${s.registration === "none" ? "" : " Type them under the front's."}` },
   ];
   const wordsSlot = backSlot ?? frontSlot;
   // Each card's number at its middle, to type its readings against; the card with the words has it first among them.

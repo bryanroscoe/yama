@@ -5193,11 +5193,12 @@ print profile's; only the way in and the numbers being set were a project's.
 
 - **A page of its own.** `/print/calibrate` (`web/src/print/Calibrate.tsx`), in the rail under Print,
   works on one print profile (`?profile=`, else the default) with the readers a project's Layout uses
-  (`ProfileReaders.tsx`), laid out in full rather than folded. No server change: it saves with the
-  profile's own `PUT`.
+  (`ProfileReaders.tsx`), laid out in full rather than folded.
 - **It saves to the profile at once.** Use these numbers changes only the back alignment, Cut offset
-  and mat, on the profile as the server has it then, so a change made elsewhere is kept. Numbers
-  typed by hand wait for Save. A failed save leaves them in the form.
+  and mat (`PATCH /api/print/profiles/{id}`, one transaction on the server's copy), so a change made
+  elsewhere is kept. Numbers typed by hand wait for Save, and a failed save leaves them in the form.
+  No sheet or cut file is made while a save is on its way: if it failed, the sheet would be read
+  from numbers it wasn't printed with.
 - **Projects are left alone.** A project keeps its own copy of the settings, as before, and shows
   Changed with Reset to profile. Rewriting saved projects behind a calibration would change a sheet
   half printed. The readers stay in Layout for a fix meant for one project.

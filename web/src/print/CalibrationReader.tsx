@@ -56,7 +56,7 @@ const WORKING = "Every scale reads about 0: the corrections work. Any change bel
 const WORKS = { spread: CALIBRATION_MISFIT, turn: 0.05, shift: 0.15 };
 
 /** The calibration sheet itself: its PDF, its cut file, and whether its backs print corrected. */
-export function CalibrationSheet({ settings: s, onToggle, profile, primary = false }: { settings: PrintSettings; onToggle: (corrected: boolean) => void; profile?: ProfileWords; /** The page's main button. */ primary?: boolean }) {
+export function CalibrationSheet({ settings: s, onToggle, profile, primary = false, busy = false }: { settings: PrintSettings; onToggle: (corrected: boolean) => void; profile?: ProfileWords; /** The page's main button. */ primary?: boolean; /** The numbers are being saved: no sheet or cut file is made from them yet. */ busy?: boolean }) {
   const g = grid(calibrationSheetSettings(s));
   const scales = calibrationScales(s, g);
   // The sheet has every card's place, so its cut file does too: the project's own cuts only the places its cards fill.
@@ -67,17 +67,17 @@ export function CalibrationSheet({ settings: s, onToggle, profile, primary = fal
   return (
     <>
       <ActionBar>
-        <Button size="small" variant={primary ? "primary" : undefined} disabled={!!g.backProblem || !scales.length} onClick={() => void saveFile(calibrationPdf(s, profile), "Calibration sheet.pdf")}>
+        <Button size="small" variant={primary ? "primary" : undefined} disabled={busy || !!g.backProblem || !scales.length} onClick={() => void saveFile(calibrationPdf(s, profile), "Calibration sheet.pdf")}>
           Calibration sheet (PDF)
         </Button>
-        <Button size="small" variant="outline" disabled={!!g.backProblem || !scales.length} onClick={() => void openPdf(calibrationPdf(s, profile), "Calibration sheet.pdf")}>
+        <Button size="small" variant="outline" disabled={busy || !!g.backProblem || !scales.length} onClick={() => void openPdf(calibrationPdf(s, profile), "Calibration sheet.pdf")}>
           {canLocalMacPreview() ? "Open in Preview" : "Open"}
         </Button>
         {s.registration !== "none" && (
           <Button
             size="small"
             variant="outline"
-            disabled={!!g.backProblem || !trims.length}
+            disabled={busy || !!g.backProblem || !trims.length}
             onClick={() => {
               rememberCutFile(s);
               void (studio
