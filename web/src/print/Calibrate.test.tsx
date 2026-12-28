@@ -1,0 +1,203 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { DEFAULT_SETTINGS, scmSettings } from "@yama/core/print";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mock = vi.hoisted(() => ({ api: vi.fn() }));
+vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), api: mock.api }));
+import { Calibrate } from "./Calibrate";
+
+const at = { created_at: "2026-12-28T10:00:00Z", updated_at: "2026-12-28T10:00:00Z" };
+const SCM = scmSettings({ ...DEFAULT_SETTINGS, registration: "scm", landscape: true, flip: "hand-same", cutMat: "electrostatic" });
+const matte = { ...at, id: "matte001", name: "Matte", printer: "ET-8550", paper: "Matte 250g", notes: "Rear slot", default: true, settings: SCM };
+const glossy = { ...at, id: "glossy01", name: "Thin glossy", printer: "ET-8550", paper: "Glossy", notes: "", default: false, settings: { ...SCM, flip: "hand", backOffsetX: 0.4 } };
+
+type Row = Record<string, unknown> & { id: string };
+let host: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+let client: QueryClient;
+let profiles: Row[];
+let writes: { path: string; method: string; json: Record<string, unknown> }[];
+let fail: boolean;
+let hold: Promise<void> | null;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  host = document.createElement("div");
+  document.body.append(host);
+  localStorage.clear();
+  root = createRoot(host);
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  writes = [];
+  fail = false;
+  hold = null;
+  profiles = [matte, glossy];
+  mock.api.mockReset();
+  mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: Record<string, unknown> }) => {
+    if (!init?.method) {
+      if (path === "/api/print/profiles") return { profiles, max: 50 };
+      throw new Error(`unexpected ${path}`);
+    }
+    if (hold) await hold;
+    if (fail) throw new Error("No connection");
+    writes.push({ path, method: init.method, json: init.json! });
+    const id = path.split("/")[4]!;
+    const old = profiles.find((p) => p.id === id);
+    const log = path.endsWith("/cuts") ? "cut_log" : path.endsWith("/calibration") ? "calibration_log" : null;
+    const patched = init.method === "PATCH" ? { ...old!, settings: { ...(old!.settings as object), ...(init.json!.settings as object) } } : null;
+    const saved = (patched ? patched : log ? { ...old!, [log]: [...((old![log] as unknown[]) ?? []), init.json!.record] } : { ...at, ...old, ...init.json, id }) as Row;
+    profiles = old ? profiles.map((p) => (p.id === id ? saved : p)) : [...profiles, saved];
+    return saved;
+  });
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  client.clear();
+});
+
+const tick = () => act(async () => new Promise((r) => setTimeout(r, 0)));
+const show = async (path = "/print/calibrate") => {
+  const router = createMemoryRouter([{ path: "/print/calibrate", element: <Calibrate /> }], { initialEntries: [path] });
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    ),
+  );
+  await tick();
+};
+const press = async (words: string, within: ParentNode = host) => {
+  await act(async () => [...within.querySelectorAll("button")].find((b) => b.textContent === words)!.click());
+  await tick();
+  await tick();
+};
+const type = (input: HTMLInputElement, value: string) =>
+  act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+const step = (name: string) => host.querySelector<HTMLElement>(`section[aria-label="${name}"]`)!;
+const numbers = () => host.querySelector<HTMLFormElement>(".pp-cal-numbers")!;
+const number = (label: string) => [...numbers().querySelectorAll("label")].find((l) => l.textContent?.startsWith(label))!.querySelector("input")!;
+const BACKS = "Read the backs against a light";
+const CUT = "Read where the cut landed";
+
+describe("calibrating without a project", () => {
+  it("starts on the default profile, or the one in the address, and switches", async () => {
+    await show();
+    expect(host.querySelector("select")!.value).toBe("matte001");
+    expect(host.textContent).toContain("By hand, same end first");
+    await act(async () => {
+      const select = host.querySelector("select")!;
+      select.value = "glossy01";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(host.textContent).toContain("By hand, other end first");
+    expect(number("Backs right").value).toBe("0.4");
+  });
+
+  it("opens the profile the address names", async () => {
+    await show("/print/calibrate?profile=glossy01");
+    expect(host.querySelector("select")!.value).toBe("glossy01");
+  });
+
+  it("logs the backs read against a light and saves their numbers in the profile, leaving the rest of it alone", async () => {
+    await show();
+    await press("2. Backs");
+    expect(step(BACKS).hidden).toBe(false);
+    for (const box of step(BACKS).querySelectorAll<HTMLInputElement>("input[aria-label*='scale, reading in mm']")) await type(box, /top|bottom/.test(box.getAttribute("aria-label")!) ? "R 0.3" : "D 0.5");
+    await press("Use these numbers", step(BACKS));
+    expect(writes.map((w) => `${w.method} ${w.path}`)).toEqual(["POST /api/print/profiles/matte001/calibration", "PATCH /api/print/profiles/matte001"]);
+    expect(writes[1]!.json).toEqual({ settings: { backRotate: 0, backOffsetX: 0.3, backOffsetY: 0.5 } });
+    expect(number("Backs down").value).toBe("0.5");
+    expect(numbers().textContent).toContain('Saved in "Matte"');
+    expect(step(BACKS).textContent).toContain("Calibration log (1)");
+  });
+
+  it("starts the cut's reader on the calibration sheet and saves the cutter and the backs together", async () => {
+    await show();
+    await press("3. Cut");
+    expect([...step(CUT).querySelectorAll("select")].some((x) => x.value === "calibration")).toBe(true);
+    for (const box of step(CUT).querySelectorAll<HTMLInputElement>("input[aria-label$='where the cut crosses it in mm']")) {
+      const label = box.getAttribute("aria-label")!;
+      const side = /side scale/.test(label);
+      await type(box, label.startsWith("Back of") ? (side ? "L 0.2" : "U 0.4") : side ? "R 0.2" : "D 0.4");
+    }
+    await press("Use these numbers", step(CUT));
+    const puts = writes.filter((w) => w.method === "PATCH");
+    expect(puts).toHaveLength(1);
+    const saved = puts[0]!.json.settings as typeof SCM;
+    expect(saved).toMatchObject({ cutShiftX: 0.2, cutShiftY: 0.4 });
+    expect(saved.backOffsetX !== 0 || saved.backOffsetY !== 0).toBe(true);
+  });
+
+  it("keeps numbers typed by hand until they're saved, and through a failed save", async () => {
+    await show();
+    await type(number("Landed down"), "-0.4");
+    expect(writes).toHaveLength(0);
+    expect(numbers().textContent).toContain("Not saved yet");
+    fail = true;
+    await press("Save", numbers());
+    expect(numbers().textContent).toContain("No connection");
+    expect(number("Landed down").value).toBe("-0.4");
+    fail = false;
+    await press("Save", numbers());
+    expect((writes[0]!.json.settings as typeof SCM).cutShiftY).toBe(-0.4);
+    expect(numbers().textContent).toContain('Saved in "Matte"');
+  });
+
+  it("sends only the numbers changed, for the server to put in the profile as it is now", async () => {
+    await show();
+    await type(number("Backs right"), "0.2");
+    await press("Save", numbers());
+    expect(writes).toEqual([{ path: "/api/print/profiles/matte001", method: "PATCH", json: { settings: { backOffsetX: 0.2 } } }]);
+  });
+
+  it("makes no sheet or cut file from numbers still being saved", async () => {
+    await show();
+    const files = () => [...step("Print the calibration sheet").querySelectorAll("button")];
+    expect(files().length).toBe(3);
+    expect(files().some((b) => b.disabled)).toBe(false);
+    let free = () => {};
+    hold = new Promise((r) => (free = r));
+    await type(number("Backs right"), "0.2");
+    await press("Save", numbers());
+    expect(files().every((b) => b.disabled)).toBe(true);
+    await act(async () => free());
+    await tick();
+    expect(files().some((b) => b.disabled)).toBe(false);
+  });
+
+  it("keeps the numbers to change back when they move the backs off the page", async () => {
+    await show();
+    await type(number("Backs right"), "50");
+    await press("Save", numbers());
+    expect(host.textContent).toContain("Change the numbers saved here");
+    expect(step("Print the calibration sheet").querySelector("button")!.disabled).toBe(true);
+    await type(number("Backs right"), "0");
+    await press("Save", numbers());
+    expect(host.textContent).not.toContain("Change the numbers saved here");
+  });
+
+  it("says why there's no cut to read on a profile with no marks", async () => {
+    profiles = [{ ...matte, settings: DEFAULT_SETTINGS }];
+    await show();
+    await press("3. Cut");
+    expect(step(CUT).textContent).toContain("prints no Silhouette marks");
+    expect(numbers().textContent).not.toContain("Landed");
+  });
+
+  it("makes a first profile when there is none", async () => {
+    profiles = [];
+    await show();
+    await press("Make a profile");
+    expect(writes[0]).toMatchObject({ method: "PUT", json: { name: "My printer", default: true } });
+    expect(host.querySelector("select")).not.toBeNull();
+  });
+});

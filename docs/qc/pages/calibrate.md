@@ -1,0 +1,31 @@
+---
+title: Print proxies: calibrate
+routes:
+  - /print/calibrate
+files:
+  - web/src/print/Calibrate.tsx
+  - web/src/print/ProfileReaders.tsx
+  - web/src/print/CalibrationReader.tsx
+  - web/src/print/CutReader.tsx
+  - web/src/print/FeedGuide.tsx
+  - web/src/print/Fold.tsx
+  - web/src/print/print.css
+looked: 2026-12-28 2559f9eab2dd 1440, phone; made-up profiles, every step, a saved reading, a number off the page
+worked: 2026-12-28 2559f9eab2dd local copy: every step, a new empty account, saved numbers in the next sheet and cut file
+---
+
+Line the backs up with the fronts, and the cuts with the print, for one print profile, with no project open.
+
+## Works
+
+- The default profile is chosen, or the one in the address (`?profile=`). Choose another: its own numbers and logs show.
+- Make the calibration sheet and its cut file: both match the profile's paper, marks and numbers.
+- Backs: type readings and press Use these numbers. They show under Saved in this profile, the sheet is in the log, and a reload keeps both.
+- Cut: the same for where the cut landed, starting from the sheet you just made.
+- Type a number by hand: nothing is saved until Save, and the page says so.
+- With no profile, Make a profile makes one and carries on.
+
+## Look for
+
+- Switching steps keeps what's typed in the others.
+- A project's Layout, Backs and Cutter share these readers: check one there too.

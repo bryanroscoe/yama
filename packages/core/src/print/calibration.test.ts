@@ -567,7 +567,7 @@ describe("the cut test on the calibration sheet", () => {
       if (s.calibrationCorrected) expect(back, name).toMatch(/0\.20?°/);
       else expect(back, name).toMatch(/orrections off/);
       // Nothing prints over a scale that is there.
-      if (s.registration === "none") expect(front + back, name).not.toContain("Layout -> Cutter");
+      if (s.registration === "none") expect(front + back, name).not.toContain("Layout -> Cutter in a project");
     }
   });
 });

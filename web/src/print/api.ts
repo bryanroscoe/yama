@@ -1,7 +1,7 @@
 // The print project endpoints (server/src/print.rs) and MPC Autofill's image search
 // (server/src/mpc.rs, through the server: mpcfill.com sends no CORS headers).
 import type { MpcImage } from "@yama/core/plan";
-import type { CalibrationRecord, CutRecord, ImageRef, PrintProject } from "@yama/core/print";
+import type { CalibrationRecord, CutRecord, ImageRef, PrintProject, PrintSettings } from "@yama/core/print";
 import { api } from "../api";
 
 export type Visibility = "private" | "link" | "public";
@@ -129,6 +129,9 @@ export const profilesKey = ["print-profiles"] as const;
 export const listProfiles = (signal?: AbortSignal) => api<{ profiles: Profile[]; max: number }>("/api/print/profiles", { signal });
 export const putProfile = (id: string, p: { name: string; printer: string; paper: string; notes: string; default: boolean; settings: unknown }) =>
   api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}`, { method: "PUT", json: p });
+/** Changes only these settings of a profile, on the server's own copy: an edit made elsewhere meanwhile is kept. */
+export const patchProfile = (id: string, settings: Partial<PrintSettings>) =>
+  api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}`, { method: "PATCH", json: { settings } });
 /** Adds a calibration sheet to a profile's log (once per record id). */
 export const addCalibration = (id: string, record: CalibrationRecord) =>
   api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}/calibration`, { method: "POST", json: { record } });

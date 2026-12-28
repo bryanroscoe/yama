@@ -646,6 +646,12 @@ included. Marking changes no setting.
   turn but same end first. When every logged sheet was fed another way, the reader warns and offers
   to set the corrections to 0. The log is the profile's
   own: saving settings into the profile keeps it, and no project or shared project holds a copy.
+- **Calibrate** (28 Dec 2026, `/print/calibrate`, under Print beside Projects). The calibration sheet
+  without a project: choose a print profile, make its sheet and cut file with the feeding steps, read
+  the backs against a light and then the cut, and see both logs. Use these numbers saves the backs,
+  Cut offset or both straight to the profile, and they can be typed in by hand there too, with the
+  cutting mat. The same readers stay in a project's Layout, where they change that project; a project
+  already made keeps its own numbers until Reset to profile.
 - **Print profiles.** Save the settings as a named profile with the printer, paper and the
   printer's own settings in your words; use one on a project, update it, or make it the default
   new projects start with.

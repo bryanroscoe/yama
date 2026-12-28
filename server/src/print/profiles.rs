@@ -24,7 +24,7 @@ pub fn router() -> Router<AppState> {
     use axum::routing::get;
     Router::new()
         .route("/api/print/profiles", get(list_route))
-        .route("/api/print/profiles/{id}", axum::routing::put(put_route).delete(delete_route))
+        .route("/api/print/profiles/{id}", axum::routing::put(put_route).patch(patch_route).delete(delete_route))
         .route("/api/print/profiles/{id}/calibration", axum::routing::post(add_calibration_route))
         .route("/api/print/profiles/{id}/calibration/{record}", axum::routing::put(skip_calibration_route).delete(remove_calibration_route))
         .route("/api/print/profiles/{id}/cuts", axum::routing::post(add_cut_route))
@@ -773,6 +773,14 @@ async fn put_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, P
     st.limits.print_saves.check_user(&user)?;
     let p = Profile::from_json(&body)?;
     Ok(Json(put(&st.pool, &user.id, &id, &p).await?))
+}
+
+/// Changes the settings sent and nothing else, inside one transaction: the Calibrate page's numbers.
+async fn patch_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Json(body): Json<Value>) -> AppResult<Json<Value>> {
+    st.limits.print_saves.check_user(&user)?;
+    let settings = body.get("settings").and_then(Value::as_object).filter(|o| !o.is_empty()).cloned().ok_or_else(|| bad("settings: the ones to change"))?;
+    let p = ProfilePatch { name: None, printer: None, paper: None, notes: None, default: None, settings };
+    Ok(Json(patch(&st.pool, &user.id, &id, &p).await?))
 }
 
 async fn delete_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>) -> AppResult<Json<Value>> {

@@ -1,0 +1,276 @@
+// `/print/calibrate`: calibrate a printer and its cutter with no project open (Bryan, 28 Dec 2026:
+// "I've got to go into a project to do it (which seems kind of odd to me)"). The page works on a
+// print profile: its calibration sheet and cut file, the two readings, both logs, and its numbers,
+// saved straight to it. The same readers sit in a project's Layout (ProfileReaders.tsx).
+import {
+  cleanSettings,
+  cutBorderProblem,
+  cutSlotsFor,
+  cutTrims,
+  DEFAULT_SETTINGS,
+  feedWords,
+  grid,
+  sheetTrims,
+  slotsInAlphaBands,
+  slotsUnderMarks,
+  turnedByHand,
+  type CutMat,
+  type PrintSettings,
+} from "@yama/core/print";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import { useSearchParams } from "react-router";
+import { HelpPopover } from "../components/HelpPopover";
+import { ActionBar, Button, EmptyState, ErrorText, Field, Loading, PageHeader, Segmented, StatusPill } from "../components/ui";
+import { listProfiles, patchProfile, profilesKey, putProfile, type Profile } from "./api";
+import { CalibrationSheet } from "./CalibrationReader";
+import { profileWords } from "./ExportDialog";
+import { FeedGuide } from "./FeedGuide";
+import { Num, profileFacts } from "./LayoutPanel";
+import { keepProfile, newProfileId, PROFILE_SAVE_KEY } from "./profileCache";
+import { ProfileCalibration, ProfileCutCheck } from "./ProfileReaders";
+import "./print.css";
+
+/** What calibrating sets: the backs' move, the cutter's, and the mat that one belongs to. */
+type Numbers = Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY" | "cutShiftX" | "cutShiftY" | "cutMat">;
+const KEYS = ["backRotate", "backOffsetX", "backOffsetY", "cutShiftX", "cutShiftY", "cutMat"] as const satisfies readonly (keyof Numbers)[];
+
+type Step = "sheet" | "backs" | "cut";
+
+export function Calibrate() {
+  const q = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
+  const [search, setSearch] = useSearchParams();
+  const profiles = q.data?.profiles ?? [];
+  const profile = profiles.find((p) => p.id === search.get("profile")) ?? profiles.find((p) => p.default) ?? profiles[0];
+  return (
+    <main className="page pp-calibrate">
+      <PageHeader
+        title="Calibrate"
+        actions={
+          <HelpPopover label="Calibrate">
+            <p>
+              One sheet checks your printer and your cutter. Print it on the card stock you use, hold it to a light to see how far the backs are off, then cut it to see where the
+              cutter lands.
+            </p>
+            <p>The numbers belong to a print profile: one printer with one paper. Calibrate each paper you use, and again after changing how you feed it.</p>
+          </HelpPopover>
+        }
+      />
+      {q.isPending ? (
+        <Loading>Loading your print profiles…</Loading>
+      ) : !q.data ? (
+        <ErrorText error={q.error} retry={() => void q.refetch()} />
+      ) : !profile ? (
+        <FirstProfile />
+      ) : (
+        <>
+          <Field label="Print profile" className="pp-cal-profile">
+            <select value={profile.id} onChange={(e) => setSearch({ profile: e.target.value }, { replace: true })}>
+              {profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                  {p.default ? " (default)" : ""}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {/* Readings and unsaved numbers are one profile's: another starts clean. */}
+          <Bench key={profile.id} profile={profile} profiles={profiles} />
+        </>
+      )}
+    </main>
+  );
+}
+
+/** Nothing to calibrate yet: a profile with Yama's own settings, to change later in a project. */
+function FirstProfile() {
+  const qc = useQueryClient();
+  // One id per page: pressed again after a lost answer, it's the same profile.
+  const [id] = useState(newProfileId);
+  const make = useMutation({
+    mutationKey: PROFILE_SAVE_KEY,
+    scope: { id: "print-profile-save" },
+    mutationFn: () => putProfile(id, { name: "My printer", printer: "", paper: "", notes: "", default: true, settings: DEFAULT_SETTINGS }),
+    onSuccess: (p) => keepProfile(qc, p),
+  });
+  return (
+    <>
+      <EmptyState
+        variant="panel"
+        title="No print profile yet"
+        action={
+          <Button variant="primary" disabled={make.isPending} onClick={() => make.mutate()}>
+            {make.isPending ? "Making it…" : "Make a profile"}
+          </Button>
+        }
+      >
+        A profile keeps the numbers for one printer and paper. This one starts with Yama's settings; you can also save one from a project's Layout.
+      </EmptyState>
+      {make.error && <ErrorText error={make.error} />}
+    </>
+  );
+}
+
+function Bench({ profile, profiles }: { profile: Profile; profiles: Profile[] }) {
+  const qc = useQueryClient();
+  const [step, setStep] = useState<Step>("sheet");
+  // Whether the sheet's backs print with the numbers below, or raw: this visit's, never the profile's.
+  const [corrected, setCorrected] = useState(true);
+  const [draft, setDraft] = useState<Partial<Numbers>>({});
+  const save = useMutation({
+    mutationKey: PROFILE_SAVE_KEY,
+    scope: { id: "print-profile-save" },
+    // Only these numbers change, on the server's copy: Claude or another device may have changed the rest.
+    mutationFn: (next: Partial<Numbers>) => patchProfile(profile.id, next),
+    onSuccess: (saved) => keepProfile(qc, saved),
+    // Not saved: they stay in the form, to press Save again.
+    onError: (_, next) => setDraft((d) => ({ ...next, ...d })),
+  });
+  // A calibration sheet read after cutting sets the cutter and the backs in one press: one save.
+  const queued = useRef<Partial<Numbers> | null>(null);
+  const send = (next: Partial<Numbers>) => {
+    if (queued.current) return void Object.assign(queued.current, next);
+    queued.current = { ...next };
+    queueMicrotask(() => {
+      const all = queued.current!;
+      queued.current = null;
+      setDraft((d) => Object.fromEntries(Object.entries(d).filter(([k]) => !(k in all))));
+      save.mutate(all);
+    });
+  };
+
+  const kept = cleanSettings(profile.settings);
+  // A number on its way shows at once; no sheet is made from it until it's saved, since a failed
+  // save puts the old one back and the sheet would then be read from numbers it wasn't printed with.
+  const s: PrintSettings = { ...kept, ...(save.isPending ? save.variables : {}), profileId: profile.id, calibrationCorrected: corrected };
+  const shown = { ...s, ...draft };
+  const changed = Object.fromEntries(KEYS.filter((k) => shown[k] !== s[k]).map((k) => [k, shown[k]])) as Partial<Numbers>;
+  const dirty = Object.keys(changed).length > 0;
+  const edit = <K extends keyof Numbers>(key: K) => (v: Numbers[K]) => {
+    if (save.isSuccess) save.reset();
+    setDraft((d) => ({ ...d, [key]: v }));
+  };
+
+  const g = grid(s);
+  // Numbers can move the backs off the page: the form stays, to change them back.
+  const problem = g.problem || g.backProblem;
+  const marks = s.registration !== "none";
+  const slots = cutSlotsFor(s);
+  const { pageW, pageH, trims } = sheetTrims(s, slots);
+  const cutIssue = g.problem
+    ? g.problem
+    : !marks
+    ? "This profile prints no Silhouette marks, so there's no cut to read. Choose a cutting machine in a project's Layout, Cutter, and update the profile from it."
+    : slotsUnderMarks(g, s, slots).length || slotsInAlphaBands(g, s, slots).length
+      ? "This profile's cards sit under the Silhouette marks, so the sheet can't be cut. Move them in a project's Layout and update the profile from it."
+      : cutBorderProblem(pageW, pageH, cutTrims(trims, s), s);
+
+  const byHand = turnedByHand(s);
+  return (
+    <div className="pp-cal-page">
+      <div className="pp-cal-steps">
+        {problem && (
+          <p className="pp-layout-warn">
+            <StatusPill tone="warn">Check</StatusPill> {problem} Change the numbers saved here, or fix the layout in a project and update the profile from it.
+          </p>
+        )}
+        <Segmented
+          label="Step"
+          value={step}
+          options={[
+            ["sheet", "1. Print"],
+            ["backs", "2. Backs"],
+            ["cut", "3. Cut"],
+          ]}
+          onChange={setStep}
+        />
+        {/* All three stay mounted: looking back at a step mustn't lose what's typed in another. */}
+        <section className="pp-cal-step" hidden={step !== "sheet"} aria-label="Print the calibration sheet">
+          <dl className="pp-profile-facts small">
+            {profileFacts(profile).map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd className={value ? undefined : "dim"}>{value ?? "Not set"}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="pp-gauges">
+            <CalibrationSheet settings={s} onToggle={setCorrected} profile={profileWords(s, profiles)} primary busy={save.isPending} />
+          </div>
+          {byHand ? (
+            <ol className="pp-tips">
+              <li>Print page 1 at 100%, with the printer's two-sided printing off, on the card stock you use.</li>
+              <li>Turn the sheet over as shown here and put it back in.</li>
+              <li>Print page 2.</li>
+            </ol>
+          ) : (
+            <ol className="pp-tips">
+              <li>
+                Print both pages at 100%, two-sided on the {s.flip} edge, on the card stock you use.
+              </li>
+            </ol>
+          )}
+          <FeedGuide settings={s} noteText={`PAGE 2: ${feedWords(s)}`} />
+          {byHand && <p className="small dim">Your cards print the same way, one sheet at a time: page 1, turn it, page 2, then page 3, turn it, page 4.</p>}
+        </section>
+        <section className="pp-cal-step" hidden={step !== "backs"} aria-label="Read the backs against a light">
+          <p>Hold the sheet to a window or a bright lamp, with the back's writing upright and facing you.</p>
+          <ProfileCalibration settings={s} onToggle={setCorrected} onApply={send} ownPage />
+        </section>
+        <section className="pp-cal-step" hidden={step !== "cut"} aria-label="Read where the cut landed">
+          {cutIssue ? (
+            <p className="pp-layout-warn">
+              <StatusPill tone="warn">Check</StatusPill> {cutIssue}
+            </p>
+          ) : (
+            <ProfileCutCheck settings={s} slots={slots} onApply={send} onApplyBacks={send} ownPage />
+          )}
+        </section>
+      </div>
+      <form
+        className="pp-cal-numbers"
+        aria-label={`Numbers saved in ${profile.name}`}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (dirty && !save.isPending) send(changed);
+        }}
+      >
+        <h2>Saved in this profile</h2>
+        <Num label="Turn the backs (clockwise)" value={shown.backRotate} onChange={edit("backRotate")} min={-3} max={3} step={0.05} unit="°" />
+        <div className="pp-pair">
+          <Num label="Backs right" value={shown.backOffsetX} onChange={edit("backOffsetX")} min={-50} max={50} step={0.1} />
+          <Num label="Backs down" value={shown.backOffsetY} onChange={edit("backOffsetY")} min={-50} max={50} step={0.1} />
+        </div>
+        {marks && (
+          <>
+            <div className="pp-pair">
+              <Num label="Landed right" value={shown.cutShiftX} onChange={edit("cutShiftX")} min={-3} max={3} step={0.05} />
+              <Num label="Landed down" value={shown.cutShiftY} onChange={edit("cutShiftY")} min={-3} max={3} step={0.05} />
+            </div>
+            <Field label="Cutting mat">
+              <select value={shown.cutMat} onChange={(e) => edit("cutMat")(e.target.value as CutMat)}>
+                <option value="sticky">Standard</option>
+                <option value="electrostatic">Electrostatic (Cameo 5)</option>
+              </select>
+            </Field>
+          </>
+        )}
+        <ActionBar>
+          <Button type="submit" size="small" variant={dirty ? "primary" : undefined} disabled={!dirty || save.isPending}>
+            {save.isPending ? "Saving…" : "Save"}
+          </Button>
+          {dirty && !save.isPending && (
+            <Button size="small" variant="quiet" onClick={() => setDraft({})}>
+              Undo changes
+            </Button>
+          )}
+        </ActionBar>
+        <p className="small" aria-live="polite">
+          {dirty && !save.isPending ? "Not saved yet: the sheet and cut file use the saved numbers." : save.isSuccess ? `Saved in "${profile.name}".` : ""}
+        </p>
+        {save.error && <ErrorText error={save.error} small />}
+        <p className="small dim">A project you already made keeps its own numbers until you press Reset to profile in its Layout.</p>
+      </form>
+    </div>
+  );
+}
