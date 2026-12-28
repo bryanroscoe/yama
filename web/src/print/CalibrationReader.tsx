@@ -14,11 +14,16 @@ import {
   calibrationScales,
   calibrationSheetSettings,
   calibrationSummary,
+  cutBorderProblem,
+  cutSlotsFor,
+  cutTrims,
   fedLike,
   grid,
   parseCalibrationReading,
   readCalibration,
   readingFits,
+  sheetTrims,
+  studio3Problem,
   type BackFit,
   type CalibrationEdge,
   type CalibrationRecord,
@@ -29,7 +34,8 @@ import {
 import { useRef, useState } from "react";
 import { ActionBar, Button, CheckRow, Details, Field, StatusPill } from "../components/ui";
 import { canLocalMacPreview, openPdf, saveFile } from "../download";
-import { calibrationPdf, type ProfileWords } from "./render";
+import { calibrationPdf, cutFileName, cutTemplateDxfFile, cutTemplateStudio3File, studio3FileName, type ProfileWords } from "./render";
+import { rememberCutFile } from "./sheetMade";
 
 const EDGE_WORDS: Record<CalibrationEdge, string> = { top: "Top", bottom: "Bottom", left: "Left side", right: "Right side" };
 const mm = (v: number) => `${Math.abs(v).toFixed(2)} mm`;
@@ -83,6 +89,10 @@ export function CalibrationReader({
   // The sheet as printed: with the back corrections, or raw.
   const g = grid(calibrationSheetSettings(s));
   const scales = calibrationScales(s, g);
+  // The sheet has every card's place, so its cut file does too: the project's own cuts only the places its cards fill.
+  const cutSlots = cutSlotsFor(s);
+  const { pageW, pageH, trims } = sheetTrims(s, cutSlots);
+  const studio = !studio3Problem(s) && !cutBorderProblem(pageW, pageH, cutTrims(trims, s), s);
   const corrected = s.calibrationCorrected;
   // Readings belong to the sheet they were read off: this page, these cards, these back settings.
   // Any change to those (a number typed in, an undo, a profile, another card size) clears them, so
@@ -168,6 +178,21 @@ export function CalibrationReader({
         <Button size="small" variant="outline" disabled={!!g.backProblem || !scales.length} onClick={() => void openPdf(calibrationPdf(s, profile), "Calibration sheet.pdf")}>
           {canLocalMacPreview() ? "Open in Preview" : "Open"}
         </Button>
+        {s.registration !== "none" && (
+          <Button
+            size="small"
+            variant="outline"
+            disabled={!!g.backProblem || !trims.length}
+            onClick={() => {
+              rememberCutFile(s);
+              void (studio
+                ? saveFile(cutTemplateStudio3File(s, undefined, cutSlots), studio3FileName("Calibration sheet", s))
+                : saveFile(cutTemplateDxfFile(s, undefined, cutSlots), cutFileName("Calibration sheet", s, "dxf")));
+            }}
+          >
+            Its cut file ({studio ? ".studio3" : "DXF"})
+          </Button>
+        )}
       </ActionBar>
       <CheckRow
         checked={corrected}
@@ -195,7 +220,7 @@ export function CalibrationReader({
       <p className="small dim">
         Two low-ink pages. Test feed direction on plain paper first, then calibrate on the <b>same card stock</b> you print cards on (plain paper and heavy stock can feed in
         opposite vertical directions on rear-fed printers). Print page 1, then page 2 on its other side, and hold it against a window, bright lamp or phone flashlight with the
-        back's writing upright. With a Silhouette cutter, dial in Cut offset first (Cutter tab), then fine-tune Backs right/down on a real full-bleed cut sheet if needed.
+        back's writing upright. {s.registration === "none" ? "It has a scale across every card's edges too, front and back: cut it to see where your cuts land." : "It has the Silhouette marks and a scale across every card's edges, front and back: after reading it against the light, cut it with its cut file (every card's place, however few your project fills) and type where the cut crossed them in Cutter, Read the cut test sheet."}
       </p>
       {scales.length > 0 && (
         <Details label="Type the calibration readings">
