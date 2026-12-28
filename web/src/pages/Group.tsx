@@ -57,7 +57,7 @@ export function GroupPage() {
         {!none && <section className="grp-section" id="sharing"><h2>You</h2><ButtonLink variant="outline" to="/profile">Your profile and account</ButtonLink></section>}
       </div>
       {(!!myGames.data?.length || !!groupGames.data?.length) && <ExportGames group={group} />}
-      {/* Mythic Tools is a Workshop page: offered here only with Advanced on. */}
+      {/* Mythic Tools is offered only with Advanced on, here as in the laptop rail (nav.tsx). */}
       {advanced && <MythicImportEntry />}
       {/* With no playgroup, starting or joining one sits at the top instead. While the list is
           still loading the form is in neither place, so it can't move under someone typing; a

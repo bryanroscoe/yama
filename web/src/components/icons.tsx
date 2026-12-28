@@ -25,9 +25,17 @@ export const GroupIcon = () => (
 export const PlayIcon = () => (
   <svg viewBox="0 0 24 24" aria-hidden="true" {...s}><rect x="3" y="6" width="8" height="12" rx="1.5" transform="rotate(-8 7 12)" /><rect x="13" y="6" width="8" height="12" rx="1.5" transform="rotate(8 17 12)" /></svg>
 );
-/** A wrench: the Workshop tab. */
-export const WorkshopIcon = () => (
-  <svg viewBox="0 0 24 24" aria-hidden="true" {...s}><path d="M14.7 6.3a4 4 0 0 0 5 5L11 20a2.1 2.1 0 0 1-3-3z" /><path d="m14.7 6.3 2.8-2.8" /></svg>
+/** A list with its first lines ticked: the Plans tab. */
+export const PlansIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true" {...s}><path d="m3.5 6 1.5 1.5L8 4.5M3.5 13 5 14.5l3-3M12 6h8.5M12 13h8.5M12 20h8.5M4.5 20h2" /></svg>
+);
+/** A printer with a sheet coming out: the Print tab. */
+export const PrintIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true" {...s}><path d="M7 8V3h10v5M7 17H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /><rect x="7" y="13.5" width="10" height="7.5" rx="1" /></svg>
+);
+/** A flask: the Simulations tab. */
+export const SimulationsIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true" {...s}><path d="M9 3h6M10 3v6.5L4.8 18a2 2 0 0 0 1.7 3h11a2 2 0 0 0 1.7-3L14 9.5V3M7.5 14.5h9" /></svg>
 );
 /** A window with its sidebar, and which way pressing it moves the sidebar's edge: the laptop
  *  rail's toggle (rail.ts). */

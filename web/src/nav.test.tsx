@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TabSections } from "./components/TabSections";
-import { FRAME_TABS, MAIN_TABS, PHONE_TABS, TABS, sectionOf, sectionsFor, tab, tabOf, type Who } from "./nav";
+import { RailPages, TabSections } from "./components/TabSections";
+import { FRAME_TABS, MAIN_TABS, PHONE_TABS, TABS, WORKSHOP, WORKSHOP_TABS, phoneTabOf, sectionOf, sectionsFor, tab, tabOf, type NavTab, type Who } from "./nav";
 // @ts-expect-error The polish tool's route reader is plain JavaScript with no types.
 import { routesFromApp } from "../scripts/polish/routes.mjs";
 
@@ -65,9 +66,10 @@ describe("the phone's bottom bar", () => {
 });
 
 describe("the tabs", () => {
-  it("are Play, Decks, Cards, Collection and Playgroup, with Workshop and You beside them", () => {
+  it("are Play, Decks, Cards, Collection and Playgroup, with the Workshop's tabs and You beside them", () => {
     expect(MAIN_TABS.map((id) => tab(id).label)).toEqual(["Play", "Decks", "Cards", "Collection", "Playgroup"]);
-    expect(TABS.map((t) => t.label)).toEqual(["Play", "Decks", "Cards", "Scan", "Collection", "Playgroup", "Workshop", "You"]);
+    expect(TABS.map((t) => t.label)).toEqual(["Play", "Decks", "Cards", "Scan", "Collection", "Playgroup", "Plans", "Print", "Simulations", "You"]);
+    expect(WORKSHOP_TABS.map((id) => tab(id).label)).toEqual(["Plans", "Print", "Simulations"]);
     // The names Bryan chose (12 Nov 2026): Playgroup, not Group; Life counter, not Table.
     const words = TABS.flatMap((t) => [t.label, ...t.sections.map((s) => s.label)]);
     for (const old of ["Table", "Group", "Lab", "Sharing"]) expect(words).not.toContain(old);
@@ -85,8 +87,8 @@ describe("the tabs", () => {
       cards: ["/cards"],
       scan: ["/scan"],
       collection: ["/collection", "/collection/wishlist", "/collection/trade", "/sharing/compare/pat"],
-      playgroup: ["/group"],
-      workshop: [
+      playgroup: ["/group", "/group/mythic", "/mythic/sent"],
+      plans: [
         "/decks/plans",
         "/decks/plans/get",
         "/decks/plans/get/trip",
@@ -98,6 +100,11 @@ describe("the tabs", () => {
         "/decks/research",
         "/decks/research/abc",
         "/decks/builds",
+        "/decks/checklists",
+        "/decks/checklists/abc",
+      ],
+      print: ["/print", "/print/new", "/print/abc", "/print/log", "/print/custom", "/print/custom/new", "/print/custom/abc", "/print/s/tok"],
+      simulations: [
         "/lab/try",
         "/lab/compare",
         "/lab/runs",
@@ -105,8 +112,6 @@ describe("the tabs", () => {
         "/lab/runs/batch/abc",
         "/lab/datasets",
         "/lab/datasets/playgroup-history",
-        "/group/mythic",
-        "/mythic/sent",
       ],
       you: ["/profile", "/sharing", "/new", "/admin", "/admin/usage"],
     };
@@ -131,16 +136,23 @@ describe("the tabs", () => {
   });
 
   it("list a section only for the people it is for", () => {
-    const labels = (id: Parameters<typeof tab>[0], who: Who) => sectionsFor(tab(id), who).map((s) => s.label);
+    const listed = (t: NavTab, who: Who) => sectionsFor(t, who).map((s) => s.label);
+    const labels = (id: Parameters<typeof tab>[0], who: Who) => listed(tab(id), who);
     expect(labels("play", guest)).toEqual(["Life counter", "Tabletop", "Play online"]);
     // Every account may watch the computer play and start a simulation, power user or not.
     expect(labels("play", account)).toEqual(["Life counter", "Tabletop", "Play online", "Watch", "Game history"]);
     expect(labels("play", owner)).toEqual(["Life counter", "Tabletop", "Play online", "Watch", "Game history"]);
-    expect(labels("workshop", account)).toEqual(["Plans", "Get the cards", "Swap cards", "Checklists", "Print proxies", "Try a change", "Compare decks", "Lab runs"]);
-    expect(labels("workshop", { ...account, evidence: true })).toContain("Datasets");
-    expect(labels("workshop", owner)).toEqual(["Plans", "Get the cards", "Swap cards", "Checklists", "Print proxies", "Try a change", "Compare decks", "Lab runs", "Datasets"]);
-    // Mythic Tools is listed only where the server can read Mythic Tools.
-    expect(labels("workshop", { ...owner, mythic: true })).toEqual(["Plans", "Get the cards", "Swap cards", "Checklists", "Print proxies", "Try a change", "Compare decks", "Lab runs", "Datasets", "Mythic Tools"]);
+    expect(labels("plans", account)).toEqual(["All plans", "Get the cards", "Swap cards", "Checklists"]);
+    expect(labels("print", account)).toEqual(["Projects", "Custom cards", "Print log"]);
+    expect(labels("simulations", account)).toEqual(["Lab runs", "Try a change", "Compare decks"]);
+    expect(labels("simulations", owner)).toEqual(["Lab runs", "Try a change", "Compare decks", "Datasets"]);
+    // Mythic Tools is listed only where the server can read Mythic Tools, and with Advanced on.
+    expect(labels("playgroup", { ...owner, mythic: true })).toEqual(["Games and stats"]);
+    expect(labels("playgroup", { ...owner, mythic: true, advanced: true })).toEqual(["Games and stats", "Mythic Tools"]);
+    // A phone has the Workshop's pages in one strip.
+    const workshop = ["Plans", "Get the cards", "Swap cards", "Checklists", "Print proxies", "Lab runs", "Try a change", "Compare decks"];
+    expect(listed(WORKSHOP, account)).toEqual(workshop);
+    expect(listed(WORKSHOP, { ...owner, mythic: true })).toEqual([...workshop, "Datasets", "Mythic Tools"]);
     // Precons is the account's own table signed in and the public reference signed out.
     expect(sectionsFor(tab("decks"), account).map((s) => s.to)).toEqual(["/decks", "/decks/browse", "/lab", "/commanders", "/check"]);
     expect(sectionsFor(tab("decks"), guest).map((s) => s.to)).toEqual(["/decks", "/decks/browse", "/precons", "/commanders", "/check"]);
@@ -158,9 +170,12 @@ describe("the tabs", () => {
     expect(at("/decks/import")).toBe("My decks");
     expect(at("/decks/abc")).toBeNull();
     expect(at("/lab/p/riders")).toBe("Precons");
-    expect(at("/decks/plans")).toBe("Plans");
-    expect(at("/decks/plans/archived/abc")).toBe("Plans");
-    expect(at("/decks/research/abc")).toBe("Plans");
+    expect(at("/decks/plans")).toBe("All plans");
+    expect(at("/decks/plans/archived/abc")).toBe("All plans");
+    expect(at("/decks/research/abc")).toBe("All plans");
+    expect(at("/print/abc")).toBe("Projects");
+    expect(at("/print/custom/abc")).toBe("Custom cards");
+    expect(at("/print/log")).toBe("Print log");
     expect(at("/decks/plans/blight-curse")).toBeNull();
     expect(at("/decks/plans/get/trip")).toBe("Get the cards");
     expect(at("/lab/runs/abc")).toBe("Lab runs");
@@ -173,16 +188,29 @@ describe("the tabs", () => {
   });
 });
 
-/** The strip at `path` for `me`, with `owned` as the account's datasets. */
-function strip(path: string, me: { id: string; power?: boolean; is_admin?: boolean } | null = { id: "u1" }, owned: unknown[] = []) {
+interface Me {
+  id: string;
+  power?: boolean;
+  is_admin?: boolean;
+  advanced?: boolean;
+}
+
+/** The frame's `part` at `path` for `me`, with `owned` as the account's datasets. */
+function draw(part: ReactNode, path: string, me: Me | null, owned: unknown[], mythic = false) {
   vi.stubGlobal("location", { origin: "https://yama.ing" });
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   client.setQueryData(["me"], me);
   if (me) client.setQueryData(["datasets", me.id], owned);
-  const html = renderToStaticMarkup(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><TabSections /></MemoryRouter></QueryClientProvider>);
+  client.setQueryData(["mythic-bridge"], mythic);
+  const html = renderToStaticMarkup(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}>{part}</MemoryRouter></QueryClientProvider>);
   client.clear();
   return html;
 }
+/** Each screen's strips (styles.css): one without a class of its own is on both. */
+const strips = (html: string, other: string) => (html.match(/<nav [^]*?<\/nav>/g) ?? []).filter((nav) => !nav.includes(other)).join("");
+const strip = (path: string, me: Me | null = { id: "u1" }, owned: unknown[] = [], mythic = false) => strips(draw(<TabSections />, path, me, owned, mythic), "for-phone");
+const phoneStrip = (path: string, me: Me | null = { id: "u1" }, owned: unknown[] = [], mythic = false) => strips(draw(<TabSections />, path, me, owned, mythic), "for-laptop");
+const railPages = (path: string, me: Me | null = { id: "u1" }, mythic = false) => draw(<RailPages t={tabOf(path)!} />, path, me, [], mythic);
 const current = (html: string) => [...html.matchAll(/<a [^>]*aria-current="(?:page|true)"[^>]*href="([^"]+)"/g)].map((m) => m[1] ?? "");
 const links = (html: string) => [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1] ?? "");
 
@@ -215,9 +243,33 @@ describe("the strip of a tab's pages", () => {
     for (const path of ["/", "/decks/abc", "/decks/abc/stats", "/decks/plans/blight-curse", "/cards", "/group", "/profile", "/sharing", "/admin", "/nowhere"]) expect(strip(path), path).toBe("");
   });
 
-  it("lists the Workshop's simulation pages for every account, and Datasets for accounts that have one", () => {
+  it("lists a phone the whole Workshop in one strip, marking Print proxies on every print page", () => {
+    const pages = ["/decks/plans", "/decks/plans/get", "/decks/builds", "/decks/checklists", "/print", "/lab/runs", "/lab/try", "/lab/compare"];
+    for (const [path, at] of [["/decks/plans", "/decks/plans"], ["/print", "/print"], ["/print/log", "/print"], ["/print/custom/new", "/print"], ["/lab/runs/abc", "/lab/runs"]] as const) {
+      expect(links(phoneStrip(path)), path).toEqual(pages);
+      expect(current(phoneStrip(path)), path).toEqual([at]);
+    }
+    // Mythic Tools is a Workshop page there, so the Playgroup page keeps no strip.
+    const me = { id: "u1", advanced: true };
+    for (const path of ["/group/mythic", "/mythic/sent"]) expect(current(phoneStrip(path, me, [], true)), path).toEqual(["/group/mythic"]);
+    expect(phoneStrip("/group", me, [], true)).toBe("");
+    expect(phoneStrip("/decks/plans/blight-curse")).toBe("");
+    expect(phoneTabOf("/decks/plans/blight-curse/")?.id).toBe("workshop");
+    // Any other tab's strip is one for both screens.
+    expect(phoneStrip("/decks")).toBe(strip("/decks"));
+  });
+
+  it("lists a laptop only its own tab's pages", () => {
+    expect(links(strip("/decks/plans"))).toEqual(["/decks/plans", "/decks/plans/get", "/decks/builds", "/decks/checklists"]);
+    expect(links(strip("/print/abc"))).toEqual(["/print", "/print/custom", "/print/log"]);
+    expect(current(strip("/print/abc"))).toEqual(["/print"]);
+    expect(links(strip("/group", { id: "u1", advanced: true }, [], true))).toEqual(["/group", "/group/mythic"]);
+    expect(strip("/group", { id: "u1", advanced: false }, [], true)).toBe("");
+  });
+
+  it("lists the simulation pages for every account, and Datasets for accounts that have one", () => {
     const plain = links(strip("/lab/runs"));
-    expect(plain).toEqual(["/decks/plans", "/decks/plans/get", "/decks/builds", "/decks/checklists", "/print", "/lab/try", "/lab/compare", "/lab/runs"]);
+    expect(plain).toEqual(["/lab/runs", "/lab/try", "/lab/compare"]);
     expect(links(strip("/lab/runs", { id: "u1", power: true }))).toEqual(plain);
     expect(links(strip("/lab/runs", { id: "u1" }, [{ id: "playgroup-history" }]))).toContain("/lab/datasets");
     expect(links(strip("/lab/runs", { id: "u1", power: true, is_admin: true }))).toContain("/lab/datasets");
@@ -238,5 +290,45 @@ describe("the strip of a tab's pages", () => {
     const html = strip("/play/table");
     expect(html).toMatch(/href="\/play"[^>]*>Play online<span[^>]*alpha-tag/);
     expect(html.match(/alpha-tag/g)).toHaveLength(1);
+  });
+});
+
+describe("which screen draws what", () => {
+  const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
+  /** What `css` hides inside each `query` block, by selector. */
+  const hidden = (css: string, query: string) =>
+    css.split(/^(?=@media)/m).filter((block) => block.startsWith(`@media (${query}) {`)).flatMap((block) => {
+      const body = block.slice(0, block.search(/^\}/m)).replace(/\/\*[^]*?\*\//g, "");
+      return [...body.slice(body.indexOf("{") + 1).matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => /display: none/.test(m[2]!)).flatMap((m) => m[1]!.split(",").map((s) => s.trim()));
+    });
+
+  it("is one list of pages each: the rail's, or that screen's strip", () => {
+    const css = read("./styles.css");
+    expect(hidden(css, "min-width: 900px")).toEqual(expect.arrayContaining([".tab-sections.for-phone", '.shell[data-rail="full"] > .tab-sections.in-rail']));
+    expect(hidden(css, "max-width: 899px")).toContain(".tab-sections.for-laptop");
+    // A phone's bar is its five tabs and nothing of the rail's.
+    const phone = css.match(/\.nav \.nav-top,([^{]*)\{\s*display: none/)?.[1] ?? "";
+    for (const part of [".nav a.nav-workshop", ".nav .nav-heading", ".nav .nav-pages"]) expect(phone).toContain(part);
+  });
+
+  it("has the Print page's own buttons to its other pages only on a phone", () => {
+    expect(hidden(read("./print/print.css"), "min-width: 900px")).toContain(".button.pp-phone-link");
+  });
+});
+
+describe("the open tab's pages in the full rail", () => {
+  it("are the strip's, with the same one marked", () => {
+    for (const path of ["/play/table", "/decks", "/lab/p/riders", "/collection/wishlist", "/decks/plans/get/trip", "/print/log", "/lab/runs/abc"]) {
+      expect(links(railPages(path)), path).toEqual(links(strip(path)));
+      expect(current(railPages(path)), path).toEqual(current(strip(path)));
+    }
+  });
+
+  it("stay on a page with its own way back, none marked, and a tab with one page has none", () => {
+    for (const path of ["/decks/abc", "/decks/plans/blight-curse"]) {
+      expect(links(railPages(path)).length, path).toBeGreaterThan(1);
+      expect(current(railPages(path)), path).toEqual([]);
+    }
+    for (const path of ["/cards", "/group"]) expect(railPages(path), path).toBe("");
   });
 });

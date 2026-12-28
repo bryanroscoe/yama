@@ -110,8 +110,8 @@ export function AdvancedSetting({ me }: { me: User }) {
           <b>Advanced: {on ? "on" : "off"}</b>
           <span>
             {on
-              ? "The Workshop is showing: plans, getting the cards, swap sheets, simulations and datasets."
-              : "Turn it on to show the Workshop: plans, getting the cards, swap sheets, simulations and datasets."}
+              ? "The Workshop is showing: plans, getting the cards, swap sheets, printing proxies, simulations and datasets."
+              : "Turn it on to show the Workshop: plans, getting the cards, swap sheets, printing proxies, simulations and datasets."}
           </span>
         </span>
         <Button variant="outline" disabled={set.isPending} onClick={() => set.mutate(!on)}>
