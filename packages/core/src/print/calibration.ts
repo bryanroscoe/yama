@@ -25,6 +25,8 @@
 import { backCell, backSettingsWords, clipLines, feedNote, feedWords, frontCell, grid, helveticaWidth, sheetOffsetsCompact, sheetOffsetsWords, trimOf, turnedByHand, turnedToPortrait, type Grid, type Rect } from "./layout";
 import { pt, type PdfOp, type PdfPage } from "./pdf";
 import {
+  cornerCurveOps,
+  cornerWords,
   cutTestKeepOut,
   cutTestScales,
   EDGE_SCALE_PLACES,
@@ -42,6 +44,7 @@ import {
 import { PAPER_GAP, paperGaugeBox, paperGaugeOps, paperGauges, type PaperGauge } from "./paperGauges";
 import { fitBackPage, type CalibrationFix, type CalibrationRecord } from "./shared/backFit";
 import type { CutReading } from "./shared/cutFit";
+import { cutRadius } from "./silhouette";
 import type { PrintSettings } from "./types";
 
 export { backSettingsWords };
@@ -397,17 +400,21 @@ export function calibrationPages(project: PrintSettings, made?: string, about?: 
   const scales = calibrationScales(s, g);
   const slots = cardSlots(g, s);
   // Clear of `keepOut`: the edge scales, so the cut and not this line is read there, and the marks.
-  const outline = (t: Rect, color: RGB, keepOut: Rect[]): PdfOp[] =>
-    clipLines(
+  // Its corners are the cut's own, with lines round them to read a curve cut wrong by.
+  const outline = (t: Rect, color: RGB, keepOut: Rect[]): PdfOp[] => {
+    const r = Math.min(cutRadius(s), t.w / 2, t.h / 2);
+    const straight = clipLines(
       [
-        { x1: t.x, y1: t.y, x2: t.x + t.w, y2: t.y },
-        { x1: t.x + t.w, y1: t.y, x2: t.x + t.w, y2: t.y + t.h },
-        { x1: t.x, y1: t.y + t.h, x2: t.x + t.w, y2: t.y + t.h },
-        { x1: t.x, y1: t.y, x2: t.x, y2: t.y + t.h },
+        { x1: t.x + r, y1: t.y, x2: t.x + t.w - r, y2: t.y },
+        { x1: t.x + t.w, y1: t.y + r, x2: t.x + t.w, y2: t.y + t.h - r },
+        { x1: t.x + r, y1: t.y + t.h, x2: t.x + t.w - r, y2: t.y + t.h },
+        { x1: t.x, y1: t.y + r, x2: t.x, y2: t.y + t.h - r },
       ],
       keepOut,
       0.05,
-    ).map((l) => line({ x: l.x1, y: l.y1 }, { x: l.x2, y: l.y2 }, 0.1, color));
+    );
+    return [...straight.map((l) => line({ x: l.x1, y: l.y1 }, { x: l.x2, y: l.y2 }, 0.1, color)), ...cornerCurveOps(g, [t], r, keepOut)];
+  };
   // What the scales (on the back) and pointers (on the front) take up on a card, so its words go round them.
   const mirrored = (o: Pt): Pt => (g.mirrorColumns ? { x: -o.x, y: o.y } : { x: o.x, y: -o.y });
   const keepOutOn = (slot: number, side: "front" | "back") =>
@@ -454,12 +461,13 @@ export function calibrationPages(project: PrintSettings, made?: string, about?: 
     {
       text: `Then cut it${s.registration === "none" ? "" : " with its own cut file (Yama, Layout -> Backs)"} and read where the cut crosses each card's edge scales, by its number (red is 0, lines 0.5 mm apart; R and D plus, L and U minus).${s.registration === "none" ? "" : " Type them in Yama, Layout -> Cutter -> Read the cut test sheet."}`,
     },
+    ...(cornerWords(s) ? [{ text: cornerWords(s) }] : []),
   ];
   const frontCard = trimOf(frontCell(g, s, frontSlot), s);
   // One card alone carries both sides' words: the front's in its top half, the back's in the half behind the other.
   const frontBox = slots.length === 1 ? { ...inner(frontCard), h: inner(frontCard).h / 2 } : inner(frontCard);
   const frontFlow = (extra: Flow[]) =>
-    [6, 5, 4, 3, 2].map((n) => [...frontWords.slice(0, 1), ...extra, ...frontWords.slice(1, n)]).reduce<PdfOp[] | null>((done, w) => done ?? flowOps(g, w, frontBox, [...frontClear, ...keepOutOn(frontSlot, "front")]), null);
+    [7, 6, 5, 4, 3, 2].map((n) => [...frontWords.slice(0, 1), ...extra, ...frontWords.slice(1, n)]).reduce<PdfOp[] | null>((done, w) => done ?? flowOps(g, w, frontBox, [...frontClear, ...keepOutOn(frontSlot, "front")]), null);
   // A label line the edge scales left no margin for goes in a card that carries neither side's words,
   // else with the front's words, else in the margin after all, over the scales it needs the room of.
   const said = chrome.label.flatMap((o) => (o.op === "text" ? [o.text] : [])).join(" ");

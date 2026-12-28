@@ -958,6 +958,52 @@ export function edgeScaleOps(g: Grid, scales: Pick<CutTestScale, "reads" | "at">
   return ops;
 }
 
+/** How far either side of a card's corner curve its own lines go, mm, as far apart as a scale's. */
+const CORNER_REACH = 1;
+
+/**
+ * Each card's corners as the cutter should cut them (`radius`, its cut file's): the curve in red,
+ * and round it the curves 0.5 and 1 mm inside and outside. The edge scales sit on straight edges,
+ * so they can't show a blade dragging through a turn or a curve of the wrong size. The outside
+ * curves stop at the card's own square corner, so cards side by side never share one. Nothing for
+ * a square corner; a curve that would touch `keepOut` is left out there.
+ */
+export function cornerCurveOps(g: Grid, trims: Rect[], radius: number, keepOut: Rect[]): PdfOp[] {
+  if (radius <= 0) return [];
+  const ops: PdfOp[] = [];
+  const steps = Math.round(CORNER_REACH / CUT_TEST_STEP);
+  for (const t of trims) {
+    const r = Math.min(radius, t.w / 2, t.h / 2);
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
+      const c = { x: sx < 0 ? t.x + r : t.x + t.w - r, y: sy < 0 ? t.y + r : t.y + t.h - r };
+      for (let i = -steps; i <= steps; i++) {
+        const at = r + i * CUT_TEST_STEP;
+        if (at <= 0.2) continue;
+        // The red one meets the straight edges; the others are short, about the corner's middle.
+        const from = i === 0 ? 0 : Math.max(Math.PI / 9, i > 0 ? Math.acos(Math.min(1, r / at)) : 0);
+        const span = Math.PI / 2 - 2 * from;
+        if (span <= 0) continue;
+        const pieces = Math.max(2, Math.ceil(span / (Math.PI / 24)));
+        const p = (k: number) => {
+          const a = from + (span * k) / pieces;
+          return { x: c.x + sx * at * Math.cos(a), y: c.y + sy * at * Math.sin(a) };
+        };
+        for (let k = 0; k < pieces; k++) {
+          const [a, b] = [p(k), p(k + 1)];
+          const box = { x: Math.min(a.x, b.x) - 0.06, y: Math.min(a.y, b.y) - 0.06, w: Math.abs(a.x - b.x) + 0.12, h: Math.abs(a.y - b.y) + 0.12 };
+          if (keepOut.some((o) => overlapsRect(box, o))) continue;
+          ops.push({ op: "line", x1: pt(a.x), y1: pt(g.pageH - a.y), x2: pt(b.x), y2: pt(g.pageH - b.y), width: pt(i === 0 ? 0.12 : 0.08), color: i === 0 ? CUT_RED : [0, 0, 0] });
+        }
+      }
+    }
+  }
+  return ops;
+}
+
+/** What the corners' curves are, for the sheets' words; empty where the cut's corners are square. */
+export const cornerWords = (s: PrintSettings): string =>
+  cutRadius(s) > 0 ? "At each corner the cut should follow the red curve; the lines round it are 0.5 mm apart." : "";
+
 /** Where nothing goes on a cut test sheet: the marks' clear zones, and the Cameo 5 Alpha's scan bands on 4-mark sheets. */
 export function cutTestKeepOut(g: Grid, s: PrintSettings): { marks: Rect[]; bands: Rect[] } {
   const { clear } = registrationMarks(g, s);
@@ -1005,8 +1051,9 @@ export function cutTestScales(s: PrintSettings, slots?: number[]): CutTestScale[
 
 /**
  * The cut-test sheet: registration marks, every card trim as a thin grey line with its number in
- * its top left corner, across each card edge a ±2.5 mm scale (0.5 mm lines, red at 0, numbered
- * every 1 mm, lettered L/R or U/D: cutTestScales), and lettered paper-edge gauges in the margins.
+ * its top left corner and its cut's curve at each corner (cornerCurveOps), across each card edge a
+ * ±2.5 mm scale (0.5 mm lines, red at 0, numbered every 1 mm, lettered L/R or U/D: cutTestScales),
+ * and lettered paper-edge gauges in the margins.
  * Photographed before it is cut, the gauges show where the printer put the page on the paper and
  * whether it printed at 100%; cut with this project's cut file (.studio3, .dxf or .svg) and
  * photographed on the mat, where the cut crosses each scale gives the Cut offset (Landed right /
@@ -1062,6 +1109,7 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
   for (const seg of clipLines(trimLines, scaleKeepOut, 0.1)) {
     ops.push(line(seg.x1, seg.y1, seg.x2, seg.y2, 0.08, grey));
   }
+  ops.push(...cornerCurveOps(g, trims, radius, [...scaleKeepOut, ...scales.map((k) => k.box)]));
   // Each card's number in its top left corner, so a photo of one scale says whose it is.
   // By slot, so a sheet of only some slots numbers them as the reader does.
   trims.forEach((t, i) => {
@@ -1154,7 +1202,9 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
   const inCard: Para[] = [...(clearOfScales.length ? [] : [{ text: labelText, color: black }]), ...settingsParas];
   const inSecond = wrapInto(trims[1], inCard);
   const inFirst = inSecond ? null : wrapInto(trims[0], [...instructions, ...inCard]);
-  ops.push(...(inSecond ?? []), ...(inFirst ?? wrapInto(trims[0], instructions) ?? []));
+  const corners = cornerWords(s);
+  const withCorners = corners && !inFirst ? wrapInto(trims[0], [...instructions, { text: corners, color: black }]) : null;
+  ops.push(...(inSecond ?? []), ...(inFirst ?? withCorners ?? wrapInto(trims[0], instructions) ?? []));
   const cardHolds = !!(inSecond || inFirst);
   const first = clearOfScales.length ? clearOfScales : cardHolds ? [] : labelOps(g, labelled, labelText, "front", undefined, undefined, labelFit);
   ops.push(...first);

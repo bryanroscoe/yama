@@ -12,6 +12,7 @@ import {
   calibrationScales,
   calibrationSheetSettings,
   cleanSettings,
+  cutRadius,
   cutTestScales,
   DEFAULT_SETTINGS,
   frontCell,
@@ -390,11 +391,49 @@ describe("the cut test on the calibration sheet", () => {
     ["A4, short edge", settings({ page: "a4", pageW: 210, pageH: 297, flip: "short" })],
   ];
 
+  /** Across or down, or turned with the back page's gauges: a scale's line, not a piece of a corner's curve (2° or more off). */
+  const straight = (o: Extract<PdfOp, { op: "line" }>) => {
+    const [dx, dy] = [Math.abs(o.x1 - o.x2), Math.abs(o.y1 - o.y2)];
+    return Math.min(dx, dy) < 0.02 * Math.max(dx, dy);
+  };
+
+  it("curves every card's corners as its cut file does, with lines 0.5 mm apart round the red one", () => {
+    for (const [name, s] of layouts) {
+      const g = grid(s);
+      const r = cutRadius(s);
+      expect(r).toBeGreaterThan(2);
+      calibrationPages(s).forEach((page, side) => {
+        const curves = page.ops.flatMap((o) => (o.op === "line" && !straight(o) ? [{ red: o.color[0] > 0.8, x: (o.x1 + o.x2) / 2 / PT, y: g.pageH - (o.y1 + o.y2) / 2 / PT }] : []));
+        let used = 0;
+        for (let slot = 0; slot < g.perPage; slot++) {
+          const t = trimOf(side ? backCell(g, s, slot) : frontCell(g, s, slot), s);
+          for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
+            const c = { x: sx < 0 ? t.x + r : t.x + t.w - r, y: sy < 0 ? t.y + r : t.y + t.h - r };
+            // Inside the card's own corner square, so a neighbour's never lands on it.
+            const own = curves.filter((p) => (p.x - c.x) * sx > 0 && (p.y - c.y) * sy > 0 && Math.abs(p.x - c.x) < r + 0.01 && Math.abs(p.y - c.y) < r + 0.01);
+            used += own.length;
+            const off = own.map((p) => ({ ...p, off: Math.hypot(p.x - c.x, p.y - c.y) - r }));
+            const lines = new Set(off.map((p) => Math.round(p.off * 2) / 2));
+            expect([...lines].sort((a, b) => a - b), `${name}, side ${side}, card ${slot}`).toEqual([-1, -0.5, 0, 0.5, 1]);
+            for (const p of off) {
+              expect(Math.abs(p.off - Math.round(p.off * 2) / 2)).toBeLessThan(0.02);
+              expect(p.red).toBe(Math.abs(p.off) < 0.1);
+            }
+          }
+        }
+        expect(used).toBe(curves.length);
+      });
+    }
+    // Square cuts have square corners.
+    const square = hand({ registration: "silhouette", roundCorners: false });
+    for (const page of calibrationPages(square)) expect(page.ops.filter((o) => o.op === "line" && !straight(o))).toEqual([]);
+  });
+
   it("has a red 0 line on every card's edges, front and back, where the cut should cross it", () => {
     for (const [name, s] of layouts) {
       const g = grid(s);
       const [front, back] = calibrationPages(s);
-      const reds = (ops: PdfOp[]) => ops.filter((o): o is Extract<PdfOp, { op: "line" }> => o.op === "line" && o.color[0] > 0.8 && o.color[1] < 0.1);
+      const reds = (ops: PdfOp[]) => ops.filter((o): o is Extract<PdfOp, { op: "line" }> => o.op === "line" && straight(o) && o.color[0] > 0.8 && o.color[1] < 0.1);
       const mids = (ops: PdfOp[]) => reds(ops).map((l) => ({ x: (l.x1 + l.x2) / 2 / PT, y: g.pageH - (l.y1 + l.y2) / 2 / PT }));
       const fronts = cutTestScales(s).filter((k) => !k.underNote);
       const backs = backEdgeScales(s);
@@ -561,11 +600,11 @@ describe("paper-edge gauges", () => {
         .filter((t) => t.size === 7 || t.text.startsWith("PAGE 2"))
         .map((t) => textBox(g, t));
       expect(keep.length).toBeGreaterThan(0);
-      // The gauges' lines (4 mm long, near the paper's edge; the cards' outlines are long and grey) and labels.
+      // The gauges' lines (4 mm long, near the paper's edge; the cards' outlines are long and grey, their corners curved) and labels.
       const near = (x: number, y: number) => Math.min(x, y, g.pageW - x, g.pageH - y) < PAPER_GAP + 3;
       const gaugeInk = front!.ops.filter(
         (o): o is Extract<PdfOp, { op: "line" | "text" }> =>
-          (o.op === "line" && Math.hypot(o.x2 - o.x1, o.y2 - o.y1) / PT < 4.1 && near(o.x1 / PT, g.pageH - o.y1 / PT)) || (o.op === "text" && f.includes(o)),
+          (o.op === "line" && (Math.abs(o.x1 - o.x2) < 1e-6 || Math.abs(o.y1 - o.y2) < 1e-6) && Math.hypot(o.x2 - o.x1, o.y2 - o.y1) / PT < 4.1 && near(o.x1 / PT, g.pageH - o.y1 / PT)) || (o.op === "text" && f.includes(o)),
       );
       expect(gaugeInk.length).toBeGreaterThan(f.length * 7);
       for (const o of gaugeInk) {

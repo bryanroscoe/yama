@@ -565,7 +565,8 @@ included. Marking changes no setting.
   Each sheet goes in the print profile's **cut log**, kept by mat, with **Use the average**; fix a
   shift there or in Studio's own Print & Cut calibration, never both. The calibration sheet carries
   the same marks and scales on its front, and scales across the backs' edges, so with backs one
-  sheet checks both.
+  sheet checks both. Both draw each card's corners as they're cut, in red, with curves 0.5 mm apart
+  round them, to see a corner cut wrong (the blade's doing, which no offset fixes).
   Custom Silhouette layouts also gain configurable mark arm length (5–20 mm), adaptive corner
   clearing, and the full step-by-step guide; Cameo 5 cut force goes up to 50 across Layout, the
   print log and MCP. Cutting steps cover Electrostatic Mat bed power/protective sheet setup,

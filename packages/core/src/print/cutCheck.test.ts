@@ -4,6 +4,7 @@ import {
   CUT_MISFIT,
   CUT_OUTLIER,
   cleanCutLog,
+  cutRadius,
   cutRecordFits,
   cutScaleKey,
   cutSummary,
@@ -13,12 +14,14 @@ import {
   cutTestScales,
   DEFAULT_SETTINGS,
   fitCut,
+  frontCell,
   grid,
   PAPER_GAP,
   readCutTest,
   readCutTestGauges,
   readPaperGauges,
   scmSettings,
+  trimOf,
   type CutRecord,
   type CutTestScale,
   type PdfOp,
@@ -63,6 +66,31 @@ describe("the cut test sheet's scales", () => {
     expect(gauges.length).toBeGreaterThanOrEqual(4);
     expect(gauges.map((x) => x.label)).toEqual(gauges.map((_, i) => String.fromCharCode(65 + i)));
     for (const x of gauges) expect(texts.some((t) => t.text === x.label && t.size === 6)).toBe(true);
+  });
+
+  it("draws each card's corners as they are cut, with lines round them, and says how to read them", () => {
+    const g = grid(hellsing);
+    const r = cutRadius(hellsing);
+    const mm = (v: number) => (v * 25.4) / 72;
+    const [page] = cutTestPages(hellsing, undefined, "2026-12-27");
+    const curved = (ops: PdfOp[]) =>
+      ops.flatMap((o) => (o.op === "line" && Math.abs(o.x1 - o.x2) > 1e-6 && Math.abs(o.y1 - o.y2) > 1e-6 ? [{ red: o.color[0] > 0.8, x: mm(o.x1 + o.x2) / 2, y: g.pageH - mm(o.y1 + o.y2) / 2 }] : []));
+    const pieces = curved(page!.ops);
+    for (let slot = 0; slot < g.perPage; slot++) {
+      const t = trimOf(frontCell(g, hellsing, slot), hellsing);
+      for (const [x, y] of [[t.x, t.y], [t.x + t.w, t.y], [t.x, t.y + t.h], [t.x + t.w, t.y + t.h]] as const) {
+        const c = { x: x === t.x ? x + r : x - r, y: y === t.y ? y + r : y - r };
+        const own = pieces.filter((p) => (p.x - c.x) * (x - c.x) > 0 && (p.y - c.y) * (y - c.y) > 0 && Math.abs(p.x - c.x) < r + 0.01 && Math.abs(p.y - c.y) < r + 0.01);
+        const off = own.map((p) => ({ red: p.red, by: Math.hypot(p.x - c.x, p.y - c.y) - r }));
+        expect([...new Set(off.map((p) => Math.round(p.by * 2) / 2))].sort((a, b) => a - b), `card ${slot + 1}`).toEqual([-1, -0.5, 0, 0.5, 1]);
+        for (const p of off) expect(p.red).toBe(Math.abs(p.by) < 0.1);
+      }
+    }
+    const words = (s: PrintSettings) => cutTestPages(s, undefined, "2026-12-27")[0]!.ops.flatMap((o) => (o.op === "text" ? [o.text] : [])).join(" ");
+    expect(words(hellsing)).toContain("the cut should follow the red curve");
+    const square: PrintSettings = { ...DEFAULT_SETTINGS, registration: "silhouette", roundCorners: false };
+    expect(curved(cutTestPages(square, undefined, "2026-12-27")[0]!.ops)).toEqual([]);
+    expect(words(square)).not.toContain("red curve");
   });
 
   it("numbers a card by its place on the full sheet, whichever slots are cut, and letters the gauges the same", () => {

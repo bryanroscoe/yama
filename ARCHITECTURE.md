@@ -5158,6 +5158,13 @@ one, he chose one sheet photographed twice: before cutting (the printer) and aft
   the project's cuts only the places its cards fill. It
   shows every card's scales even when the project fills fewer, and asks for fronts in opposite
   corners before it reads the backs, since a cut's turn worked out from one card is mostly misread.
+- **The corners.** Both sheets first drew the cards with square corners. Bryan, the same day: "is
+  there any reason the card areas are squares instead of the normal magic curve ... It might affect
+  calibration to check the curves." The scales sit on straight edges, so they can't show a blade
+  dragging through a turn or a curve of the wrong size. Each corner now has the cut file's own curve
+  (`cutRadius`) in red, front and back, with curves 0.5 and 1 mm inside and outside it
+  (`cornerCurveOps`), kept inside the card's own corner so tight cards never share one. They are
+  looked at, not typed in: no offset fixes a corner, so a reading would have nothing to set.
 - **How other cutters do it.** Silhouette Studio's Print & Cut calibration (Send, right-click the
   machine, Calibration) fixes an offset that is the same distance all round the image, and
   Silhouette says needing it should be rare; its Cut Line Distance calibration is a different

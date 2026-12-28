@@ -18,6 +18,7 @@ import {
   CUT_MISFIT,
   CUT_ON_LINE,
   CUT_OUTLIER,
+  cutRadius,
   cutRecordFits,
   cutScaleKey,
   cutSummary,
@@ -326,6 +327,12 @@ export function CutReader({
         every scale by its card's number: the cutter. Type where the line sits on each, like R 0.3 or U 0.5 (0 on the red line, or a signed number: plus is R or D). Leave a box
         empty if you can't read it.
       </p>
+      {cutRadius(s) > 0 && (
+        <p className="small dim">
+          Look at the corners too: the cut should follow each red curve, and the lines round it are 0.5 mm apart. If the straight edges are on the red but the corners aren't, Cut offset can't fix it:
+          that's the blade turning. Try cutting slower, and check the blade isn't worn or dirty.
+        </p>
+      )}
       {gauges.length > 0 && (
         <fieldset className="pp-gauge-card">
           <legend>Before cutting: edge gauges</legend>
