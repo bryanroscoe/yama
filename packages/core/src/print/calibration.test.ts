@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   backCell,
+  backEdgeScales,
   CALIBRATION_MISFIT,
+  calibrationFrontGauges,
   calibrationRecord,
   calibrationSummary,
   cleanCalibrationLog,
@@ -10,12 +12,16 @@ import {
   calibrationScales,
   calibrationSheetSettings,
   cleanSettings,
+  cutTestScales,
   DEFAULT_SETTINGS,
   frontCell,
   grid,
   PAPER_GAP,
   parseCalibrationReading,
+  readBackEdges,
   readCalibration,
+  readCutTest,
+  registrationMarks,
   readingFits,
   scmSettings,
   textBox,
@@ -65,15 +71,18 @@ function readingsFor(s: PrintSettings, error: { turn: number; x: number; y: numb
 }
 
 describe("calibration sheet", () => {
-  it("is two pages of thin line, text and the feed note's small arrows: no cards, fills or marks", () => {
+  it("is two pages of thin line, text and the feed note's small arrows, with the project's marks on the front: no cards or fills", () => {
     for (const s of [hand({ backRotate: 0.4, backOffsetX: 1 }), settings(), scmSettings({ ...DEFAULT_SETTINGS, flip: "hand" })]) {
       const [front, back, ...rest] = calibrationPages(s, "2026-12-13");
       expect(rest).toEqual([]);
       for (const page of [front!, back!]) {
-        expect(page.ops.every((o) => o.op === "line" || o.op === "text" || o.op === "poly")).toBe(true);
+        expect(page.ops.every((o) => o.op === "line" || o.op === "text" || o.op === "poly" || o.op === "rect")).toBe(true);
         for (const o of page.ops) if (o.op === "line") expect(o.width).toBeLessThanOrEqual(0.3 * PT + 1e-9);
         for (const o of page.ops) if (o.op === "poly") expect(o.points.length).toBeLessThanOrEqual(4);
       }
+      // The registration marks the cutter reads, on the front alone.
+      expect(front!.ops.filter((o) => o.op === "rect")).toHaveLength(registrationMarks(grid(s), s).marks.length);
+      expect(back!.ops.some((o) => o.op === "rect")).toBe(false);
       expect(front!.ops.filter((o) => o.op === "poly").length).toBeLessThanOrEqual(2);
       expect(back!.ops.filter((o) => o.op === "poly").length).toBeLessThanOrEqual(2);
       expect(front!.rotate).toBeUndefined();
@@ -261,12 +270,14 @@ describe("calibration sheet", () => {
 
   it("labels the back with the settings it was printed with", () => {
     const [, back] = calibrationPages(hand({ backRotate: 0.2, backOffsetX: 0.4, backOffsetY: -0.2 }), "2026-12-13");
-    expect(texts(back!.ops).some((t) => t.text.includes("Back printed with corrections on: Turn the backs 0.20°, Backs right 0.40 mm, Backs down -0.20 mm"))).toBe(true);
+    // In a margin, or among the words where the edge scales leave no margin for it.
+    const said = (ops: PdfOp[]) => texts(ops).map((t) => t.text).join(" ");
+    expect(said(back!.ops)).toContain("Back printed with corrections on: Turn the backs 0.20°, Backs right 0.40 mm, Backs down -0.20 mm");
     // The turn to 0.01°, so 0.35° doesn't print as 0.3°.
-    expect(texts(calibrationPages(hand({ backRotate: 0.35 }))[1]!.ops).some((t) => t.text.includes("Turn the backs 0.35°"))).toBe(true);
+    expect(said(calibrationPages(hand({ backRotate: 0.35 }))[1]!.ops)).toContain("Turn the backs 0.35°");
     // Even when the cards' sheets go unlabelled: it is the only record of what the sheet was printed with.
     const [, bare] = calibrationPages(hand({ pageLabels: false, backOffsetX: 0.25 }));
-    expect(texts(bare!.ops).some((t) => t.text.includes("Backs right 0.25 mm"))).toBe(true);
+    expect(said(bare!.ops)).toContain("Backs right 0.25 mm");
   });
 
   it("keeps a one-card sheet's two sides' words, ruler included, off each other through the sheet", () => {
@@ -326,7 +337,7 @@ describe("calibration sheet", () => {
     // Raw: drawn where the backs print with no corrections at all.
     for (const k of calibrationScales(off)) expect(k.drawn).toEqual(k.zero);
     for (const k of calibrationScales(on)) expect(k.drawn.x - k.zero.x).toBeCloseTo(0.6, 9);
-    const all = (ops: PdfOp[]) => texts(ops).map((t) => t.text).join(" | ");
+    const all = (ops: PdfOp[]) => texts(ops).map((t) => t.text).join(" ");
     expect(all(frontOn!.ops)).toContain("Calibration sheet (corrections on)");
     expect(all(frontOff!.ops)).toContain("Calibration sheet (raw, corrections off)");
     expect(all(backOn!.ops)).toContain("Back printed with corrections on: Turn the backs 0.35°, Backs right 0.60 mm, Backs down -0.40 mm");
@@ -370,6 +381,158 @@ describe("calibration sheet", () => {
   });
 });
 
+describe("the cut test on the calibration sheet", () => {
+  const layouts: [string, PrintSettings][] = [
+    ["Silhouette Card Maker, same end first", scmSettings({ ...DEFAULT_SETTINGS, flip: "hand-same", backRotate: 0.1, backOffsetX: 0.4, backOffsetY: -0.4 })],
+    ["Silhouette Card Maker, long edge", scmSettings({ ...DEFAULT_SETTINGS, flip: "long" })],
+    ["my own marks", hand({ registration: "silhouette" })],
+    ["no marks", settings({ flip: "hand-same" })],
+    ["A4, short edge", settings({ page: "a4", pageW: 210, pageH: 297, flip: "short" })],
+  ];
+
+  it("has a red 0 line on every card's edges, front and back, where the cut should cross it", () => {
+    for (const [name, s] of layouts) {
+      const g = grid(s);
+      const [front, back] = calibrationPages(s);
+      const reds = (ops: PdfOp[]) => ops.filter((o): o is Extract<PdfOp, { op: "line" }> => o.op === "line" && o.color[0] > 0.8 && o.color[1] < 0.1);
+      const mids = (ops: PdfOp[]) => reds(ops).map((l) => ({ x: (l.x1 + l.x2) / 2 / PT, y: g.pageH - (l.y1 + l.y2) / 2 / PT }));
+      const fronts = cutTestScales(s).filter((k) => !k.underNote);
+      const backs = backEdgeScales(s);
+      const at = (ps: Pt[], p: Pt) => ps.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < 1e-6);
+      expect(reds(front!.ops), name).toHaveLength(fronts.length);
+      expect(reds(back!.ops), name).toHaveLength(backs.length);
+      for (const k of fronts) expect(at(mids(front!.ops), k.at)).toBe(true);
+      for (const k of backs) expect(at(mids(back!.ops), k.at)).toBe(true);
+      // At least three edges of every card on each side: the turn-over note may cover one.
+      for (let slot = 0; slot < g.perPage; slot++) {
+        expect(fronts.filter((k) => k.slot === slot).length, `${name}, front ${slot}`).toBeGreaterThanOrEqual(3);
+        expect(backs.filter((k) => k.slot === slot).length, `${name}, back ${slot}`).toBeGreaterThanOrEqual(3);
+      }
+      // Each on the card's own edge.
+      for (const k of backs) {
+        const t = trimOf(backCell(g, s, k.slot), s);
+        expect(k.reads === "x" ? k.at.x : k.at.y).toBeCloseTo(k.edge === "left" ? t.x : k.edge === "right" ? t.x + t.w : k.edge === "top" ? t.y : t.y + t.h, 9);
+      }
+    }
+  });
+
+  it("keeps everything else off the edge scales, and off the marks", () => {
+    for (const [name, s] of layouts) {
+      const g = grid(s);
+      const pages = calibrationPages(s, "2026-12-27", { profile: "Thin glossy", at: "18:10", build: "abc1234" });
+      const own = [cutTestScales(s).filter((k) => !k.underNote), backEdgeScales(s)];
+      const { marks } = registrationMarks(g, s);
+      pages.forEach((page, i) => {
+        const inside = (r: Rect, b: Rect) => r.x >= b.x - 0.01 && r.y >= b.y - 0.01 && r.x + r.w <= b.x + b.w + 0.01 && r.y + r.h <= b.y + b.h + 0.01;
+        for (const o of page.ops) {
+          if (o.op !== "text" && o.op !== "line" && o.op !== "poly") continue;
+          const ps = o.op === "poly" ? o.points.map(([x, y]) => ({ x: x / PT, y: g.pageH - y / PT })) : o.op === "line" ? [{ x: o.x1 / PT, y: g.pageH - o.y1 / PT }, { x: o.x2 / PT, y: g.pageH - o.y2 / PT }] : [];
+          const [xs, ys] = [ps.map((p) => p.x), ps.map((p) => p.y)];
+          const r = o.op === "text" ? textBox(g, o) : { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs) + 0.001, h: Math.max(...ys) - Math.min(...ys) + 0.001 };
+          const mine = own[i]!.filter((k) => inside(r, k.box));
+          const said = `${name}, page ${i + 1}: ${o.op === "text" ? o.text : o.op} at ${r.x.toFixed(1)}, ${r.y.toFixed(1)}`;
+          // Outlines are cut off right at a scale's box.
+          const hit = (b: Rect) => overlaps(r, { x: b.x + 0.02, y: b.y + 0.02, w: b.w - 0.04, h: b.h - 0.04 });
+          if (!mine.length) for (const k of own[i]!) expect(hit(k.box), said).toBe(false);
+          if (i === 0) for (const m of marks) expect(overlaps(r, m), said).toBe(false);
+        }
+      });
+    }
+  });
+
+  it("reads the back alignment off the cut sheet's back edges, whatever the cut missed by", () => {
+    for (const s of [...layouts.map(([, x]) => x), scmSettings({ ...DEFAULT_SETTINGS, flip: "hand", backRotate: 0.3, backOffsetX: -0.5, calibrationCorrected: false })]) {
+      const g = grid(s);
+      const c = { x: g.pageW / 2, y: g.pageH / 2 };
+      const error = { turn: -0.2, x: 0.5, y: -0.7 };
+      const cutError = { turn: 0.15, x: 0.35, y: -0.6 };
+      const printed = (p: Pt) => {
+        const q = turn(turn(p, c, calibrationSheetSettings(s).backRotate), c, error.turn);
+        return { x: q.x + error.x, y: q.y + error.y };
+      };
+      const cut = (p: Pt) => {
+        const q = turn(p, c, cutError.turn);
+        return { x: q.x + cutError.x, y: q.y + cutError.y };
+      };
+      const fronts = cutTestScales(s);
+      const frontReads = fronts.map((k) => cut(k.at)[k.reads] - k.at[k.reads]);
+      const fit = readCutTest(s, frontReads, fronts);
+      if (typeof fit === "string") throw new Error(fit);
+      const backs = backEdgeScales(s);
+      const backReads = backs.map((k) => throughSheet(g, cut(throughSheet(g, k.zero)))[k.reads] - printed(k.at)[k.reads]);
+      const fix = readBackEdges(s, { fit, readings: frontReads, scales: fronts }, backReads, backs);
+      if (typeof fix === "string") throw new Error(fix);
+      // The same settings the sheet read against a light gives.
+      const light = readCalibration(s, readingsFor(s, error));
+      if (typeof light === "string") throw new Error(light);
+      expect(fix.says.backRotate).toBeCloseTo(light.says.backRotate, 1);
+      expect(Math.abs(fix.says.backOffsetX - light.says.backOffsetX)).toBeLessThan(0.02);
+      expect(Math.abs(fix.says.backOffsetY - light.says.backOffsetY)).toBeLessThan(0.02);
+      expect(fix.spread).toBeLessThan(0.02);
+      // From a few cards' fronts, off to one side of the page, the turn is still taken off at the right places.
+      const inPart = (slot: number) => slot % g.cols < g.cols - 1 && Math.floor(slot / g.cols) < Math.max(2, g.rows - 1);
+      const some = frontReads.map((v, i) => (inPart(fronts[i]!.slot) ? v : null));
+      const partFit = readCutTest(s, some, fronts);
+      if (typeof partFit === "string") throw new Error(partFit);
+      const part = readBackEdges(s, { fit: partFit, readings: some, scales: fronts }, backReads, backs);
+      if (typeof part === "string") throw new Error(part);
+      expect(Math.hypot(part.says.backOffsetX - light.says.backOffsetX, part.says.backOffsetY - light.says.backOffsetY)).toBeLessThan(0.05);
+      // One card's fronts can't say how the whole cut is turned: 0.1 mm misread there is most of one across the page.
+      const one = frontReads.map((v, i) => (fronts[i]!.slot === 0 ? v : null));
+      const oneFit = readCutTest(s, one, fronts);
+      if (typeof oneFit === "string") throw new Error(oneFit);
+      expect(readBackEdges(s, { fit: oneFit, readings: one, scales: fronts }, backReads, backs)).toContain("opposite corners");
+      // A side of one corner's card and the top of the other's: they span the sheet, but a turn would pass for a shift.
+      const pair = [fronts.findIndex((k) => k.slot === 0 && k.reads === "x"), fronts.findIndex((k) => k.slot === g.perPage - 1 && k.edge === "bottom")];
+      const two = frontReads.map((v, i) => (pair.includes(i) ? v : null));
+      const twoFit = readCutTest(s, two, fronts);
+      if (typeof twoFit === "string") throw new Error(twoFit);
+      expect(twoFit.used).toBe(2);
+      expect(twoFit.covers).toBe(true);
+      expect(readBackEdges(s, { fit: twoFit, readings: two, scales: fronts }, backReads, backs)).toContain("turned cut");
+    }
+  });
+
+  it("reads the backs of a one-card sheet, whose scales can't tell a turn, once they're all read", () => {
+    const base = settings({ ...DEFAULT_SETTINGS, flip: "hand" });
+    const s = { ...base, skip: Array.from({ length: grid(base).perPage }, (_, i) => i).filter((i) => i !== 4) };
+    const fronts = cutTestScales(s);
+    const backs = backEdgeScales(s);
+    const reads = fronts.map((k) => (k.reads === "x" ? 0.3 : -0.2));
+    const say = (r: (number | null)[]) => {
+      const fit = readCutTest(s, r, fronts);
+      if (typeof fit === "string") throw new Error(fit);
+      return readBackEdges(s, { fit, readings: r, scales: fronts }, backs.map(() => 0.1), backs);
+    };
+    expect(typeof say(reads)).toBe("object");
+    expect(typeof say(reads.map((v, i) => (i === 0 ? null : v)))).toBe("string");
+  });
+
+  it("always says what both sides were printed with, on small cards and nearly empty sheets too", () => {
+    const base = { ...DEFAULT_SETTINGS, flip: "hand" as const, backRotate: 0.2, backOffsetX: 0.4, backOffsetY: -0.3 };
+    const made: [string, PrintSettings][] = [
+      ["30 x 45 on A4", settings({ ...base, page: "a4", pageW: 210, pageH: 297, card: "custom", cardW: 30, cardH: 45 })],
+      ["30 x 45 raw", settings({ ...base, page: "a4", pageW: 210, pageH: 297, card: "custom", cardW: 30, cardH: 45, calibrationCorrected: false })],
+      ["35 x 50 landscape", settings({ ...base, landscape: true, card: "custom", cardW: 35, cardH: 50 })],
+      ...[1, 2].flatMap((n): [string, PrintSettings][] =>
+        (["none", "silhouette", "scm"] as const).map((registration) => {
+          const s = registration === "scm" ? scmSettings({ ...base, registration, scmMarks: 4 }) : settings({ ...base, registration });
+          return [`${n} left, ${registration}`, { ...s, cutShiftY: -0.6, skip: Array.from({ length: grid(s).perPage - n }, (_, i) => i + n) }];
+        }),
+      ),
+    ];
+    for (const [name, s] of made) {
+      const [front, back] = calibrationPages(s, "2026-12-27").map((p) => texts(p.ops).map((t) => t.text).join(" ")) as [string, string];
+      expect(front, name).toContain("Calibration sheet (");
+      if (s.registration !== "none") expect(front, name).toMatch(/Cut landed (right 0.00 mm, down -0.60|R\+?0.00 D-0.60)/);
+      if (s.calibrationCorrected) expect(back, name).toMatch(/0\.20?°/);
+      else expect(back, name).toMatch(/orrections off/);
+      // Nothing prints over a scale that is there.
+      if (s.registration === "none") expect(front + back, name).not.toContain("Layout -> Cutter");
+    }
+  });
+});
+
 describe("paper-edge gauges", () => {
   /** The gauges' own labels: 6 pt, within 8 mm of the paper's edge (the scales' L, R, U and D are on the cards). */
   const gauges = (page: PdfOp[], g = grid(hand())) =>
@@ -387,6 +550,11 @@ describe("paper-edge gauges", () => {
       const b = gauges(back!.ops, g);
       expect(f.length).toBeGreaterThanOrEqual(2);
       expect(f.map((t) => t.text)).toEqual(f.map((_, i) => String(i + 1)));
+      // The reader works out the very gauges the sheet prints, whatever its label says.
+      const made = gauges(calibrationPages(s, "27 Dec 2026", { changedFrom: "A long profile name for a paper", at: "12:34", build: "abcdef1" })[0]!.ops, g);
+      const worked = calibrationFrontGauges(s);
+      expect(worked.map((x) => x.label)).toEqual(f.map((t) => t.text));
+      expect(made.map((t) => [t.text, t.x, t.y])).toEqual(f.map((t) => [t.text, t.x, t.y]));
       expect(b.map((t) => t.text)).toEqual(b.map((_, i) => String.fromCharCode(65 + i)));
       // Clear of the front's label and feed note, and of every card.
       const keep = texts(front!.ops)

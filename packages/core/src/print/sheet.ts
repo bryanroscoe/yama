@@ -634,7 +634,7 @@ export function labelOps(
   return pickLabelOp(placeable(g, candidates, text, place), text, fitOpts);
 }
 
-function markOps(g: Grid, s: PrintSettings): PdfOp[] {
+export function markOps(g: Grid, s: PrintSettings): PdfOp[] {
   return registrationMarks(g, s).marks.map((m) => ({ op: "rect" as const, ...toPdf(g, m), color: [0, 0, 0] as [number, number, number] }));
 }
 
@@ -759,7 +759,7 @@ export function sheetChrome(
   p: PrintProject,
   placed: Placed[],
   side: "front" | "back",
-  opts: { sheet: number; total: number; mode: PrintMode; backPage?: number; frontPage?: number; made?: string; pairSplitBacks?: SplitBackPairing; about?: SheetAbout },
+  opts: { sheet: number; total: number; mode: PrintMode; backPage?: number; frontPage?: number; made?: string; pairSplitBacks?: SplitBackPairing; about?: SheetAbout; /** Where neither label line may go. */ exclude?: Rect[] },
 ): { label: PdfOp[]; labelBox?: Rect; labelBoxes: Rect[]; note: PdfOp[]; noteBox?: Rect } {
   const s = p.settings;
   const g = grid(s);
@@ -797,13 +797,13 @@ export function sheetChrome(
   const note = fn && noteText ? noteOps(g, s, noteText, side) : [];
   const noteBox = note.length ? fn!.box : undefined;
   const fitOpts: LabelFitOptions | undefined = offsets ? { mustFit: offsets, compactText: compactLabelText, compactMustFit: compactOffsets } : undefined;
-  const first = labelOps(g, s, labelText, side, note.length ? fn!.edge : undefined, noteBox, fitOpts);
+  const first = labelOps(g, s, labelText, side, note.length ? fn!.edge : undefined, noteBox, fitOpts, opts.exclude?.length ? { exclude: opts.exclude } : undefined);
   const firstLabel = first.find((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text");
   const labelBox = firstLabel ? labelTextBox(g, firstLabel) : undefined;
   // The second line: every setting the side was made with, in another margin.
   const settingsText = sheetSettingsWords(s, side, opts.about);
   const settings = labelOps(g, s, settingsText, side, note.length ? fn!.edge : undefined, noteBox, settingsFit(s, side, opts.about), {
-    exclude: [labelBox, noteBox].filter((r): r is Rect => !!r),
+    exclude: [labelBox, noteBox, ...(opts.exclude ?? [])].filter((r): r is Rect => !!r),
     horizontalFirst: true,
   });
   const label = [...first, ...settings];
@@ -874,6 +874,8 @@ export const CUT_TEST_REACH = 2.5;
 export const CUT_TEST_STEP = 0.5;
 /** Half a cut-test scale's lines, mm. */
 const CUT_TEST_HALF = 4;
+/** The cut scales' 0 line. */
+const CUT_RED: [number, number, number] = [0.85, 0.05, 0.05];
 
 /** One scale on the cut test sheet: across a card's edge, where the cut should cross its red 0. */
 export interface CutTestScale {
@@ -888,10 +890,76 @@ export interface CutTestScale {
   at: { x: number; y: number };
   /** The scale with its numbers and letters, so nothing else prints on it. */
   box: Rect;
+  /** Where the turn-over note prints on the calibration sheet's front, which leaves this scale off. */
+  underNote?: boolean;
+}
+
+/** Places along an edge to try for a scale, as fractions of a card's top or left side (its bottom and right side are tried from their other end). */
+export const EDGE_SCALE_PLACES = [0.35, 0.25, 0.2, 0.75, 0.8];
+
+/** What an edge scale covers, numbers and letters included, mm. */
+export function edgeScaleBox(at: { x: number; y: number }, reads: "x" | "y"): Rect {
+  const far = CUT_TEST_REACH + 1.2;
+  return reads === "x"
+    ? { x: at.x - far - 1.5, y: at.y - CUT_TEST_HALF - 2.5, w: 2 * (far + 1.5), h: 2 * CUT_TEST_HALF + 4 }
+    : { x: at.x - CUT_TEST_HALF - 2.5, y: at.y - far - 1.5, w: 2 * CUT_TEST_HALF + 4, h: 2 * (far + 1.5) };
+}
+
+/** Where a scale goes along one edge of a card, at `f` of the way (from the far end on its bottom and right side, so neighbours in tight grids never share one). */
+export function edgeScaleAt(t: Rect, edge: CutTestScale["edge"], f: number): { x: number; y: number } {
+  if (edge === "top") return { x: t.x + t.w * f, y: t.y };
+  if (edge === "bottom") return { x: t.x + t.w * (1 - f), y: t.y + t.h };
+  if (edge === "left") return { x: t.x, y: t.y + t.h * f };
+  return { x: t.x + t.w, y: t.y + t.h * (1 - f) };
+}
+
+/** Edge scales' drawing: 0.5 mm lines across the card's edge, red at 0, numbered every mm and lettered L/R or U/D. */
+export function edgeScaleOps(g: Grid, scales: Pick<CutTestScale, "reads" | "at">[]): PdfOp[] {
+  const black: [number, number, number] = [0, 0, 0];
+  const line = (x1: number, y1: number, x2: number, y2: number, width: number, color: [number, number, number]): PdfOp => ({
+    op: "line",
+    x1: pt(x1),
+    y1: pt(g.pageH - y1),
+    x2: pt(x2),
+    y2: pt(g.pageH - y2),
+    width: pt(width),
+    color,
+  });
+  const centred = (text: string, x: number, y: number, size: number): PdfOp => ({
+    op: "text",
+    x: pt(x - helveticaWidth(text, size) / 2),
+    y: pt(g.pageH - y - (0.72 * size * 25.4) / 72 / 2),
+    size,
+    text,
+    color: black,
+  });
+  const half = CUT_TEST_HALF;
+  const steps = Math.round(CUT_TEST_REACH / CUT_TEST_STEP);
+  const far = CUT_TEST_REACH + 1.2;
+  const ops: PdfOp[] = [];
+  for (const k of scales) {
+    const vertical = k.reads === "x";
+    const [at, mid] = vertical ? [k.at.x, k.at.y] : [k.at.y, k.at.x];
+    for (let i = -steps; i <= steps; i++) {
+      const d = i * CUT_TEST_STEP;
+      const whole = Math.abs(d - Math.round(d)) < 1e-9;
+      const width = i === 0 ? 0.2 : whole ? 0.12 : 0.08;
+      const color: [number, number, number] = i === 0 ? CUT_RED : black;
+      if (vertical) ops.push(line(at + d, mid - half, at + d, mid + half, width, color));
+      else ops.push(line(mid - half, at + d, mid + half, at + d, width, color));
+      if (whole && i !== 0) {
+        const n = String(Math.abs(Math.round(d)));
+        ops.push(vertical ? centred(n, at + d, mid - half - 1.1, 3.5) : centred(n, mid - half - 1, at + d, 3.5));
+      }
+    }
+    if (vertical) ops.push(centred("L", at - far, mid, 5), centred("R", at + far, mid, 5));
+    else ops.push(centred("U", mid, at - far, 5), centred("D", mid, at + far, 5));
+  }
+  return ops;
 }
 
 /** Where nothing goes on a cut test sheet: the marks' clear zones, and the Cameo 5 Alpha's scan bands on 4-mark sheets. */
-function cutTestKeepOut(g: Grid, s: PrintSettings): { marks: Rect[]; bands: Rect[] } {
+export function cutTestKeepOut(g: Grid, s: PrintSettings): { marks: Rect[]; bands: Rect[] } {
   const { clear } = registrationMarks(g, s);
   const found = s.registration === "scm" ? scmFor(s) : null;
   const bands = s.registration === "scm" && s.scmMarks === 4 && found && "layout" in found ? scmAlphaBands(g.pageW, g.pageH, s, found.layout.length) : [];
@@ -901,8 +969,9 @@ function cutTestKeepOut(g: Grid, s: PrintSettings): { marks: Rect[]; bands: Rect
 /**
  * The cut test sheet's scales, card by card, each card's top, bottom, left then right. Its side
  * scales sit 35% (left) and 65% (right) down the card and its top and bottom ones 35% and 65%
- * across, so neighbouring cards in tight grids never share one; a scale that would run into a
- * mark's clear zone or an Alpha scan band is left off.
+ * across, so neighbouring cards in tight grids never share one, or nearer the corner where the
+ * turn-over note prints on the calibration sheet, whose front has these same scales; a scale that
+ * would run into a mark's clear zone or an Alpha scan band is left off.
  */
 export function cutTestScales(s: PrintSettings, slots?: number[]): CutTestScale[] {
   const g = grid(s);
@@ -912,25 +981,23 @@ export function cutTestScales(s: PrintSettings, slots?: number[]): CutTestScale[
   const { trims } = sheetTrims(s, active);
   const { marks, bands } = cutTestKeepOut(g, s);
   const keepOut = [...marks, ...bands];
-  const far = CUT_TEST_REACH + 1.2;
+  const note = feedNote(g, s)?.box;
   const seen = new Set<string>();
   const out: CutTestScale[] = [];
   trims.forEach((t, i) => {
-    const spots: [CutTestScale["edge"], number, number][] = [
-      ["top", t.x + t.w * 0.35, t.y],
-      ["bottom", t.x + t.w * 0.65, t.y + t.h],
-      ["left", t.x, t.y + t.h * 0.35],
-      ["right", t.x + t.w, t.y + t.h * 0.65],
-    ];
-    for (const [edge, x, y] of spots) {
+    for (const edge of ["top", "bottom", "left", "right"] as const) {
       const reads = edge === "left" || edge === "right" ? "x" : "y";
-      const key = `${reads}${x.toFixed(2)},${y.toFixed(2)}`;
+      const spots = EDGE_SCALE_PLACES.map((f) => {
+        const at = edgeScaleAt(t, edge, f);
+        return { at, box: edgeScaleBox(at, reads) };
+      }).filter(({ box }) => !keepOut.some((c) => overlapsRect(box, c)) && !out.some((k) => overlapsRect(box, k.box)));
+      const clear = spots.find(({ box }) => !note || !overlapsRect(box, note));
+      const spot = clear ?? spots[0];
+      if (!spot) continue;
+      const key = `${reads}${spot.at.x.toFixed(2)},${spot.at.y.toFixed(2)}`;
       if (seen.has(key)) continue;
-      const box: Rect =
-        reads === "x" ? { x: x - far - 1.5, y: y - CUT_TEST_HALF - 2.5, w: 2 * (far + 1.5), h: 2 * CUT_TEST_HALF + 4 } : { x: x - CUT_TEST_HALF - 2.5, y: y - far - 1.5, w: 2 * CUT_TEST_HALF + 4, h: 2 * (far + 1.5) };
-      if (keepOut.some((c) => overlapsRect(box, c))) continue;
       seen.add(key);
-      out.push({ card: active[i]! + 1, slot: active[i]!, edge, reads, at: { x, y }, box });
+      out.push({ card: active[i]! + 1, slot: active[i]!, edge, reads, at: spot.at, box: spot.box, ...(clear ? {} : { underNote: true }) });
     }
   });
   return out;
@@ -954,7 +1021,7 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
   const ops: PdfOp[] = [];
   const black: [number, number, number] = [0, 0, 0];
   const grey: [number, number, number] = [0.55, 0.55, 0.55];
-  const red: [number, number, number] = [0.85, 0.05, 0.05];
+  const red = CUT_RED;
   const line = (x1: number, y1: number, x2: number, y2: number, width: number, color = black): PdfOp => ({
     op: "line",
     x1: pt(x1),
@@ -976,31 +1043,11 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
 
   const { marks: markClear, bands: alphaBands } = cutTestKeepOut(g, s);
   const scaleKeepOut = [...markClear, ...alphaBands];
-  const half = CUT_TEST_HALF;
-  const steps = Math.round(CUT_TEST_REACH / CUT_TEST_STEP);
-  const far = CUT_TEST_REACH + 1.2;
   const scales = cutTestScales(s, slots);
   const gauges = cutTestGauges(s);
   // Where each scale and gauge is drawn, numbers and letters included, so the labels keep off them.
   const scaleBoxes: Rect[] = [...scales.map((k) => k.box), ...gauges.map((x) => paperGaugeBox(g, x))];
-  for (const k of scales) {
-    const vertical = k.reads === "x";
-    const [at, mid] = vertical ? [k.at.x, k.at.y] : [k.at.y, k.at.x];
-    for (let i = -steps; i <= steps; i++) {
-      const d = i * CUT_TEST_STEP;
-      const whole = Math.abs(d - Math.round(d)) < 1e-9;
-      const width = i === 0 ? 0.2 : whole ? 0.12 : 0.08;
-      const color = i === 0 ? red : black;
-      if (vertical) ops.push(line(at + d, mid - half, at + d, mid + half, width, color));
-      else ops.push(line(mid - half, at + d, mid + half, at + d, width, color));
-      if (whole && i !== 0) {
-        const n = String(Math.abs(Math.round(d)));
-        ops.push(vertical ? centred(n, at + d, mid - half - 1.1, 3.5) : centred(n, mid - half - 1, at + d, 3.5));
-      }
-    }
-    if (vertical) ops.push(centred("L", at - far, mid, 5), centred("R", at + far, mid, 5));
-    else ops.push(centred("U", mid, at - far, 5), centred("D", mid, at + far, 5));
-  }
+  ops.push(...edgeScaleOps(g, scales));
 
   const radius = cutRadius(s);
   const trimLines = trims.flatMap((t) => {
