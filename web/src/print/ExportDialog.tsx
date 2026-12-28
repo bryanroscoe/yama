@@ -1273,7 +1273,7 @@ export function ExportDialog({
           <ul className="pp-tips">
             <li>Pictures (ZIP): each card line's front and back picture with bleed, numbered in card order.</li>
             <li>Cutting templates (DXF / SVG): cut outlines only (no marks), shifted by Cut offset. DXF opens in Silhouette Studio Free Edition; SVG needs Designer Edition.</li>
-            <li>Calibration sheet: two low-ink pages; held to a light, its scales say how to turn and move the backs (read them in Layout, Backs), and the 50 mm ruler checks actual size.</li>
+            <li>Calibration sheet: two low-ink pages; held to a light, its scales say how to turn and move the backs (read them in Layout, Backs), and the 50 mm ruler checks actual size. It has the cutter's marks and a scale across every card's edges, front and back, so you can cut it too (read them in Layout, Cutter).</li>
           </ul>
         }
       >
