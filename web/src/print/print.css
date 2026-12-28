@@ -828,29 +828,79 @@ button.pp-zoom-button.quiet.is-small {
   min-width: 0;
 }
 
-/* Print profiles: each with its printer, paper and notes, and what to do with it. */
+/* Print profiles: each says the same facts in the same order, with its notes folded and one row of
+   actions. Hairlines divide them, not tiles: a raised tile hid the raised buttons on it. */
 .pp-profiles {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  gap: var(--s-2);
 }
 
 .pp-profile {
   display: grid;
   gap: var(--s-2);
-  padding: var(--s-2);
-  border-radius: var(--r-tile);
-  background: var(--raised);
+  padding-block: var(--s-3);
+  border-bottom: 1px solid var(--line);
   min-width: 0;
 }
 
-.pp-profile p {
+.pp-profile:first-child {
+  padding-top: 0;
+}
+
+.pp-profile:focus,
+.pp-profile-form:focus {
+  outline: none;
+}
+
+.pp-profile-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+
+.pp-profile-head > .tag {
+  flex: none;
+}
+
+.pp-profile h4 {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--t-base);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.pp-profile-form h4 {
+  margin: 0;
+  font-size: var(--t-base);
+}
+
+.pp-profile-facts {
+  display: grid;
+  gap: 4px;
   margin: 0;
 }
 
+.pp-profile-facts > div {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: var(--s-2);
+}
+
+.pp-profile-facts dt {
+  color: var(--dim);
+}
+
+.pp-profile-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .pp-profile-notes {
+  margin: 0;
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
