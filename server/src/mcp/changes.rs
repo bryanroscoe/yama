@@ -765,7 +765,7 @@ async fn named_prints(pool: &SqlitePool, text: &str, cards: &[DeckCard]) -> AppR
         let _ = writeln!(said, "A deck keeps one printing per card, the first the list names: {}. collect_deck can record the exact copies in the collection.", several.join("; "));
     }
     if !missing.is_empty() {
-        let _ = writeln!(said, "Yama has no such printing, so the card is saved without one: {}.", missing.join(", "));
+        let _ = writeln!(said, "Yama has no such printing, so it isn't kept: {}.", missing.join(", "));
     }
     Ok((prints, said))
 }
@@ -3487,9 +3487,10 @@ fn taken(rows: &[CopyRow], qty: i64, said: fn(&CopyRow) -> String) -> Vec<(Strin
     out
 }
 
-/// [`taken`] by kind, in one order: the copies the change was staged for, which the apply checks.
-fn kinds_taken(rows: &[CopyRow], qty: i64) -> Vec<(String, i64)> {
-    let mut out = taken(rows, qty, CopyRow::kind);
+/// [`taken`] by printing (its id: two can share a set and number) and kind, in one order: the
+/// copies the change was staged for, which the apply checks.
+fn copies_taken(rows: &[CopyRow], qty: i64) -> Vec<(String, i64)> {
+    let mut out = taken(rows, qty, |r| format!("{} {}", r.scryfall_id, r.kind()));
     out.sort();
     out
 }
@@ -3611,7 +3612,7 @@ pub async fn edit_copies(st: &AppState, user: &User, via: &Via, args: &Value) ->
     let summary = format!("Mark {qty} {name}{which} in {}: {}", place.1, parts.join(", "));
     let mut detail = Vec::new();
     let kinds = taken(&rows, able, CopyRow::kind);
-    if taken(&rows, able, CopyRow::printing).len() > 1 || (qty < able && kinds.len() > 1) {
+    if kinds.len() > 1 {
         let named = taken(&rows, qty, CopyRow::kind).into_iter().map(|(kind, n)| format!("{n} × {kind}")).collect::<Vec<_>>().join("; ");
         detail.push(if qty < able {
             let others = kinds.into_iter().map(|(kind, n)| format!("{n} × {kind}")).collect::<Vec<_>>().join("; ");
@@ -3628,7 +3629,7 @@ pub async fn edit_copies(st: &AppState, user: &User, via: &Via, args: &Value) ->
     only.payload(&mut which);
     let payload = json!({
         "oracle_id": oracle_id, "same_name": true, "name": name, "qty": qty, "container_id": place.0, "container": place.1,
-        "only": which, "takes": kinds_taken(&rows, qty),
+        "only": which, "takes": copies_taken(&rows, qty),
         "finish": finish, "proxy": proxy, "set_note": note.is_some(), "note": note.flatten(), "set_price": price.is_some(), "price_paid": price.flatten(),
     });
     stage(st, user, via, args, Staged { kind: "edit_copies", summary, detail, payload }).await
@@ -3676,7 +3677,7 @@ async fn apply_edit_copies(st: &AppState, user: &User, id: &str, p: &Value) -> A
         return Err(AppError::Conflict(format!("{place}'s {name} changed after this was suggested ({there} to change now, not {left}), so it wasn't applied. Discard it and ask again.")));
     }
     // The copies it was staged for are the ones it changes.
-    if p.get("takes").is_some_and(|named| *named != json!(kinds_taken(&rows, left))) || (whole && joins_others(&rows, &others, finish, proxy)) {
+    if p.get("takes").is_some_and(|named| *named != json!(copies_taken(&rows, left))) || (whole && joins_others(&rows, &others, finish, proxy)) {
         return Err(AppError::Conflict(format!("The copies of {name} in {place} changed after this was suggested, and it would change others than it named, so it wasn't applied. Discard it and ask again.")));
     }
     for (n, r) in rows.into_iter().enumerate() {

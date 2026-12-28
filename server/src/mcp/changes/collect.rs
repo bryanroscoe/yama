@@ -147,7 +147,15 @@ pub(in crate::mcp) async fn collect_deck(st: &AppState, user: &User, via: &Via, 
         Some(text) => Some(read_copies(pool, text).await.map_err(unstaged)?),
     };
     let mut p = deck_box::add_deck_as(pool, &user.id, &id, &Ask { same, proxies: None, exact: exact.as_deref() }, true).await.map_err(unstaged)?;
-    name_places(&mut p, &Tree::load(&mut *pool.acquire().await?, &user.id).await?);
+    let mut conn = pool.acquire().await?;
+    name_places(&mut p, &Tree::load(&mut conn, &user.id).await?);
+    // The app lets two decks share a box. What is in it would count for both.
+    if let Some(box_id) = &p.box_id
+        && let Some(why) = box_taken(&mut conn, &user.id, &id, box_id).await?
+    {
+        return Err(AppError::bad(format!("{} can't go in {}: {why}. Link the deck to a box of its own first (update_deck, box; null gives it a new one). Nothing was staged.", p.deck_name, p.box_name)));
+    }
+    drop(conn);
     let (added, moved) = (p.outcome.added, p.outcome.moved);
     // A box to link is worth staging for by itself; an empty new one isn't.
     if added + moved == 0 && !(p.links && p.box_exists) {
@@ -191,6 +199,11 @@ pub(super) async fn apply(st: &AppState, user: &User, change: &str, p: &Value) -
         AppError::BadRequest(why) => stale(&format!("{deck} changed after this was suggested ({})", why.trim_end_matches('.'))),
         other => other,
     })?;
+    if let Some(box_id) = &now.box_id
+        && let Some(why) = box_taken(&mut tx, &user.id, id, box_id).await?
+    {
+        return Err(stale(&format!("{deck} can't go in {} now ({why})", now.box_name)));
+    }
     if plan(&now) != p["plan"] {
         return Err(stale(&format!("{deck} or the collection changed after this was suggested, and it would add or move other copies now")));
     }

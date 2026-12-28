@@ -68,7 +68,7 @@ pub struct Printing {
     /// nonfoil | foil | etched
     pub finish: String,
     /// "deck": the printing the deck names; "default": Yama's pick, as the deck names none (or
-    /// one Yama doesn't have).
+    /// one Yama doesn't have); "listed": the one the caller's [`ExactCopies`] name.
     pub from: &'static str,
     pub image_small: Option<String>,
     /// What makes the printing special for a copy in this finish, in words ("Surge foil").
@@ -509,9 +509,14 @@ async fn exact_wants(tx: &mut Transaction<'_, Sqlite>, exact: &[ExactCopies], ca
                 proxy: e.proxy,
             },
         };
-        let printing = printing_for(tx, &e.oracle_id, Some(&named)).await?;
-        if let Some(p) = &printing {
-            if e.set_code.is_some() && p.from != "deck" {
+        let mut printing = printing_for(tx, &e.oracle_id, Some(&named)).await?;
+        // Neither the line nor the deck names a printing: Yama's default, in the finish the line says.
+        if let Some(p) = printing.as_ref().filter(|p| p.from == "default" && e.set_code.is_none() && e.finish.as_ref().is_some_and(|f| *f != p.finish)) {
+            let default = DeckPrint { set_code: p.set_code.clone(), collector_number: Some(p.collector_number.clone()), ..named };
+            printing = printing_for(tx, &e.oracle_id, Some(&default)).await?.map(|p| Printing { from: "default", ..p });
+        }
+        if let Some(p) = &mut printing {
+            if e.set_code.is_some() && std::mem::replace(&mut p.from, "listed") != "deck" {
                 return Err(AppError::bad(format!("Yama has no printing {} of {}.", e.said(), card.name)));
             }
             if e.finish.as_ref().is_some_and(|f| *f != p.finish) {
@@ -739,7 +744,11 @@ pub(crate) fn lines_text(p: &Preview) -> String {
             pr.collector_number,
             if pr.finish == "nonfoil" { String::new() } else { format!(" {}", pr.finish) },
             if l.proxy { " proxy" } else { "" },
-            if pr.from == "deck" { "the deck's printing" } else { "default printing" }
+            match pr.from {
+                "deck" => "the deck's printing",
+                "listed" => "as listed",
+                _ => "default printing",
+            }
         );
         if l.outcome.added > 0 {
             let _ = writeln!(out, "  + {} {} ({print})", l.outcome.added, l.name);

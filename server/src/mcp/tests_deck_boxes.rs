@@ -179,6 +179,8 @@ async fn save_deck_keeps_the_printings_the_list_names_as_the_web_import_does() {
     let replacement = json!({"deck": "Reign", "list": "Commander\n1 Test Commander\nDeck\n1 Sol Ring (CMM) 410 *F*\n98 Forest (FDN) 279"});
     let text = w.stage("save_deck", replacement.clone()).await;
     assert!(text.contains("a card it names none for keeps the deck's"), "{text}");
+    let missing = w.stage("save_deck", json!({"deck": "Reign", "list": REIGN})).await;
+    assert!(missing.contains("no such printing, so it isn't kept: Sol Ring (CMM #9999)"), "{missing}");
     let stale = w.stage("save_deck", replacement).await;
     assert_eq!(w.prints(&deck).await, kept, "staged, not applied");
     w.applied(&text).await;
@@ -406,7 +408,7 @@ async fn collect_deck_records_one_land_in_two_arts() {
     // Groups set apart by blank lines are still all the deck.
     let copies = "1 Test Commander (FDC) 7 *F*\n1 Sol Ring (CMM) 410\n\n16 Forest (FDN) 278\n16 Forest (FDN) 279";
     let text = w.stage("collect_deck", json!({"deck": "Reign", "copies": copies})).await;
-    assert!(text.contains("34 new copies") && text.contains("+ 16 Forest (FDN 278,") && text.contains("+ 16 Forest (FDN 279,"), "{text}");
+    assert!(text.contains("34 new copies") && text.contains("+ 16 Forest (FDN 278, as listed)") && text.contains("+ 16 Forest (FDN 279, as listed)"), "{text}");
     let late = w.stage("collect_deck", json!({"deck": "Reign", "copies": copies})).await;
     w.applied(&text).await;
     let full = held(&[("Reign", "p-cmd-7", "foil", 1), ("Reign", "p-forest-278", "nonfoil", 16), ("Reign", "p-forest-279", "nonfoil", 16), ("Reign", "p-sol-410", "nonfoil", 1)]);
@@ -426,6 +428,13 @@ async fn collect_deck_records_one_land_in_two_arts() {
     w.copies("i-1", "p-o-forest", 4, "nonfoil", w.box_of(&deck).await.as_deref()).await;
     let text = w.stage("collect_deck", json!({"deck": "Reign", "copies": copies})).await;
     assert!(text.contains("2 new copies") && text.contains("another printing than copies names, and left as they are: 4 Forest"), "{text}");
+
+    // A finish without a printing: the default printing in that finish, when it comes in it.
+    sqlx::query("DELETE FROM collection_items").execute(&w.pool).await.unwrap();
+    sqlx::query("DELETE FROM printings WHERE oracle_id = 'o-sol' AND scryfall_id != 'p-sol-410'").execute(&w.pool).await.unwrap();
+    let foil = copies.replace("Sol Ring (CMM) 410", "Sol Ring *F*");
+    let text = w.stage("collect_deck", json!({"deck": "Reign", "copies": foil})).await;
+    assert!(text.contains("+ 1 Sol Ring (CMM 410 foil, default printing)"), "{text}");
 
     // The copies must be the deck's, card for card, in printings and finishes that exist.
     let list = |forests: &str| format!("1 Test Commander (FDC) 7 *F*\n1 Sol Ring\n{forests}");
@@ -501,6 +510,14 @@ async fn collect_deck_refuses_when_the_deck_or_collection_moved_on() {
     crate::decks::insert_version(&w.pool, &deck, &cards, None).await.unwrap();
     refused(text, "changed after this was suggested").await;
     refused(exact, "Forest (the deck has 3, copies 2)").await;
+    // Its box became another deck's too, or was from the start.
+    let text = w.stage("collect_deck", json!({"deck": "Elf Ball"})).await;
+    let other = w.deck(&w.me, "Goblins", 2).await;
+    sqlx::query("UPDATE decks SET container_id = (SELECT container_id FROM decks WHERE id = ?) WHERE id = ?").bind(&deck).bind(&other).execute(&w.pool).await.unwrap();
+    refused(text, "can't go in Elf Ball now (it is Goblins's box)").await;
+    let text = w.refused("collect_deck", json!({"deck": "Elf Ball"})).await;
+    assert!(text.contains("can't go in Elf Ball: it is Goblins's box"), "{text}");
+    sqlx::query("UPDATE decks SET container_id = NULL WHERE id = ?").bind(&other).execute(&w.pool).await.unwrap();
     // The deck is gone.
     let text = w.stage("collect_deck", json!({"deck": "Elf Ball"})).await;
     sqlx::query("UPDATE decks SET archived = 1 WHERE id = ?").bind(&deck).execute(&w.pool).await.unwrap();
@@ -579,6 +596,17 @@ async fn edit_copies_changes_only_the_copies_it_was_staged_for() {
     assert!(err && said.contains("would change others than it named"), "{said}");
     let proxies: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM collection_items WHERE proxy = 1").fetch_one(&w.pool).await.unwrap();
     assert_eq!(proxies, 0);
+    // Taking all of them, it still says that they aren't alike. Two printings can share a set and
+    // number (another language's): one isn't taken for the other.
+    sqlx::query("UPDATE collection_items SET container_id = 'bulk' WHERE id = 'i-1'").execute(&w.pool).await.unwrap();
+    let text = w.stage("edit_copies", json!({"card": "Forest", "container": "Bulk", "proxy": true})).await;
+    assert!(text.contains("It takes 2 × FDN #278, nonfoil, NM; 1 × FDN #278, foil, NM."), "{text}");
+    sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, finishes, updated_at) VALUES ('p-forest-ja', 'o-forest', 'Forest', 'fdn', 'FDN', '278', 'ja', '[\"foil\"]', 'now')").execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE collection_items SET scryfall_id = 'p-forest-ja' WHERE id = 'i-2'").execute(&w.pool).await.unwrap();
+    let (err, said) = w.apply(&text).await;
+    assert!(err && said.contains("would change others than it named"), "{said}");
+    sqlx::query("UPDATE collection_items SET scryfall_id = 'p-forest-278' WHERE id = 'i-2'").execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE collection_items SET container_id = NULL WHERE id = 'i-1'").execute(&w.pool).await.unwrap();
 
     // A note or price with a finish that makes the copies the same as ones left out would be put
     // on those too: refused, and refused when such copies turn up later.

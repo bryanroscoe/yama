@@ -29,6 +29,7 @@ For a deck the person has in hand, such as a precon they bought:
 - **If not, `collect_deck`.** The deck's box gets every copy of the commander and main deck it is
   short of. The box is the one linked, else a deck box with the deck's exact name that no other
   deck uses, else a new one. So link a box that has another name first, or a second one is made.
+  A linked box that is another deck's too is refused.
 - `same_printing` is for copies of the same printing in another binder, box or loose: `move` them
   in (the default), `add` new ones and leave them, or `skip` those cards. Ask when it isn't clear
   whether the deck came with its own copies. Copies in deck boxes never move.
