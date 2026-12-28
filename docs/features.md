@@ -235,7 +235,9 @@ until it is six months out: past 16 weeks it stands beside the rating without ch
 reason says it as one ("In under 1% of white decks; estimate 49 from what it plays like, Open the
 Armory (Strong)."). Since 27 Dec 2026 the reason of a card under six months out also says when Card
 Kingdom is buying it, with its best nonfoil offer and the day ("Card Kingdom is buying it, for up to
-$2.30 (Dec 27, 2026)."): a store's bet on demand, beside the rating and never in it. Search
+$2.30 (Dec 27, 2026)."): a store's bet on demand, beside the rating and never in it. Since 28 Dec
+2026 a card made for one kind of deck also says what it rates in those decks when that is clearly
+more ("Rates 62 in Elf decks."), beside its rating and not in it. Search
 and the collection sort by rating, and the MCP card and collection tools return it and sort by it.
 
 ### Release calendar

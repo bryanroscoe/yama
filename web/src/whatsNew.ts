@@ -15,6 +15,16 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-28-theme-ratings",
+    date: "2026-12-28",
+    title: "Cards made for one kind of deck get their due",
+    items: [
+      "A card built for Elves, equipment or another theme now also says what it rates in those decks, when that is clearly more than its rating in every deck of its colors.",
+      "Cards out four months or more keep the rating they had. A newer card's may move a little: its estimate now comes from closer look-alikes.",
+    ],
+    link: { to: "/cards", label: "Search cards" },
+  },
+  {
     id: "2026-12-27-scan-box-pace",
     date: "2026-12-27",
     title: "Scanning a box tells you where a card goes, and waits",

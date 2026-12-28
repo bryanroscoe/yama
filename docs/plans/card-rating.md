@@ -10,7 +10,9 @@ estimate ("The estimate") was built the same day in a second PR, for cards not o
 ranked yet and inside the new-card lines; a third the same day kept it for every rated card under six
 months old, as stage 1 below says, beside the rating once a card is past 16 weeks (the second PR
 had stopped at 16 weeks; a card out 16 weeks or more without a rank still has no row). Card Kingdom's buylist as a reason was
-built 27 Dec 2026 (card-rating.md, "Card Kingdom is buying it"). Still to build: stages 3 and 4. Earlier: proposed, 23 Nov 2026; new cards added
+built 27 Dec 2026 (card-rating.md, "Card Kingdom is buying it"). The formula was checked again and
+left as it is on 28 Dec 2026, when a card also got a rating in its theme's decks and how alike two
+cards are was redone (card-rating.md, "Checked again, 28 December 2026"). Still to build: stages 3 and 4. Earlier: proposed, 23 Nov 2026; new cards added
 6 Dec 2026 ("New cards: rated by what they play like"), then backtested the same day on four years
 of archived Scryfall files, which changed how a new card's rating is read ("Backtest"); TopDeck.gg's
 cEDH data and Playgroup.gg's Card Atlas measured the same day ("Sources measured"); the EDHREC rank

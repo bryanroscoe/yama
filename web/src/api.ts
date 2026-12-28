@@ -376,6 +376,13 @@ export interface RatingDetail {
    */
   ck_offer_usd?: number | null;
   ck_offer_date?: string | null;
+  /**
+   * The kind of deck it is for, as Scryfall's role tag ("typal-elf"), and what it rates read
+   * against how often those decks are played: beside the rating, not part of it. Null when it has
+   * no such theme, or one that doesn't raise it.
+   */
+  theme?: string | null;
+  theme_rating?: number | null;
 }
 
 /** One printing's set and the day it came out (YYYY-MM-DD). */

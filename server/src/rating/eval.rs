@@ -67,6 +67,8 @@ pub struct Check {
     pub other: usize,
     pub edhrec_rank: f64,
     pub rating: f64,
+    /// The better of a card's rating and what it rates in its theme's decks.
+    pub with_theme: f64,
     pub price_alone: f64,
     pub without_price: f64,
     pub plan_edhrec_rank: Option<f64>,
@@ -101,6 +103,7 @@ pub struct Report {
 struct Scored {
     rank: Option<i64>,
     index: Option<f64>,
+    with_theme: Option<f64>,
     usd: Option<f64>,
     without_price: Option<f64>,
     land: bool,
@@ -218,8 +221,10 @@ pub async fn run(pool: &SqlitePool, lists: Option<&Path>, cedh: Option<&HashMap<
     for f in &facts {
         let row = by_id.get(f.oracle_id.as_str());
         let index = row.and_then(|r| Some(r.play_term? + r.price_term? + r.combo_term? + r.precon_term? + r.land_term?));
+        // The theme rating is kept on the 0 to 100 scale; back onto the index it is compared with.
+        let with_theme = index.map(|x| row.and_then(|r| r.theme_rating).map_or(x, |t| x.max((t - 94.0) / 20.0)));
         let without_price = row.and_then(|r| Some(r.play_term? + r.combo_term? + r.precon_term? + r.land_term?));
-        let scored = || Scored { rank: f.rank, index, usd: f.usd, without_price, land: f.is_land() };
+        let scored = || Scored { rank: f.rank, index, with_theme, usd: f.usd, without_price, land: f.is_land() };
         by_name.insert(f.name.clone(), scored());
         if let Some(front) = f.name.split(" // ").next().filter(|n| *n != f.name) {
             by_name.entry(front.to_string()).or_insert_with(scored);
@@ -257,6 +262,7 @@ pub async fn run(pool: &SqlitePool, lists: Option<&Path>, cedh: Option<&HashMap<
             other: pick(&other, &|_| 0.0).len(),
             edhrec_rank: score(&|s| s.rank.map_or(-1e9, |r| -(r as f64))),
             rating: score(&|s| s.index.unwrap_or(-9.0)),
+            with_theme: score(&|s| s.with_theme.unwrap_or(-9.0)),
             price_alone: score(&|s| s.usd.unwrap_or(0.0)),
             without_price: score(&|s| s.without_price.unwrap_or(-9.0)),
             plan_edhrec_rank: plan.map(|p| p.1),
@@ -356,7 +362,7 @@ pub fn spearman(xs: &[f64], ys: &[f64]) -> f64 {
 /// established cards; B, cards first printed 6 to 18 months ago, rated only from cards printed two
 /// years or more ago, as on their release day. The answer is each card's own rating today.
 fn estimate_checks(facts: &[Facts], rows: &[Row], tags: &HashMap<String, Vec<String>>, today: chrono::NaiveDate) -> Vec<EstimateCheck> {
-    use super::estimate::{Estimator, Kinds, ESTABLISHED_DAYS, estimate, lookalikes};
+    use super::estimate::{ESTABLISHED_DAYS, Kinds, NEIGHBOURS, estimate, lookalikes};
     let index: HashMap<&str, f64> = rows.iter().filter(|r| r.status == "rated").filter_map(|r| Some((r.oracle_id.as_str(), r.index()?))).collect();
     let pool: Vec<Facts> = facts.iter().filter(|f| index.contains_key(f.oracle_id.as_str()) && f.first.is_some()).cloned().collect();
     if pool.is_empty() {
@@ -365,7 +371,7 @@ fn estimate_checks(facts: &[Facts], rows: &[Row], tags: &HashMap<String, Vec<Str
     let ix: Vec<f64> = pool.iter().map(|f| index[f.oracle_id.as_str()]).collect();
     let est_by = today - chrono::Duration::days(ESTABLISHED_DAYS);
     let established: Vec<bool> = pool.iter().map(|f| f.first.is_some_and(|d| d <= est_by)).collect();
-    let estimator = Estimator::new(&pool, tags);
+    let near = alike::Alike::new(&pool, tags);
     let Some(kinds) = Kinds::new(pool.iter().zip(&ix).zip(&established).filter(|(_, e)| **e).map(|((f, x), _)| (f, *x))) else { return vec![] };
     let mut a: Vec<usize> = (0..pool.len()).filter(|i| established[*i]).collect();
     a.sort_by(|x, y| pool[*x].oracle_id.cmp(&pool[*y].oracle_id));
@@ -378,7 +384,7 @@ fn estimate_checks(facts: &[Facts], rows: &[Row], tags: &HashMap<String, Vec<Str
     let run = |name: &str, targets: &[usize]| {
         let (mut k, mut l, mut e, mut y) = (vec![], vec![], vec![], vec![]);
         for &i in targets {
-            let nb = estimator.neighbours(i, &|o| established[o]);
+            let nb = near.closest(i, NEIGHBOURS, &|o| established[o]);
             let kind = if established[i] { kinds.without(&pool[i], ix[i]) } else { kinds.of(&pool[i]) };
             let get = |o: usize| ix[o];
             k.push(kind);
@@ -434,13 +440,13 @@ pub fn text(r: &Report) -> String {
         );
     }
     let _ = writeln!(s, "\nHow often a card from the better group scores above one from the other (0.5 is a coin flip):\n");
-    let _ = writeln!(s, "| Check | Cards | EDHREC rank | Rating | Price alone | Rating without price | Plan: rank, rating |\n|---|---|---|---|---|---|---|");
+    let _ = writeln!(s, "| Check | Cards | EDHREC rank | Rating | With its theme | Price alone | Rating without price | Plan: rank, rating |\n|---|---|---|---|---|---|---|---|");
     for c in &r.checks {
         let plan = match (c.plan_edhrec_rank, c.plan_rating) {
             (Some(a), Some(b)) => format!("{a:.2}, {b:.2}"),
             _ => String::new(),
         };
-        let _ = writeln!(s, "| {} | {} / {} | {:.3} | {:.3} | {:.3} | {:.3} | {plan} |", c.name, c.better, c.other, c.edhrec_rank, c.rating, c.price_alone, c.without_price);
+        let _ = writeln!(s, "| {} | {} / {} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {plan} |", c.name, c.better, c.other, c.edhrec_rank, c.rating, c.with_theme, c.price_alone, c.without_price);
     }
     if !r.estimates.is_empty() {
         let _ = writeln!(

@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/pages/WhatsNew.tsx
   - web/src/whatsNew.ts
-looked: 2026-12-27 7999da856595 laptop and phone, the calibration entry
+looked: 2026-12-28 d3b7ab3acdd4 laptop and phone, the theme rating entry
 worked: never
 ---
 

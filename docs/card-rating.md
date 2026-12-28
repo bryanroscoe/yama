@@ -119,6 +119,50 @@ is buying it, for up to $2.30 (Dec 27, 2026)."
   list last read over a week ago is left out too.
 - It is what the store was paying for near-mint copies that day, not a quote.
 
+## In its theme's decks
+
+Bryan, 28 Dec 2026: "I really want to expand the level of cards that we use and index too". A card
+made for one kind of deck looks weak when it is read against every deck of its colors: Elvish
+Archdruid goes in few green decks and in nearly every Elf deck. Since `card-rating-v6` a card can
+also have a **theme rating**: the same rating, with its play share read partly against how often
+its theme's decks are played (`server/src/rating/theme.rs`).
+
+- **Themes come from the commanders.** Each of the public commander records' commanders lends its
+  games to the role tags Scryfall gives it (a commander tagged `typal-elf` is an Elf deck), so a
+  theme's share is the share of reported games, in the card's colors, whose commander carries the
+  tag. 29 tags that describe a card and not a deck (draw, removal, a body with a keyword) are left
+  out (`NOT_A_DECK`).
+- **The lift** is 0.3 × log10(the card's color share / its theme's share), with 0.4% of games added
+  to the theme so a rare one can't lift without limit, and never more than reading the card as
+  played by all of them. A card with several themes is read in the broadest.
+- **Beside the rating, never in it.** The rating, tier, mark and sort don't read it. The reason says
+  it when it is 50 or more and at least 5 points over the card's own: "In about 1 in 20 green
+  decks. Rates 62 in Elf decks."
+- **Why beside:** it finds what Bryan's plans add better than the rating alone and does worse on
+  cEDH and Game Changers, where a card has to be good in any deck ("Checked again, 28 December
+  2026").
+
+## How alike two cards are
+
+`server/src/rating/alike.rs`, redone 28 Dec 2026. Closeness runs from 0 to 1 and is half role tags,
+half Oracle text:
+
+- **Role tags** are Scryfall's `oracle_tags` bulk file, read daily with the oracle file into
+  `card_tags` (migration 0114). Since v6 each tag brings the broader tags above it
+  (`card_tag_parents`, migration 0132), so a card tagged `tutor-equipment` also counts as a tutor.
+  Tags that don't say what a card does (its cycle, its art or name, its errata: `FAMILIES_OUT`, 20
+  families, 2,011 of 4,613 tags) are left out. A card without tags is compared by text alone.
+- **Text** is runs of one to three words, after writing `~` for the card's own name, dropping
+  reminder text and writing colored mana as `{c}`; the card types and a few subtypes (Equipment,
+  Aura, Vehicle, Spacecraft, Saga) count three times over.
+- Both halves weigh a feature by how rare it is (TF-IDF), a tag by the square root of that: a card's
+  main job is often a common tag ("removal-creature"), which full weight would put behind a rare side
+  one. They are cosines in which the other card's
+  length counts by its square root only, so a card that does the same thing and something more isn't
+  pushed far down for the something.
+- Times e^(−0.2 × the difference in mana value), and times 0.7 for another card type (an instant and
+  a sorcery count as one).
+
 ## The estimate
 
 What the established cards that play most like a card rate, and cards of its kind
@@ -126,21 +170,14 @@ What the established cards that play most like a card rate, and cards of its kin
 play like"), for every card not out yet and every card with a row under six months out.
 Established means first printed two years or more before today.
 
-- **Closeness** is half how many of Scryfall's role tags two cards share and half how much Oracle
-  text they share, times e^(−¼ × the difference in mana value). Both halves are cosines of TF-IDF
-  vectors, so rarer features count for more. Text features are runs of one to three words, after
-  writing `~` for the card's own name, dropping reminder text and writing colored mana as `{c}`;
-  the card types and a few subtypes (Equipment, Aura, Vehicle, Spacecraft, Saga) count three
-  times over. A tag on more than 4,000 cards or a run in more than 1,500 doesn't make two cards
-  close. The role tags are Scryfall's `oracle_tags` bulk file, read daily with the oracle file into
-  `card_tags` (migration 0114); a card without tags is compared by text alone.
+- **Closeness** is as above ("How alike two cards are").
 - **Its kind's rating:** the average of established cards of the same main type, mana value (6
   and up together) and rarest printing, pulled toward the average of all of them as if each kind
   had five more cards at it.
 - **Its look-alikes' rating:** the ten closest, each weighted by closeness to the fourth power,
   plus its kind at a weight of 0.02.
 - **Estimate** = half its look-alikes' rating + half its kind's. Its closest three established
-  cards are kept with it, and the closest is named when it is 0.25 or closer.
+  cards are kept with it, and the closest is named when it is 0.3 or closer.
 
 It can't see what the words don't say (costs inside the text, drawbacks, conditions such as
 Federation or Borg), a new kind of card has no look-alikes and gets its kind's average, and
@@ -193,7 +230,8 @@ appears. One row per card it rates:
 | `mark` | What lists show, as JSON. |
 | `estimate`, `looks_like` | For a card with a row under six months out, or not out yet: the look-alike estimate (0–100), and its three closest established cards as JSON (`oracle_id`, `name`, `closeness`, `rating`). Past 16 weeks it stands beside the rating and doesn't feed it. |
 | `ck_offer_usd`, `ck_offer_date` | For a card under six months out, or not out yet: Card Kingdom's best buylist offer for a nonfoil copy and the day it was read (migration 0131). NULL is no offer on file, never 0. Said in `why`; feeds nothing. |
-| `method`, `computed_at` | The formula (`card-rating-v2` with the estimate; `card-rating-v3` since it covers six months; `card-rating-v4` since it counts popular combos; `card-rating-v5` since its reason has Card Kingdom's offer, ratings unchanged) and when the row was written. |
+| `theme`, `theme_rating` | The theme it is read in, as Scryfall's role tag, and what it rates there (0–100, migration 0132); NULL when no theme raises it. Said in `why` when it is 50 or more and 5 over the rating; feeds nothing. |
+| `method`, `computed_at` | The formula (`card-rating-v2` with the estimate; `card-rating-v3` since it covers six months; `card-rating-v4` since it counts popular combos; `card-rating-v5` since its reason has Card Kingdom's offer, ratings unchanged; `card-rating-v6` since closeness was redone and the theme rating came, which moves the estimate and, through it, new cards' ratings) and when the row was written. |
 
 Bump `rating::METHOD` whenever a number changes, and run the checks before and after.
 
@@ -308,3 +346,54 @@ good sognal". Read from production's card tables that day; the figures above thi
 - **Still demand, not strength.** Playgroup.gg's staples and role pages give a win-rate lift for
   350 cards, but they list cards because their lift is high, so they can't check a rating.
   An unbiased win rate per card is still the missing test.
+
+### Checked again, 28 December 2026
+
+Bryan: "Let's take another pass at the card power thing ... do some deeper research this time on how
+to rank the cards. Make sure we're doing it correctly", and "I really want to expand the level of
+cards that we use and index too, especially when a card is very similar or equivalent, especially for
+the deck." Measured on production's card tables of 28 Dec 2026, archived Scryfall and TCGplayer
+files, and Bryan's own plans. What came of it:
+
+**The rating's formula stands.** Nothing tried ranks cards better on every check.
+
+- **Win rates can't do it yet.** The largest public set found (Playgroup.gg's Game Changers page,
+  167,426 games with lists) can't tell 32 of those 58 cards from no effect at 95%, and those are the
+  strongest cards in the format with the most games. No open set of casual Commander lists with
+  results was found.
+- **Price belongs in it.** In ten archived files a card's price foretold where its EDHREC rank went
+  next, with the rank of the day held fixed (partial rank correlation 0.05 to 0.30).
+- **Established cards don't climb much.** Of cards out two years or more at 35 to 40, about 2% were at
+  45 or more by the next file, and at 40 to 45 about 5%. Of new cards read under 35 at 3 to 16 weeks,
+  about 1% are at 45 now, against 6% from 35 to 40, 25% from 40 to 45, 53% from 45 to 50 and 88% from
+  50 to 60 (5,115 readings).
+
+**A card in its theme's decks.** On the plans' lists, how often a card they add scores above one they
+cut:
+
+| Check | Cards | Rating | The better of its rating and its theme's |
+|---|---|---|---|
+| Cards the plans add against the cards they cut | 386 / 608 | 0.881 | 0.903 |
+| Added in the Bracket 4 list and not the Bracket 2, against the reverse | 104 / 84 | 0.890 | 0.903 |
+| Stock cards kept against stock cards cut, nonland | 336 / 267 | 0.649 | 0.668 |
+| Game Changers against the rest of the top 5,000 | 59 / 4,934 | 0.905 | 0.892 |
+
+Drawing decks again at random, nonland cards only, the gain on the first check was 0.013 (95%
+interval 0.008 to 0.019). It costs Game Changers, so it stands beside the rating. 2,944 cards say one.
+
+**How alike two cards are** was checked against pairs people made: StrictlyBetter's better-or-worse
+pairs voted on by players, and Draftsim's lists of alternatives. Share of a card's pairs found in its
+ten closest, and the mean of 1 / the first one's place:
+
+| Check | v5's closeness | v6's |
+|---|---|---|
+| StrictlyBetter, 500 cards the settings weren't chosen on | 39%, 0.28 | 49%, 0.34 |
+| The same, ordered by closeness × (0.25 + rating / 100)^0.6 | | 51%, 0.38 |
+
+A small text-embedding model (bge-small-en) read alone was worse than either. For the estimate the new
+closeness makes little difference: over 2,449 cards 6 to 18 months out its rank correlation went from
+0.685 to 0.693, how often a Playable card scores above another from 0.863 to 0.857, and its mean error
+from 12.1 points to 11.4.
+
+StrictlyBetter (strictlybetter.eu) and Draftsim were read to measure with; Yama stores nothing from
+either.
