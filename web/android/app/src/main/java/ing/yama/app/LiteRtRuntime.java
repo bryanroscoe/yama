@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * A `.tflite` model of the scanner's run by LiteRT (Google AI Edge, the successor of TensorFlow Lite),
@@ -46,6 +47,25 @@ final class LiteRtRuntime {
     private static volatile String unavailable;
     private static volatile boolean checked;
     private static volatile Set<Accelerator> available;
+
+    /** The tiers that stopped answering in the middle of a run since the app started. */
+    static final Set<String> HUNG = ConcurrentHashMap.newKeySet();
+
+    /**
+     * The model at `where` was given up on in the middle of a run (NativeFinder): its GPU or NPU
+     * isn't tried again until the app restarts, for any model. The thread that asked is still
+     * waiting inside it, and compiling another model there could wait too, on the one thread every
+     * model is loaded on. The CPU is never ruled out: nothing else could run the model.
+     */
+    static void hung(AcceleratorStatus where) {
+        String tier = where.active();
+        if (!AcceleratorStatus.CPU.equals(tier)) HUNG.add(tier);
+    }
+
+    /** Why `tier` is passed over: it hung ({@link #hung}), or else `otherwise` (null: try it). */
+    static String skip(String tier, String otherwise) {
+        return HUNG.contains(tier) ? "it stopped answering in the middle of a run, so it isn't used until the app restarts" : otherwise;
+    }
 
     /** Why LiteRT can't run here (null when it can): its library isn't in the APK for this processor, or didn't load. Checked once. */
     static String unavailable(String nativeLibDir) {
@@ -197,8 +217,8 @@ final class LiteRtRuntime {
                 : null;
         String gpuSkip = have == null || !have.contains(Accelerator.GPU) ? "LiteRT found no GPU accelerator (no OpenCL or OpenGL ES 3.1 it can use)" : null;
         List<AcceleratorChain.Tier> tiers = new ArrayList<>();
-        tiers.add(tier(AcceleratorStatus.NPU, ENGINE_NPU, Accelerator.NPU, file, nativeLibDir, in, out, npuSkip));
-        tiers.add(tier(AcceleratorStatus.GPU, ENGINE_GPU, Accelerator.GPU, file, nativeLibDir, in, out, gpuSkip));
+        tiers.add(tier(AcceleratorStatus.NPU, ENGINE_NPU, Accelerator.NPU, file, nativeLibDir, in, out, skip(AcceleratorStatus.NPU, npuSkip)));
+        tiers.add(tier(AcceleratorStatus.GPU, ENGINE_GPU, Accelerator.GPU, file, nativeLibDir, in, out, skip(AcceleratorStatus.GPU, gpuSkip)));
         AcceleratorChain.Tier cpu = tier(AcceleratorStatus.CPU, ENGINE_CPU, Accelerator.CPU, file, nativeLibDir, in, out, null);
         AcceleratorChain chain = AcceleratorChain.choose(status, tiers, cpu, warm, int8 ? AcceleratorChain.PARITY_INT8 : AcceleratorChain.PARITY_FLOAT, geometry, System::nanoTime);
         android.util.Log.i("YamaAccel", file.getName() + ": " + status.line());

@@ -18,7 +18,7 @@ import java.util.Collections;
  * ONNX Runtime ships in the APK for arm64-v8a and x86_64 only (Bryan, 22 Nov 2026); on any other
  * processor {@link #load} throws, and the scanner's own finder in the web view runs instead.
  */
-final class OrtDetector implements CardFinder.Detector, AutoCloseable {
+final class OrtDetector implements CardFinder.Detector, AcceleratorStatus.Placed, AutoCloseable {
 
     /** Threads one run may use: the finder runs on every frame beside the web view's own work. */
     static final int THREADS = 2;
@@ -101,7 +101,8 @@ final class OrtDetector implements CardFinder.Detector, AutoCloseable {
         return d;
     }
 
-    AcceleratorStatus status() {
+    @Override
+    public AcceleratorStatus status() {
         return status;
     }
 

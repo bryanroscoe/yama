@@ -6,7 +6,9 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -19,7 +21,8 @@ import java.util.Locale;
  * corners it is given, so the card is found once, here, and the outline is drawn from every frame.
  *
  * Any failure to load or run the model stops it for good (until the scanner loads it again): the
- * web scanner is told (`failed`) and finds the card itself, as before.
+ * web scanner is told (`failed`) and finds the card itself, as before. So does a run that never
+ * answers ({@link #watch}): the GPU or NPU driver has hung, and can't be stopped or waited for.
  */
 final class NativeFinder {
 
@@ -73,6 +76,75 @@ final class NativeFinder {
     private volatile Runnable wantFrames;
     private volatile CardOutlineView outline;
     private volatile FailureListener onFailure;
+
+    // A run that never answers (issue #331). A model that fails throws, and the loop says so; a GPU
+    // or NPU driver that hangs says nothing, and the loop waits inside it for good. The page then
+    // got neither a card nor a failure, and asked again for as long as the scanner was open.
+
+    /**
+     * A find watched for this long without an answer is given up on. Well past a slow one: a find
+     * took 140 to 230 ms on a hot, busy Pixel, and its first runs, which compile, come as it loads.
+     */
+    static final long FIND_LIMIT_MS = 5000;
+    /** How often a find under way is looked at while the page waits for its result, ms. */
+    static final long WATCH_MS = 250;
+    /**
+     * The most one look adds to the time watched, ms. Android can freeze an app in the background in
+     * the middle of a find, and when it wakes, the time it was away isn't the model's silence.
+     */
+    static final long WATCH_STEP_MS = 500;
+    /** FIND_LIMIT_MS (a test's is shorter). */
+    long findLimitMs = FIND_LIMIT_MS;
+
+    /** One run of a model under way: the loop that began it (0 for a read of the art), and how long it has been watched. */
+    private static final class Run {
+        final Object model;
+        final int loop;
+        long watchedNs;
+        long lookedAt = System.nanoTime();
+
+        Run(Object model, int loop) {
+            this.model = model;
+            this.loop = loop;
+        }
+    }
+
+    /** Guarded by this object's lock: the runs under way, a stopped loop's last one with them. */
+    private final List<Run> runs = new ArrayList<>();
+
+    /** Note that `model` is about to run, for `loop` (0: a read of the art); null when it has been stopped or let go meanwhile. */
+    private synchronized Run begin(Object model, int loop) {
+        if (loop == 0 ? model != art : loop != loopGen) return null;
+        Run r = new Run(model, loop);
+        runs.add(r);
+        return r;
+    }
+
+    private synchronized void end(Run r) {
+        runs.remove(r);
+    }
+
+    /**
+     * The reader thread, while it waits for a result: a find of the running loop that has gone
+     * without an answer for {@link #FIND_LIMIT_MS} is a failure like any other, and the GPU or NPU
+     * it ran on isn't used again until the app restarts. Its thread is left where it is.
+     */
+    private void watch() {
+        Run hung = null;
+        synchronized (this) {
+            long now = System.nanoTime();
+            for (Run r : runs) {
+                if (r.loop != loopGen) continue;
+                r.watchedNs += Math.min(now - r.lookedAt, WATCH_STEP_MS * 1_000_000L);
+                r.lookedAt = now;
+                if (r.watchedNs >= findLimitMs * 1_000_000L) hung = r;
+            }
+        }
+        if (hung == null) return;
+        AcceleratorStatus where = hung.model instanceof AcceleratorStatus.Placed ? ((AcceleratorStatus.Placed) hung.model).status() : null;
+        if (where != null) LiteRtRuntime.hung(where);
+        fail(hung.loop, new IllegalStateException("no answer in " + findLimitMs / 1000 + " seconds" + (where == null ? "" : " from the " + where.active().toUpperCase(Locale.ROOT))));
+    }
 
     // Guarded by `lock`: the newest result and its pixels; `spare` is what the loop fills next.
     private byte[] published = new byte[0];
@@ -270,6 +342,12 @@ final class NativeFinder {
             if (file == null) throw new IllegalArgumentException("A .tflite model is read from its file");
             e = LiteRtEmbedder.load(file, nativeLibDir);
         } else e = OrtEmbedder.load(model);
+        useArt(key, e);
+        artLoadMs = (System.nanoTime() - t0) / 1e6;
+    }
+
+    /** Read the art with this model from now on (loadArt's, or a test's). */
+    void useArt(String key, ArtReader e) {
         ArtReader old;
         synchronized (this) {
             if (closed) {
@@ -279,9 +357,9 @@ final class NativeFinder {
             old = art;
             art = e;
             artKey = key;
-            artLoadMs = (System.nanoTime() - t0) / 1e6;
+            artLoadMs = 0;
         }
-        if (old != null) old.close();
+        letGo(old);
     }
 
     void unloadArt() {
@@ -291,7 +369,7 @@ final class NativeFinder {
             art = null;
             artKey = null;
         }
-        if (old != null) old.close();
+        letGo(old);
         synchronized (lock) {
             java.util.Arrays.fill(crops, null);
         }
@@ -388,6 +466,8 @@ final class NativeFinder {
         if (c == null) return null;
         float[] q = inCrop(c, quad);
         if (q == null) return null;
+        Run run = begin(e, 0);
+        if (run == null) return null;
         long t0 = System.nanoTime();
         Embedding out = new Embedding();
         try {
@@ -397,6 +477,8 @@ final class NativeFinder {
             // page reads this one itself, as for a frame no longer kept.
             if (art != e) return null;
             throw ex;
+        } finally {
+            end(run);
         }
         out.ms = (System.nanoTime() - t0) / 1e6;
         out.rows = e.rows();
@@ -425,9 +507,7 @@ final class NativeFinder {
     /** Where the card finder runs, and every tier tried (null when none is loaded). */
     AcceleratorStatus finderAccel() {
         CardFinder.Detector d = detector;
-        if (d instanceof OrtDetector) return ((OrtDetector) d).status();
-        if (d instanceof LiteRtDetector) return ((LiteRtDetector) d).status();
-        return null;
+        return d instanceof AcceleratorStatus.Placed ? ((AcceleratorStatus.Placed) d).status() : null;
     }
 
     /** Where the art model runs, and every tier tried (null when none is loaded). */
@@ -528,17 +608,46 @@ final class NativeFinder {
             loadMs = 0;
             failure = null;
         }
-        // Outside the lock: it waits for a run of the stopped loop still under way.
-        if (old != d) close(old);
+        // Outside the lock: closing a model can take a while.
+        if (old != d) letGo(old);
     }
 
-    private static void close(CardFinder.Detector d) {
-        if (d instanceof AutoCloseable) {
+    private static void close(Object model) {
+        if (model instanceof AutoCloseable) {
             try {
-                ((AutoCloseable) d).close();
+                ((AutoCloseable) model).close();
             } catch (Exception e) {
                 // Nothing more to let go of.
             }
+        }
+    }
+
+    /** How long letting a model go waits for the run under way to end, ms: several times a slow one. */
+    static final long CLOSE_WAIT_MS = 1000;
+
+    /**
+     * Close a model taken out of use. Closing waits for a run of it still under way, for good when
+     * that run never answers, so then it's done on a thread of its own and waited for only a moment:
+     * the plugin's loader calls this, and every later load waits for the loader. No new run can
+     * begin ({@link #begin}).
+     */
+    private void letGo(Object model) {
+        boolean busy = false;
+        synchronized (this) {
+            for (Run r : runs) busy |= r.model == model;
+        }
+        if (!busy) {
+            close(model);
+            return;
+        }
+        Thread t = new Thread(() -> close(model), "yama-model-close");
+        t.setDaemon(true);
+        t.start();
+        try {
+            t.join(CLOSE_WAIT_MS);
+        } catch (InterruptedException e) {
+            // The plugin is going: it closes by itself.
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -571,7 +680,7 @@ final class NativeFinder {
             generation++;
             failure = null;
         }
-        close(old);
+        letGo(old);
     }
 
     /** A finder of its own for frames handed in from the page (the speed test), with the same model. */
@@ -591,7 +700,8 @@ final class NativeFinder {
         this.outline = outline;
         this.onFailure = onFailure;
         if (running) return;
-        CardFinder mineFinder = new CardFinder(detector, constants);
+        CardFinder.Detector d = detector;
+        CardFinder mineFinder = new CardFinder(d, constants);
         live = mineFinder;
         synchronized (lock) {
             last = null;
@@ -605,7 +715,7 @@ final class NativeFinder {
         thermalAt = 0;
         running = true;
         int mine = ++loopGen;
-        Thread t = new Thread(() -> loop(mine, mineFinder), "yama-card-finder");
+        Thread t = new Thread(() -> loop(mine, mineFinder, d), "yama-card-finder");
         t.setPriority(LOOP_PRIORITY);
         thread = t;
         t.start();
@@ -641,7 +751,7 @@ final class NativeFinder {
     /** The loop forgets the tracked card before its next find. */
     private volatile boolean resetPending;
 
-    private void loop(int mine, CardFinder finder) {
+    private void loop(int mine, CardFinder finder, CardFinder.Detector model) {
         // From the end of the last frame's work: a camera that delivers nothing for a while is
         // timed whole, across the 250 ms waits.
         long waitFrom = 0;
@@ -738,7 +848,13 @@ final class NativeFinder {
                     resetPending = false;
                     finder.reset();
                 }
-                r = finder.find(new CardFinder.Frame(w, h, into, 0));
+                Run run = begin(model, mine);
+                if (run == null) break;
+                try {
+                    r = finder.find(new CardFinder.Frame(w, h, into, 0));
+                } finally {
+                    end(run);
+                }
                 Snapshot s = new Snapshot();
                 s.state = r.inView ? STATE_CARD : STATE_NONE;
                 s.width = w;
@@ -779,7 +895,8 @@ final class NativeFinder {
     /**
      * The loop `mine` failed: unless it's no longer the newest, the finder stops and says why. The
      * check and the change are one step under this object's lock, which every change of loop takes,
-     * so a loop replaced meanwhile can't mark its replacement failed (Codex review of #196).
+     * so a loop replaced meanwhile can't mark its replacement failed (Codex review of #196). Nor is
+     * it the newest from here on: one given up on that answers after all publishes nothing.
      */
     private void fail(int mine, Throwable e) {
         String why = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
@@ -787,6 +904,7 @@ final class NativeFinder {
             if (mine != loopGen) return;
             failure = "The app's card finder stopped: " + why;
             running = false;
+            loopGen++;
         }
         CardOutlineView o = outline;
         if (o != null) o.see(null, 0, 0);
@@ -841,37 +959,43 @@ final class NativeFinder {
 
     /**
      * The reader thread: the newest result after `after` (a seq), waiting up to `timeoutMs`, with
-     * its pixels copied after `header` bytes; null when none came (no frame, or the finder stopped).
+     * its pixels copied after `header` bytes; null when none came (no frame, or the finder stopped,
+     * which a find that never answers does here: {@link #watch}).
      */
     Snapshot take(long after, long timeoutMs, int header) throws InterruptedException {
         long until = System.currentTimeMillis() + timeoutMs;
-        synchronized (lock) {
-            while (running && (last == null || last.seq <= after)) {
+        while (true) {
+            // Not under `lock`: stopping takes this object's lock first, then that one.
+            watch();
+            synchronized (lock) {
+                if (last != null && last.seq > after) return handed(last, header);
                 long left = until - System.currentTimeMillis();
-                if (left <= 0) return null;
-                lock.wait(left);
+                if (!running || left <= 0) return null;
+                lock.wait(Math.min(left, WATCH_MS));
             }
-            if (last == null || last.seq <= after) return null;
-            Snapshot s = last;
-            Snapshot out = new Snapshot();
-            out.state = s.state;
-            out.seq = s.seq;
-            out.width = s.width;
-            out.height = s.height;
-            out.fullWidth = s.fullWidth;
-            out.fullHeight = s.fullHeight;
-            out.quad = s.quad;
-            out.vote = s.vote;
-            out.ms = s.ms;
-            out.passes = s.passes;
-            out.convertMs = s.convertMs;
-            out.takenAt = s.takenAt;
-            out.bytes = new byte[header + s.width * s.height * 4];
-            System.arraycopy(published, 0, out.bytes, header, s.width * s.height * 4);
-            // With the art read in the app: the card's crop of this frame, for when it's asked for.
-            if (art != null && out.quad != null) keepCropLocked(out.seq, out.bytes, header, s.width, s.height, out.quad);
-            return out;
         }
+    }
+
+    /** Under `lock`: `s`, the newest result, with its pixels copied after `header` bytes. */
+    private Snapshot handed(Snapshot s, int header) {
+        Snapshot out = new Snapshot();
+        out.state = s.state;
+        out.seq = s.seq;
+        out.width = s.width;
+        out.height = s.height;
+        out.fullWidth = s.fullWidth;
+        out.fullHeight = s.fullHeight;
+        out.quad = s.quad;
+        out.vote = s.vote;
+        out.ms = s.ms;
+        out.passes = s.passes;
+        out.convertMs = s.convertMs;
+        out.takenAt = s.takenAt;
+        out.bytes = new byte[header + s.width * s.height * 4];
+        System.arraycopy(published, 0, out.bytes, header, s.width * s.height * 4);
+        // With the art read in the app: the card's crop of this frame, for when it's asked for.
+        if (art != null && out.quad != null) keepCropLocked(out.seq, out.bytes, header, s.width, s.height, out.quad);
+        return out;
     }
 
     // ---- The model files, kept in the app's own storage ----

@@ -7,7 +7,7 @@ import java.io.File;
  * and outputs as the ONNX one (OrtDetector), its input as float32 RGBA 0..255 [1, size, size, 4]
  * named `window`, its outputs named `quad`, `up`, `centre` and `short`.
  */
-final class LiteRtDetector implements CardFinder.Detector, AutoCloseable {
+final class LiteRtDetector implements CardFinder.Detector, AcceleratorStatus.Placed, AutoCloseable {
 
     static final String[] IN = { "window" };
     static final String[] OUT = { "quad", "up", "centre", "short" };
@@ -39,7 +39,8 @@ final class LiteRtDetector implements CardFinder.Detector, AutoCloseable {
         return d;
     }
 
-    AcceleratorStatus status() {
+    @Override
+    public AcceleratorStatus status() {
         return chain.status();
     }
 

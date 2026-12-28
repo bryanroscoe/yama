@@ -8,6 +8,8 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.nio.ByteBuffer;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
@@ -221,6 +223,261 @@ public class NativeFinderTest {
         }
         f.use("again", new CardFinderTest.FakeDetector(), CardFinderTest.constants(CardFinderTest.fixture().getJSONObject("constants")), 640);
         assertNull(f.failure());
+    }
+
+    /**
+     * A detector on the GPU that stops answering, as a hung driver does: from its run `after` on it
+     * waits until `release`, deaf to interrupts. Its runs and its close take turns, as LiteRtDetector's do.
+     */
+    private static final class Hanging implements CardFinder.Detector, AcceleratorStatus.Placed, AutoCloseable {
+        final CardFinderTest.FakeDetector fake = new CardFinderTest.FakeDetector();
+        final CountDownLatch hanging = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        final CountDownLatch closed = new CountDownLatch(1);
+        final AcceleratorStatus status = new AcceleratorStatus(null);
+        private int left;
+
+        Hanging(int after) {
+            left = after;
+            status.active(AcceleratorStatus.GPU, LiteRtRuntime.ENGINE_GPU);
+        }
+
+        @Override
+        public synchronized CardFinder.Output run(byte[] window) {
+            if (left-- <= 0) {
+                hanging.countDown();
+                while (release.getCount() > 0) {
+                    try {
+                        release.await();
+                    } catch (InterruptedException ignored) {
+                        // Native code doesn't hear interrupts either.
+                    }
+                }
+            }
+            return fake.run(window);
+        }
+
+        @Override
+        public AcceleratorStatus status() {
+            return status;
+        }
+
+        @Override
+        public synchronized void close() {
+            closed.countDown();
+        }
+    }
+
+    /** As the page asks for frames while the finder runs: again and again, until it stops or `ms` go by. */
+    private static void askUntilStopped(NativeFinder f, long after, long ms) throws Exception {
+        long until = System.currentTimeMillis() + ms;
+        while (f.running() && System.currentTimeMillis() < until) assertNull(f.take(after, 1500, 8));
+    }
+
+    @Test
+    public void aFindThatNeverAnswersEndsTheFinder() throws Exception {
+        LiteRtRuntime.HUNG.clear();
+        JSONArray cards = CardFinderTest.fixture().getJSONArray("frames");
+        ScannerFrames frames = new ScannerFrames();
+        // Enough runs for the first frame, and none for the second.
+        CardFinder first = new CardFinder(new CardFinderTest.FakeDetector(), CardFinderTest.constants(CardFinderTest.fixture().getJSONObject("constants")));
+        int runs = first.find(new CardFinder.Frame(W, H, CardFinderTest.frame(W, H, cards.getJSONObject(0)), 0)).runs.length;
+        Hanging gpu = new Hanging(runs);
+        NativeFinder f = finder(frames, gpu);
+        f.findLimitMs = 600;
+        AtomicReference<String> heard = new AtomicReference<>();
+        AtomicInteger told = new AtomicInteger();
+        AtomicInteger seen = new AtomicInteger();
+        f.onSeen((quad, w, h, frame, loop) -> seen.incrementAndGet());
+        f.start(() -> {}, null, why -> {
+            heard.set(why);
+            told.incrementAndGet();
+        });
+        try {
+            put(frames, cards.getJSONObject(0));
+            NativeFinder.Snapshot s = f.take(0, 5000, 8);
+            assertNotNull("the first frame was found", s);
+            put(frames, cards.getJSONObject(1));
+            assertTrue("the second hangs", gpu.hanging.await(5, TimeUnit.SECONDS));
+            askUntilStopped(f, s.seq, 10_000);
+            // The page is told, as of any failure, and its own finder takes over.
+            assertFalse("it was given up on", f.running());
+            assertTrue(f.failure(), f.failure().contains("no answer") && f.failure().endsWith("from the GPU"));
+            assertEquals(f.failure(), heard.get());
+            assertEquals(1, told.get());
+            long t0 = System.nanoTime();
+            assertNull(f.take(s.seq, 1500, 8));
+            assertTrue("nothing more is waited for", (System.nanoTime() - t0) / 1e6 < 1000);
+            // The GPU isn't tried again by any model until the app restarts; the CPU always is.
+            assertNotNull(LiteRtRuntime.skip(AcceleratorStatus.GPU, null));
+            assertEquals("no NPU", LiteRtRuntime.skip(AcceleratorStatus.NPU, "no NPU"));
+            assertNull(LiteRtRuntime.skip(AcceleratorStatus.CPU, null));
+            // An answer that comes after all is nobody's: no result, no card seen, no second failure.
+            int seenBefore = seen.get();
+            gpu.release.countDown();
+            Thread.sleep(300);
+            assertNull(f.take(s.seq, 100, 8));
+            assertEquals(seenBefore, seen.get());
+            assertEquals(1, told.get());
+        } finally {
+            gpu.release.countDown();
+            LiteRtRuntime.HUNG.clear();
+        }
+    }
+
+    @Test
+    public void aModelThatHangsNeverHoldsUpTheNextOne() throws Exception {
+        LiteRtRuntime.HUNG.clear();
+        JSONArray cards = CardFinderTest.fixture().getJSONArray("frames");
+        ScannerFrames frames = new ScannerFrames();
+        Hanging gpu = new Hanging(0);
+        NativeFinder f = finder(frames, gpu);
+        f.findLimitMs = 600;
+        f.start(() -> {}, null, why -> {});
+        try {
+            put(frames, cards.getJSONObject(0));
+            assertTrue(gpu.hanging.await(5, TimeUnit.SECONDS));
+            askUntilStopped(f, 0, 10_000);
+            assertNotNull(f.failure());
+            // Letting it go, and running another in its place, wait a moment at most (closing it here would, for good).
+            Thread loader = new Thread(() -> {
+                try {
+                    f.unload();
+                    f.use("again", new CardFinderTest.FakeDetector(), CardFinderTest.constants(CardFinderTest.fixture().getJSONObject("constants")), 640);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            loader.setDaemon(true);
+            loader.start();
+            loader.join(3000);
+            assertFalse("the loader got through", loader.isAlive());
+            assertNull(f.failure());
+            f.start(() -> {}, null, why -> {});
+            put(frames, cards.getJSONObject(1));
+            assertNotNull("the new one finds the card", f.take(0, 5000, 8));
+            assertEquals("the old one isn't closed under its run", 1, gpu.closed.getCount());
+            gpu.release.countDown();
+            assertTrue("it is once the run ends", gpu.closed.await(5, TimeUnit.SECONDS));
+            assertTrue("and the new one runs on", f.running());
+        } finally {
+            gpu.release.countDown();
+            f.stop();
+            LiteRtRuntime.HUNG.clear();
+        }
+    }
+
+    @Test
+    public void aModelLetGoMidRunIsClosedBeforeTheNextLoad() throws Exception {
+        // Not hung, only at work: letting it go waits for the run, as it always has, so two models aren't at work at once.
+        ScannerFrames frames = new ScannerFrames();
+        Hanging busy = new Hanging(0);
+        NativeFinder f = finder(frames, busy);
+        f.start(() -> {}, null, why -> {});
+        try {
+            put(frames, CardFinderTest.fixture().getJSONArray("frames").getJSONObject(0));
+            assertTrue(busy.hanging.await(5, TimeUnit.SECONDS));
+            Thread ends = new Thread(() -> {
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException e) {
+                    // Ends now.
+                }
+                busy.release.countDown();
+            });
+            ends.start();
+            f.unload();
+            assertEquals("closed by the time it's let go", 0, busy.closed.getCount());
+        } finally {
+            busy.release.countDown();
+        }
+    }
+
+    @Test
+    public void aSlowFindAndAnAppPutToSleepArentTakenForAHungOne() throws Exception {
+        LiteRtRuntime.HUNG.clear();
+        ScannerFrames frames = new ScannerFrames();
+        Hanging gpu = new Hanging(0);
+        NativeFinder f = finder(frames, gpu);
+        f.findLimitMs = 2000;
+        f.start(() -> {}, null, why -> {});
+        try {
+            put(frames, CardFinderTest.fixture().getJSONArray("frames").getJSONObject(0));
+            assertTrue(gpu.hanging.await(5, TimeUnit.SECONDS));
+            assertNull(f.take(0, 100, 8));
+            // Nobody asks for longer than the limit, as when Android freezes the app mid-find: one look, one step.
+            Thread.sleep(2500);
+            assertNull(f.take(0, 100, 8));
+            assertTrue("it wasn't given up on", f.running());
+            assertNull(f.failure());
+            // And it answers in the end: the card is handed over as ever.
+            gpu.release.countDown();
+            NativeFinder.Snapshot s = f.take(0, 5000, 8);
+            assertNotNull(s);
+            assertEquals(NativeFinder.STATE_CARD, s.state);
+            assertNull(LiteRtRuntime.skip(AcceleratorStatus.GPU, null));
+        } finally {
+            gpu.release.countDown();
+            f.stop();
+        }
+    }
+
+    @Test
+    public void anArtModelIsLetGoWithoutWaitingForAReadThatHangs() throws Exception {
+        NativeFinder f = finder(new ScannerFrames(), new CardFinderTest.FakeDetector());
+        Hanging gpu = new Hanging(0);
+        ArtReader art = new ArtReader() {
+            @Override
+            public float[] embed(byte[] scene, int w, int h, float[] quad, long[] cuts) {
+                gpu.run(new byte[0]);
+                return new float[1];
+            }
+
+            @Override
+            public int rows() {
+                return 1;
+            }
+
+            @Override
+            public int dim() {
+                return 1;
+            }
+
+            @Override
+            public AcceleratorStatus status() {
+                return gpu.status;
+            }
+
+            @Override
+            public void close() {
+                gpu.close();
+            }
+        };
+        f.useArt("art", art);
+        double[] quad = { 100, 100, 400, 100, 400, 520, 100, 520 };
+        f.keepCrop(7, new byte[W * H * 4], 0, W, H, quad);
+        Thread read = new Thread(() -> {
+            try {
+                f.embed(7, quad, null, "art");
+            } catch (Exception e) {
+                // The page gave up on this read long ago.
+            }
+        });
+        read.setDaemon(true);
+        read.start();
+        try {
+            assertTrue(gpu.hanging.await(5, TimeUnit.SECONDS));
+            Thread loader = new Thread(f::unloadArt);
+            loader.setDaemon(true);
+            loader.start();
+            loader.join(3000);
+            assertFalse("the loader got through", loader.isAlive());
+            assertFalse(f.artLoaded());
+            gpu.release.countDown();
+            assertTrue("it's closed once the read ends", gpu.closed.await(5, TimeUnit.SECONDS));
+        } finally {
+            gpu.release.countDown();
+        }
     }
 
     @Test
