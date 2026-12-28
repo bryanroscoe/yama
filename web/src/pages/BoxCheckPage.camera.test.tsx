@@ -44,7 +44,7 @@ beforeEach(async () => {
   root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   client.setQueryData(["containers"], boxes);
-  client.setQueryData(["collection", "box-check"], [row("Shock", "red"), row("Opt", "blue")]);
+  client.setQueryData(["collection", "box-check"], [row("Shock", "red"), row("Opt", "blue"), row("Ponder", "blue")]);
   act(() => root.render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/collection/check/red"]}>
@@ -67,12 +67,31 @@ const reading = (another: boolean, pending: ScanCandidate | null = null) => act(
 it("keeps saying where a card is filed until the next card's answer", async () => {
   await count("Opt");
   expect(over()).toContain("Yama has it in Bulk Blue");
+  // There's nothing below to press over the camera; the page says what to do.
+  expect(over()).not.toContain("below");
   await reading(true);
   await wait(2600);
   expect(over()).toContain("Yama has it in Bulk Blue");
+  // The next card's answer is on its sheet, so the last card's comes down, and stays down once it's counted.
   await reading(false, card("Shock"));
+  expect(over()).toBe("");
+  await count("Shock");
+  await reading(false);
   expect(over()).toContain("Shock");
   expect(over()).not.toContain("Bulk Blue");
+});
+
+it("doesn't go back to an earlier card when the next is skipped or undone", async () => {
+  await count("Opt");
+  await reading(false, card("Shock"));
+  await reading(false);
+  expect(over()).toBe("");
+  await count("Ponder");
+  expect(over()).toContain("Bulk Blue");
+  const shock = card("Shock");
+  await act(async () => void (await got.props!.onAccept!(shock, 1, true)));
+  await act(async () => void (await got.props!.onUndo!(shock)));
+  expect(over()).toBe("");
 });
 
 it("clears a card that's where it belongs once the scanner reads another", async () => {

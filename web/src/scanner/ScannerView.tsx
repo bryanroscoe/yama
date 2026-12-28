@@ -5450,6 +5450,7 @@ function ScannerScreen({
           busy = true;
           try {
             const view = await cutCard(quad);
+            if (ended || !row.finding) return;
             const reads: string[] = [];
             let quality: StripQuality | null = null;
             let sharp = true;

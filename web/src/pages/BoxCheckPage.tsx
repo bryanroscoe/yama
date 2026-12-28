@@ -102,7 +102,7 @@ export function BoxCheckPage() {
     const d = next(draftRef.current);
     if (items.data && !mutedRef.current) {
       const k = d.cards[d.cards.length - 1]!;
-      playVerdict(SOUND[verdictFor(checkBox(id, d.sections, d.cards, items.data, containers.data ?? []).lines.find((l) => l.key === cardKeyOf(k.name))).kind]);
+      playVerdict(SOUND[verdictOf(checkBox(id, d.sections, d.cards, items.data, containers.data ?? []).lines, k).kind]);
     }
   });
 
@@ -131,8 +131,7 @@ export function BoxCheckPage() {
     setDraft(() => next);
     const r = checkBox(id, next.sections, next.cards, items.data!, all);
     const k = next.cards[next.cards.length - 1]!;
-    const v = verdictFor(r.lines.find((l) => l.key === cardKeyOf(k.name)));
-    if (!muted) playVerdict(SOUND[v.kind]);
+    if (!muted) playVerdict(SOUND[verdictOf(r.lines, k).kind]);
   };
   const toggleMute = (on: boolean) => {
     setMuted(on);
@@ -180,8 +179,8 @@ export function BoxCheckPage() {
   };
   /** What a card would be if counted now, before Keep going or Count it puts it in. */
   const previewFor = (name: string, printing?: ReturnType<typeof scannedPrinting>): Verdict => {
-    const next = addCard(draft, name, { at: Number.MAX_SAFE_INTEGER, ...(printing ? { printing } : {}) });
-    return verdictFor(checkBox(id, next.sections, next.cards, items.data!, all).lines.find((l) => l.key === cardKeyOf(name)));
+    const next = addCard(draft, name, { key: "preview", at: Number.MAX_SAFE_INTEGER, ...(printing ? { printing } : {}) });
+    return verdictOf(checkBox(id, next.sections, next.cards, items.data!, all).lines, { key: "preview", name });
   };
 
   return (
@@ -274,7 +273,7 @@ export function BoxCheckPage() {
           {missing.length > 1 && box.name !== MISSING && <Button size="small" disabled={send.isPending} onClick={() => void markMissing(missing)}>Mark all missing</Button>}
         </div>
         {missing.length ? (
-          <Details label={`Show the ${plural(t.missing, "card")} Yama has here that weren't scanned`}>
+          <Details label={`Show the ${plural(t.missing, "card")} Yama has here that ${t.missing === 1 ? "wasn't" : "weren't"} scanned`}>
             <ul className="deck-scan-plain box-check-list">
               {missing.map((l) => (
                 <li key={l.key}>
@@ -339,17 +338,18 @@ export function BoxCheckPage() {
 }
 
 const cardKeyOf = (name: string) => name.split(" // ")[0]!.trim().toLowerCase();
+/** What to say of this scanned copy. */
+const verdictOf = (lines: BoxLine[], card: { key: string; name: string }): Verdict => verdictFor(lines.find((l) => l.key === cardKeyOf(card.name)), card.key);
 
-
-function VerdictCard({ name, v, compact = false, pending = false }: { name: string; v: Verdict; compact?: boolean; pending?: boolean }) {
+/** `todo`: with what to press for it, on the page; over the camera there's nothing below to press. */
+function VerdictCard({ name, v, compact = false, todo = false }: { name: string; v: Verdict; compact?: boolean; todo?: boolean }) {
   return (
     <div className={`deck-check-verdict ${TONE[v.kind]}${compact ? " is-compact" : ""}`} role="status" aria-live="assertive">
       <span className="deck-check-mark" aria-hidden="true">{MARK[v.kind]}</span>
       <span className="deck-check-words">
         <b className="deck-check-title">{v.title}</b>
         <span className="deck-check-name">{name}</span>
-        <span className="deck-check-detail">{v.detail}</span>
-        {pending && <span className="deck-check-detail">Not counted yet.</span>}
+        <span className="deck-check-detail">{todo && v.todo ? `${v.detail} ${v.todo}` : v.detail}</span>
       </span>
     </div>
   );
@@ -357,7 +357,7 @@ function VerdictCard({ name, v, compact = false, pending = false }: { name: stri
 
 function LastVerdict({ draft, lines }: { draft: BoxCheckDraft; lines: BoxLine[] }) {
   const last = [...draft.cards].sort((a, b) => b.at - a.at)[0]!;
-  return <VerdictCard name={last.name} v={verdictFor(lines.find((l) => l.key === cardKeyOf(last.name)))} />;
+  return <VerdictCard name={last.name} v={verdictOf(lines, last)} todo />;
 }
 
 /** Every card scanned, newest first, to fix a misread or remove one scanned twice. */
@@ -369,7 +369,7 @@ function Scanned({ draft, lines, items, setDraft }: { draft: BoxCheckDraft; line
     <Details label={`Scanned cards: ${list.length}. Fix a misread one here`}>
       <ul className="deck-scan-list" aria-label="Scanned cards">
         {list.map((c) => {
-          const v = verdictFor(lines.find((l) => l.key === cardKeyOf(c.name)));
+          const v = verdictOf(lines, c);
           return (
             <li key={c.key}>
               <div className="deck-scan-card">
@@ -474,11 +474,15 @@ function Camera({ box, where, draft, lines, items, preview, muted, onMute, readP
   const counted = [...draft.cards].sort((a, b) => b.at - a.at);
   const recent = counted.map((c) => c.name);
   // The last card counted since the camera opened: its verdict stays over the camera (keepsVerdict).
-  const [openedAt] = useState(() => Date.now());
-  const last = counted[0] && counted[0].at >= openedAt ? counted[0] : null;
+  // Counted, not listed: with it undone, the one before isn't said again.
+  const newest = useRef(Date.now());
+  if (counted[0]) newest.current = Math.max(newest.current, counted[0].at);
+  const last = counted[0]?.at === newest.current ? counted[0] : null;
   const now = useVerdictClock(last?.at ?? 0);
-  // Once the scanner has gone on to another card, a card filed here stays down.
+  // The scanner has gone on to another card since: one filed here comes down. Another's answer has
+  // been given since: any does, and stays down.
   const movedOn = useRef<number | null>(null);
+  const answered = useRef<number | null>(null);
   const settings = (
     <>
       <ReadPrintingsSetting on={readPrintings} onChange={onReadPrintings} where={where} />
@@ -530,12 +534,13 @@ function Camera({ box, where, draft, lines, items, preview, muted, onMute, readP
             acceptLabel="Count it and scan next"
             renderResult={(card) => <VerdictCard name={card.name} v={preview(card.name, readPrintings ? scannedPrinting(card) : undefined)} compact />}
             overlay={(pending, { another }) => {
-              if (another && last) movedOn.current = last.at;
-              const card = pending ?? last;
-              if (!card) return null;
-              const v = pending ? preview(pending.name, readPrintings ? scannedPrinting(pending) : undefined) : verdictFor(lines.find((l) => l.key === cardKeyOf(card.name)));
-              if (!pending && !keepsVerdict(v.kind, last!.at, { another: movedOn.current === last!.at, now })) return null;
-              return <div className="deck-check-overlay"><VerdictCard name={card.name} v={v} pending={!!pending} /></div>;
+              if (!last) return null;
+              if (another) movedOn.current = last.at;
+              // (A card waiting has its own verdict on its sheet. The one just counted may still be it.)
+              if (pending && cardKeyOf(pending.name) !== cardKeyOf(last.name)) answered.current = last.at;
+              if (pending || answered.current === last.at) return null;
+              const v = verdictOf(lines, last);
+              return keepsVerdict(v.kind, last.at, { another: movedOn.current === last.at, now }) ? <div className="deck-check-overlay"><VerdictCard name={last.name} v={v} /></div> : null;
             }}
           />
         </Suspense>

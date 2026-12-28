@@ -83,7 +83,12 @@ export interface BoxLine {
   missingRows: { row: Row; take: number }[];
   /** Newest scan of the card, for newest-first lists. */
   last: number;
+  /** What became of each copy scanned, by its key in the draft: what's said of one copy, among others of its name. */
+  fates: Map<string, Fate>;
 }
+
+/** What one scanned copy turned out to be: here, filed as another printing, filed elsewhere (`from`), or not known. */
+export type Fate = { kind: "ok" | "unknown" } | { kind: "wrong"; wrong: WrongPrinting } | { kind: "elsewhere"; from: string };
 
 export interface BoxResult {
   lines: BoxLine[];
@@ -117,6 +122,10 @@ class Pool {
     return r;
   }
 }
+
+/** A scanned card whose printing was read. */
+type ReadCard = ScannedCard & { printing: ScannedPrinting };
+const isRead = (c: ScannedCard): c is ReadCard => !!c.printing;
 
 /** The same row (and printing to file it as) once, with the copies counted. */
 function addSource(list: Source[], row: Row, from: string, as?: ScannedPrinting): void {
@@ -158,29 +167,37 @@ export function checkBox(boxId: string, sections: boolean, cards: ScannedCard[],
     const mine = new Pool(all.filter(isHere).sort((a, b) => a.qty - b.qty || a.id.localeCompare(b.id)));
     const away = new Pool(all.filter((r) => !isHere(r)).sort(sourceOrder));
     const hereQty = mine.rows.reduce((n, r) => n + r.qty, 0);
-    const read = (s?.cards ?? []).filter((c) => c.printing).map((c) => c.printing!);
-    const byName = (s?.cards ?? []).filter((c) => !c.printing).length;
+    const fates = new Map<string, Fate>();
     let ok = 0;
     // 1. A copy here in the printing read.
-    const unmatched: ScannedPrinting[] = [];
-    for (const p of read) {
-      if (mine.take((r) => r.scryfall_id === p.scryfall_id)) ok += 1;
-      else unmatched.push(p);
+    const unmatched: ReadCard[] = [];
+    for (const c of s?.cards ?? []) {
+      if (!isRead(c)) continue;
+      if (mine.take((r) => r.scryfall_id === c.printing.scryfall_id)) {
+        ok += 1;
+        fates.set(c.key, { kind: "ok" });
+      } else unmatched.push(c);
     }
     // 2. A card whose printing wasn't read matches any copy here, as before printings were read.
-    let byNameLeft = byName;
-    while (byNameLeft > 0 && mine.take()) {
-      ok += 1;
-      byNameLeft -= 1;
+    const byNameLeft: ScannedCard[] = [];
+    for (const c of s?.cards ?? []) {
+      if (c.printing) continue;
+      if (mine.take()) {
+        ok += 1;
+        fates.set(c.key, { kind: "ok" });
+      } else byNameLeft.push(c);
     }
     // 3. A printing read that Yama has here only as another printing: that copy is filed wrong.
     const wrong: WrongPrinting[] = [];
-    const extra: ScannedPrinting[] = [];
-    for (const p of unmatched) {
+    const extra: ReadCard[] = [];
+    for (const c of unmatched) {
       // A real copy before a proxy: the scanner can't tell a proxy, and a real card is likelier.
       const row = mine.take((r) => !r.proxy) ?? mine.take();
-      if (row) wrong.push({ scanned: p, row });
-      else extra.push(p);
+      if (row) {
+        const w: WrongPrinting = { scanned: c.printing, row };
+        wrong.push(w);
+        fates.set(c.key, { kind: "wrong", wrong: w });
+      } else extra.push(c);
     }
     // 4. Copies beyond what's here: a copy of the printing read filed elsewhere, for every such
     //    card before anything else takes one (a swap or another card's fallback), else any copy
@@ -188,11 +205,15 @@ export function checkBox(boxId: string, sections: boolean, cards: ScannedCard[],
     const elsewhere: Source[] = [];
     const unknownPrintings: { printing: ScannedPrinting; n: number }[] = [];
     let unknown = 0;
-    const inexact: ScannedPrinting[] = [];
-    for (const p of extra) {
-      const exact = away.take((r) => r.scryfall_id === p.scryfall_id);
-      if (exact) addSource(elsewhere, exact, placeOf(exact));
-      else inexact.push(p);
+    const comesFrom = (c: ScannedCard, r: Row, as?: ScannedPrinting) => {
+      addSource(elsewhere, r, placeOf(r), as);
+      fates.set(c.key, { kind: "elsewhere", from: placeOf(r) });
+    };
+    const inexact: ReadCard[] = [];
+    for (const c of extra) {
+      const exact = away.take((r) => r.scryfall_id === c.printing.scryfall_id);
+      if (exact) comesFrom(c, exact);
+      else inexact.push(c);
     }
     // 3b. A wrong copy here swaps with a copy of the scanned printing still filed elsewhere, when
     //     Yama has one. Only a copy of the same kind swaps: swapping a proxy's record with a real
@@ -201,20 +222,25 @@ export function checkBox(boxId: string, sections: boolean, cards: ScannedCard[],
       const other = away.take((r) => r.scryfall_id === w.scanned.scryfall_id && r.proxy === w.row.proxy);
       if (other) w.swap = { row: other, take: 1, from: placeOf(other) };
     }
-    for (const p of inexact) {
+    for (const c of inexact) {
+      const p = c.printing;
       const any = away.take();
-      if (any) addSource(elsewhere, any, placeOf(any), p);
+      if (any) comesFrom(c, any, p);
       else {
         unknown += 1;
+        fates.set(c.key, { kind: "unknown" });
         const had = unknownPrintings.find((u) => u.printing.scryfall_id === p.scryfall_id);
         if (had) had.n += 1;
         else unknownPrintings.push({ printing: p, n: 1 });
       }
     }
-    for (; byNameLeft > 0; byNameLeft -= 1) {
+    for (const c of byNameLeft) {
       const any = away.take();
-      if (any) addSource(elsewhere, any, placeOf(any));
-      else unknown += 1;
+      if (any) comesFrom(c, any);
+      else {
+        unknown += 1;
+        fates.set(c.key, { kind: "unknown" });
+      }
     }
     // 5. What's left here wasn't seen; the largest rows first.
     const missingRows: { row: Row; take: number }[] = [];
@@ -232,6 +258,7 @@ export function checkBox(boxId: string, sections: boolean, cards: ScannedCard[],
       missing: missingRows.reduce((n, m) => n + m.take, 0),
       missingRows,
       last: s?.last ?? 0,
+      fates,
     });
   }
   lines.sort((a, b) => b.last - a.last || a.name.localeCompare(b.name));
@@ -358,27 +385,33 @@ export function scannedPrintedAs(c: Pick<ScannedCard, "printing">, rows: Row[]):
 
 export type VerdictKind = "ok" | "wrong" | "elsewhere" | "unknown";
 
-/** The verdict for one card just scanned, given the cards already scanned. */
-export function verdictFor(line: BoxLine | undefined): { kind: VerdictKind; title: string; detail: string } {
+/**
+ * The verdict for the cards of one name scanned so far; with `key`, for that one copy of them, so a
+ * copy in the printing filed here isn't told to fix another copy's. `todo`: what to press on the
+ * page, which isn't there to press over the camera.
+ */
+export function verdictFor(line: BoxLine | undefined, key?: string): { kind: VerdictKind; title: string; detail: string; todo?: string } {
   if (!line || line.scanned === 0) return { kind: "unknown", title: "Not in your collection", detail: "Yama has no copy of it." };
-  if (line.unknown > 0) {
+  const fate = key == null ? undefined : line.fates.get(key);
+  if (fate ? fate.kind === "unknown" : line.unknown > 0) {
     return line.here + line.elsewhere.length + line.wrong.length === 0
-      ? { kind: "unknown", title: "Not in your collection", detail: "Yama has no copy of it. Add it here below." }
+      ? { kind: "unknown", title: "Not in your collection", detail: "Yama has no copy of it.", todo: "Add it here below." }
       : { kind: "unknown", title: "More than Yama has", detail: `You scanned ${line.scanned}; Yama knows of ${line.scanned - line.unknown}.` };
   }
-  if (line.wrong.length > 0) {
-    const w = line.wrong[line.wrong.length - 1]!;
+  const w = !fate ? line.wrong.at(-1) : fate.kind === "wrong" ? fate.wrong : undefined;
+  if (w) {
     return {
       kind: "wrong",
       title: "Wrong printing in Yama",
       detail: w.swap
-        ? `It's ${printingShort(w.scanned)}; Yama has ${copyShort(w.row)} here and ${copyShort(w.swap.row)} in ${w.swap.from}. Swap them below.`
-        : `It's ${printingShort(w.scanned)}; Yama has it here as ${copyShort(w.row)}. Fix it below.`,
+        ? `It's ${printingShort(w.scanned)}; Yama has ${copyShort(w.row)} here and ${copyShort(w.swap.row)} in ${w.swap.from}.`
+        : `It's ${printingShort(w.scanned)}; Yama has it here as ${copyShort(w.row)}.`,
+      todo: w.swap ? "Swap them below." : "Fix it below.",
     };
   }
-  if (line.elsewhere.length > 0) {
-    const from = [...new Set(line.elsewhere.map((s) => s.from))].join(", ");
-    return { kind: "elsewhere", title: "Filed elsewhere", detail: `Yama has it in ${from}. Move it here below.` };
+  const from = !fate ? [...new Set(line.elsewhere.map((s) => s.from))].join(", ") : fate.kind === "elsewhere" ? fate.from : "";
+  if (from) {
+    return { kind: "elsewhere", title: "Filed elsewhere", detail: `Yama has it in ${from}.`, todo: "Move it here below." };
   }
   return { kind: "ok", title: "Here", detail: line.here > 1 ? `${line.ok} of ${line.here} seen.` : "Yama has it here." };
 }
