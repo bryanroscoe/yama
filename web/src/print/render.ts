@@ -5,6 +5,10 @@
 import {
   bleedMm,
   calibrationPages,
+  COLOUR_TRIES,
+  colourTestPages,
+  colourTestProject,
+  colourWords,
   changesColour,
   cutRadius,
   cutSlotsFor,
@@ -34,12 +38,14 @@ import {
   type ImageRef,
   type JpegInfo,
   type PrintMode,
+  type PrintCard,
   type PrintProject,
   type PrintSettings,
   type SheetAbout,
   type SplitBackPairing,
   type Upscale,
   type YamaPictureSpec,
+  withColour,
 } from "@yama/core/print";
 import { BUILD_COMMIT } from "../clientBuild";
 import { getCustomCard } from "./customApi";
@@ -736,6 +742,61 @@ export function calibrationPdf(s: PrintSettings, profile?: ProfileWords): Blob {
   const now = new Date();
   rememberSheet(s);
   return new Blob(writePdf(calibrationPages(s, localDay(now), sheetAbout(now, profile)), new Map(), { title: "Calibration sheet", duplex: duplexEdge(s) }) as BlobPart[], { type: "application/pdf" });
+}
+
+/** The colour test's sharpest: its colour is what's judged, and eight pictures at 1200 dpi would take long and weigh much. */
+const COLOUR_TEST_DPI = 600;
+
+/** The settings the sheet prints with: the project's, less its own colour, which each card sets, and no sharper than the test needs. */
+export const colourTestSettings = (s: PrintSettings): PrintSettings => ({
+  ...withColour(s, COLOUR_TRIES[0]!.colour),
+  dpi: Math.min(s.dpi, COLOUR_TEST_DPI) as PrintSettings["dpi"],
+  upscale: s.upscale === "ai" ? "lanczos" : s.upscale,
+});
+
+/** One card at each of the colour test's settings, named on the cards. The picture is got and upscaled once, then coloured for each. */
+export async function colourTestPdf(
+  s: PrintSettings,
+  card: Pick<PrintCard, "name" | "front" | "bleed">,
+  opts: { stock?: string; signal?: AbortSignal; onProgress?: (label: string) => void; profile?: ProfileWords } = {},
+): Promise<Blob> {
+  if (!card.front) throw new Error(`${card.name} has no picture yet.`);
+  const p = colourTestProject(colourTestSettings(s), card, opts.stock);
+  const plain = await prepare(card.front, p.settings, opts);
+  const ready = new Map<string, Ready>();
+  const img = await createImageBitmap(plain.data);
+  const c = canvasOf(img.width, img.height);
+  try {
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    if (!ctx) throw new Error("The browser couldn't change the picture's colour.");
+    for (const { letter, colour } of COLOUR_TRIES) {
+      if (opts.signal?.aborted) throw new DOMException("Stopped", "AbortError");
+      const key = `${plain.key} ${letter}`;
+      if (!changesColour(colour)) {
+        ready.set(letter, { ...plain, key });
+        continue;
+      }
+      opts.onProgress?.(`Coloring ${letter}: ${colourWords(colour)}`);
+      ctx.drawImage(img, 0, 0);
+      const done = await processPicture(
+        { pixels: ctx.getImageData(0, 0, c.width, c.height).data.buffer as ArrayBuffer, width: c.width, height: c.height, cover: false, cardW: s.cardW, cardH: s.cardH, method: "none", target: null, colour },
+        undefined,
+        opts.signal,
+      );
+      ctx.putImageData(new ImageData(new Uint8ClampedArray(done.pixels), done.width, done.height), 0, 0);
+      const data = await toJpeg(c, jpegQuality(s));
+      const info = jpegInfo(new Uint8Array(await data.slice(0, 256 * 1024).arrayBuffer()));
+      if (!info) throw new Error("The browser made a picture the PDF can't hold.");
+      ready.set(letter, { ...plain, key, info, data });
+    }
+  } finally {
+    img.close();
+    release(c);
+  }
+  const now = new Date();
+  const pages = colourTestPages(p, (letter) => ready.get(letter) ?? null, localDay(now), sheetAbout(now, opts.profile));
+  const images = new Map([...ready.values()].map((r) => [r.key, { ...r.info, length: r.data.size, data: r.data }]));
+  return new Blob(writePdf(pages, images, { title: "Colour test sheet" }) as BlobPart[], { type: "application/pdf" });
 }
 
 const fileSafe = (s: string) => s.replace(/[\\/:*?"<>|]+/g, "").trim() || "card";
