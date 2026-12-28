@@ -1112,6 +1112,22 @@ body::before {
   }
 }
 
+/* How far the rail's list fades at its end: only while it scrolls and has more below. */
+@property --rail-fade {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes rail-more {
+  0%,
+  90% {
+    --rail-fade: 36px;
+  }
+  100% {
+    --rail-fade: 0px;
+  }
+}
+
 /* Phones: a 76 px tab bar with five tabs. The active tab is text-colored, the rest dim. */
 .nav {
   position: fixed;
@@ -1154,8 +1170,9 @@ body::before {
 .rail-tip {
   display: none;
 }
-/* Phones: the inner block steps aside, so the five links are the tab bar's grid items. */
-.nav-inner {
+/* Phones: the inner blocks step aside, so the five links are the tab bar's grid items. */
+.nav-inner,
+.nav-list {
   display: contents;
 }
 
@@ -1189,11 +1206,36 @@ body::before {
     height: 100dvh;
     display: flex;
     flex-direction: column;
+    padding: calc(20px + env(safe-area-inset-top)) 0 16px;
+  }
+  .nav .nav-top,
+  .nav .rail-foot {
+    flex: none;
+  }
+  /* The tabs scroll on their own in a short window, between the wordmark and you. While there is
+     more below, the list fades out at its end; a browser without scroll-driven animations, or
+     someone who asked for less motion, gets a rule there instead (the second background scrolls
+     with the list and covers the first at its end). */
+  .nav-list {
+    display: flex;
+    flex-direction: column;
     gap: 2px;
-    padding: calc(20px + env(safe-area-inset-top)) 16px 0;
-    overflow-y: auto;
-    /* Clear of you at the foot, which stays put over the scrolled list (RailPages scrolls to it). */
-    scroll-padding-bottom: 140px;
+    flex: 0 1 auto;
+    min-height: 0;
+    padding: 0 16px;
+    overflow: hidden auto;
+    scrollbar-width: none;
+    /* Clear of the fade (RailPages scrolls the open tab's pages into view). */
+    scroll-padding-bottom: 40px;
+    background:
+      linear-gradient(var(--ground), var(--ground)) bottom / 100% 2px no-repeat local,
+      linear-gradient(var(--line), var(--line)) bottom / 100% 1px no-repeat scroll;
+    mask-image: linear-gradient(to bottom, #000 calc(100% - var(--rail-fade)), transparent);
+    animation: rail-more linear;
+    animation-timeline: scroll(self);
+  }
+  .nav-list::-webkit-scrollbar {
+    display: none;
   }
   .nav a {
     display: flex;
@@ -1239,7 +1281,7 @@ body::before {
     font-size: var(--t-15);
     white-space: nowrap;
   }
-  .nav-inner > a.active:has(+ .nav-pages a.active) {
+  .nav-list > a.active:has(+ .nav-pages a.active) {
     background: none;
   }
   /* The Workshop's tabs, under its name; a rule in the slim rail. */
@@ -1257,7 +1299,7 @@ body::before {
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    margin: 4px 0 12px 14px;
+    margin: 4px 16px 12px 30px;
   }
   /* Not a tab: no pill behind it. */
   .nav a.nav-home {
@@ -1296,14 +1338,9 @@ body::before {
     width: 20px;
     height: 20px;
   }
-  /* You stay at the window's foot while a rail taller than the window scrolls behind. */
   .nav .rail-foot {
     display: grid;
-    margin-top: auto;
-    position: sticky;
-    bottom: 0;
-    padding-bottom: 16px;
-    background: var(--ground);
+    margin: auto 16px 0;
   }
 }
 
@@ -1413,6 +1450,10 @@ body::before {
      classic scrollbar in a short window takes some of that. */
   .shell[data-rail="slim"] .nav-inner {
     align-items: center;
+  }
+  .shell[data-rail="slim"] .nav-list {
+    align-items: center;
+    width: 100%;
     padding-left: 0;
     padding-right: 0;
     overflow-x: hidden;
@@ -1430,7 +1471,7 @@ body::before {
     height: 28px;
     width: auto;
   }
-  .shell[data-rail="slim"] .nav-inner > a {
+  .shell[data-rail="slim"] .nav-list > a {
     justify-content: center;
     width: 48px;
     padding: 0;
@@ -1442,7 +1483,7 @@ body::before {
     border-top: 1px solid var(--line);
   }
   .shell[data-rail="slim"] .nav-heading > span,
-  .shell[data-rail="slim"] .nav-inner > a > span,
+  .shell[data-rail="slim"] .nav-list > a > span,
   .shell[data-rail="slim"] .rail-me-text,
   .shell[data-rail="slim"] .rail-bug > span {
     position: absolute;
@@ -1452,7 +1493,8 @@ body::before {
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  .shell[data-rail="slim"] .rail-foot {
+  .shell[data-rail="slim"] .nav .rail-foot {
+    margin: auto 0 0;
     justify-items: center;
   }
   .shell[data-rail="slim"] .rail-bug {

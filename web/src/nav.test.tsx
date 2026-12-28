@@ -293,6 +293,29 @@ describe("the strip of a tab's pages", () => {
   });
 });
 
+describe("which screen draws what", () => {
+  const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
+  /** What `css` hides inside each `query` block, by selector. */
+  const hidden = (css: string, query: string) =>
+    css.split(/^(?=@media)/m).filter((block) => block.startsWith(`@media (${query}) {`)).flatMap((block) => {
+      const body = block.slice(0, block.search(/^\}/m)).replace(/\/\*[^]*?\*\//g, "");
+      return [...body.slice(body.indexOf("{") + 1).matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => /display: none/.test(m[2]!)).flatMap((m) => m[1]!.split(",").map((s) => s.trim()));
+    });
+
+  it("is one list of pages each: the rail's, or that screen's strip", () => {
+    const css = read("./styles.css");
+    expect(hidden(css, "min-width: 900px")).toEqual(expect.arrayContaining([".tab-sections.for-phone", '.shell[data-rail="full"] > .tab-sections.in-rail']));
+    expect(hidden(css, "max-width: 899px")).toContain(".tab-sections.for-laptop");
+    // A phone's bar is its five tabs and nothing of the rail's.
+    const phone = css.match(/\.nav \.nav-top,([^{]*)\{\s*display: none/)?.[1] ?? "";
+    for (const part of [".nav a.nav-workshop", ".nav .nav-heading", ".nav .nav-pages"]) expect(phone).toContain(part);
+  });
+
+  it("has the Print page's own buttons to its other pages only on a phone", () => {
+    expect(hidden(read("./print/print.css"), "min-width: 900px")).toContain(".button.pp-phone-link");
+  });
+});
+
 describe("the open tab's pages in the full rail", () => {
   it("are the strip's, with the same one marked", () => {
     for (const path of ["/play/table", "/decks", "/lab/p/riders", "/collection/wishlist", "/decks/plans/get/trip", "/print/log", "/lab/runs/abc"]) {

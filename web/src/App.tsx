@@ -226,9 +226,12 @@ export function Shell({ pending = false }: { pending?: boolean }) {
               <SidebarIcon open={!slim} />
             </Button>
           </div>
-          {tabs.map((t) => railTab(t))}
-          {workshop.length > 0 && <p className="nav-heading"><span>Workshop</span></p>}
-          {workshop.map((t) => railTab(t, "nav-workshop"))}
+          {/* In a short window this scrolls between the wordmark and you. */}
+          <div className="nav-list">
+            {tabs.map((t) => railTab(t))}
+            {workshop.length > 0 && <p className="nav-heading"><span>Workshop</span></p>}
+            {workshop.map((t) => railTab(t, "nav-workshop"))}
+          </div>
           {!pending && <RailMe current={here?.id === "you"} slim={slim} />}
         </div>
       </nav>

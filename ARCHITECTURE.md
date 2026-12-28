@@ -4022,7 +4022,7 @@ left and a right side version of this."
   follows another tab's change. Until someone presses the toggle, a workspace page opens slim and
   every other page full; once they press it, their choice holds everywhere, workspaces included.
 - **Workspace pages.** `isWorkspace` in `rail.ts` names them: for now a print project
-  (`/print/<id>`, not `/print/new`, `/print/log` or a shared `/print/s/<token>`).
+  (`/print/<id>`, not `/print/new`, `/print/log`, `/print/custom` or a shared `/print/s/<token>`).
   `.shell[data-workspace]` lifts the column cap (`--content-w`) and narrows the gutter, so the
   page, the strip of the tab's pages and the footer all span the window.
 - **The print builder's three columns.** The builder is a query container
@@ -4057,8 +4057,10 @@ single Workshop tab and the strip on a laptop of the 12 November frame; no addre
 - **Phones keep the Workshop whole.** `WORKSHOP` in `nav.tsx` is the row on the You page and its one
   strip, built from the same tabs' sections. Where the two screens' strips differ both are
   drawn, and the stylesheet hides the other's with `display: none`, so a screen reader meets one.
-- **Short windows.** The rail scrolls behind you at its foot, which stays put, and opening a tab
-  low in the rail scrolls its pages into view.
+- **Short windows.** The tabs scroll in a list of their own (`.nav-list`) between the wordmark and
+  you, so neither ever covers a tab. The list fades at its end while there is more below (a rule
+  where scroll-driven animations or motion are off), and opening a tab low in it scrolls its pages
+  into view.
 
 ### Public store catalog cache (2026-11-11)
 

@@ -75,7 +75,7 @@ async function away() {
 
 const shell = () => host.querySelector<HTMLElement>(".shell")!;
 const toggle = () => host.querySelector<HTMLButtonElement>(".nav-fold")!;
-const tabs = () => [...host.querySelectorAll<HTMLAnchorElement>(".nav-inner > a")];
+const tabs = () => [...host.querySelectorAll<HTMLAnchorElement>(".nav-list > a")];
 const press = (el: HTMLElement) => act(async () => el.click());
 
 describe("the laptop rail", () => {
@@ -243,7 +243,7 @@ describe("which pages are workspaces", () => {
   it("is a print project, not the list, a new one, the log or a shared one", () => {
     expect(isWorkspace("/print/p1")).toBe(true);
     expect(isWorkspace("/print/p1/")).toBe(true);
-    for (const path of ["/print", "/print/new", "/print/log", "/print/s/tok", "/decks", "/", "/decks/print"]) expect(isWorkspace(path)).toBe(false);
+    for (const path of ["/print", "/print/new", "/print/log", "/print/custom", "/print/custom/", "/print/custom/new", "/print/s/tok", "/decks", "/", "/decks/print"]) expect(isWorkspace(path)).toBe(false);
   });
 
   it("decides the rail only while nobody has chosen", () => {
