@@ -18,7 +18,7 @@ files:
   - web/src/components/Rulings.tsx
   - web/src/cardDetail.ts
   - web/src/offline/
-looked: 2026-12-27 42eaad6e0f6a laptop and phone, first screens, production
+looked: 2026-12-27 133f2b23c225 laptop and phone, one card and one search, public card data only
 worked: never
 ---
 

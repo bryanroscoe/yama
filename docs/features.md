@@ -519,7 +519,10 @@ included. Marking changes no setting.
   (since 27 Dec 2026) emptied with its notch and the break in the frame kept, a spot for a real holo
   sticker; a stray light line at a picture's edge (some Scryfall scans have one) no longer
   stretches into the bleed; brightness,
-  contrast, saturation and gamma for a printer that prints dark; the order on the sheets (as added,
+  contrast, saturation and gamma for a printer that prints dark, with a `Colour test sheet` for foil
+  and other paper (since 27 Dec 2026: one card at eight labelled settings, A with no change, up to
+  600 dpi; the one picked by eye goes on the project or in that paper's print profile, and nothing
+  is brightened because a card is foil); the order on the sheets (as added,
   name, type, colour, mana value); a small label on each sheet (project, sheet, side) in the bottom
   or left margin. The sheets show as they'll print, page by page, fronts or backs; tap a card to
   change its picture.
@@ -768,7 +771,8 @@ profiles with their back alignment and calibration log, create/clone or update a
 the back alignment to the log's average when asked (`get_print_profiles`, `save_print_profile`,
 `record_print_calibration`). Since 27 Dec 2026 it reads a profile's cut log too, and adds a cut
 test sheet to it, setting Cut offset to the average of the sheets cut on the profile's mat when
-asked (`record_cut_check`).
+asked (`record_cut_check`). A profile's colour (brightness, contrast, saturation, gamma) shows in
+both print reads when it isn't "no change", and `save_print_profile` sets it (`colour`).
 
 Since 16 Dec 2026 a project marked done offers **Add to collection**: whole sets of its cards as
 proxies, unfiled or in a box, each under the printing it pictures or Yama's reference printing,
