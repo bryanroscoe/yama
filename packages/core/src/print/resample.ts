@@ -146,3 +146,47 @@ export function adjustColour(px: Pixels, c: Colour): void {
     }
   }
 }
+
+/** How far apart (0 to 255, any channel) an edge line and the next must be to be strays, not shading. */
+const STRAY = 16;
+
+/**
+ * Replaces a stray line of pixels at a picture's edge (one or two deep) with the line just inside
+ * it, and says whether it changed anything. Some of Scryfall's scans carry one (TRK #555's top row
+ * is (87,78,77) over a border of (25,16,15)): next to nothing on the card, but stretched into the
+ * bleed it prints a light grey band down two sides of a black card. A line is stray when most of
+ * it differs from the next, and that one agrees with the one after. For a picture with no bleed of
+ * its own. See-through pixels (rounded corners) are left alone.
+ */
+export function mendEdges(px: Pixels): boolean {
+  const { data: d, width: w, height: h } = px;
+  if (w < 16 || h < 16) return false;
+  let changed = false;
+  for (const side of ["top", "bottom", "left", "right"] as const) {
+    const along = side === "top" || side === "bottom" ? w : h;
+    const at = (k: number, i: number) => (side === "top" ? k * w + i : side === "bottom" ? (h - 1 - k) * w + i : side === "left" ? i * w + k : i * w + w - 1 - k) * 4;
+    const apart = (a: number, b: number) => Math.max(Math.abs(d[a]! - d[b]!), Math.abs(d[a + 1]! - d[b + 1]!), Math.abs(d[a + 2]! - d[b + 2]!));
+    // The share of the edge, away from its corners, where line k - 1 is a step away from line k and k is like k + 1.
+    const stray = (k: number) => {
+      let [n, hit] = [0, 0];
+      for (let i = Math.round(along * 0.08); i < along * 0.92; i++) {
+        const [out, on, next] = [at(k - 1, i), at(k, i), at(k + 1, i)];
+        if (d[out + 3]! < 255 || d[on + 3]! < 255 || d[next + 3]! < 255) continue;
+        n++;
+        const step = apart(out, on);
+        if (step >= STRAY && apart(on, next) * 2 <= step) hit++;
+      }
+      return n > 0 && hit / n >= 0.6;
+    };
+    const deep = stray(1) ? 1 : stray(2) ? 2 : 0;
+    if (!deep) continue;
+    changed = true;
+    for (let k = 0; k < deep; k++)
+      for (let i = 0; i < along; i++) {
+        const [to, from] = [at(k, i), at(deep, i)];
+        if (d[to + 3]! < 255 || d[from + 3]! < 255) continue;
+        for (let c = 0; c < 3; c++) d[to + c] = d[from + c]!;
+      }
+  }
+  return changed;
+}

@@ -37,8 +37,8 @@ export interface ProcessJob {
   pixels: ArrayBuffer;
   width: number;
   height: number;
-  /** Paint out a holo stamp if the picture has one. */
-  cover: boolean;
+  /** Paint out a holo stamp if the picture has one; "spot" empties it and keeps its notch. */
+  cover: boolean | "spot";
   /** The card the picture shows (mm), to find its stamp. */
   cardW: number;
   cardH: number;
@@ -52,7 +52,7 @@ export interface ProcessResult {
   pixels: ArrayBuffer;
   width: number;
   height: number;
-  /** A stamp was found and painted out. */
+  /** A stamp was found and painted out or emptied. */
   covered: boolean;
   /** Where the AI ran, when it ran. */
   engine: "webgpu" | "wasm" | null;

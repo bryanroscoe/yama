@@ -210,10 +210,12 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
             "lanczos" => "upscaled (Lanczos)",
             _ => "upscaled (AI below 600 dpi, Lanczos above)",
         },
-        match (s["avoidStamp"].as_bool().unwrap_or(true), s["coverStamp"].as_bool().unwrap_or(false)) {
-            (_, true) => "painted out when printed",
-            (true, false) => "avoided where another picture has none",
-            (false, false) => "left alone",
+        match (s["avoidStamp"].as_bool().unwrap_or(true), &s["coverStamp"]) {
+            // The frame's notch stays, for a real holo sticker.
+            (_, Value::String(v)) if v == "spot" => "emptied when printed, keeping the notch as a spot for a sticker",
+            (_, Value::Bool(true)) => "painted out when printed",
+            (true, _) => "avoided where another picture has none",
+            (false, _) => "left alone",
         }
     );
     let _ = writeln!(out, "{}", sheet_words(s, &cards));
@@ -2398,7 +2400,7 @@ mod tests {
         let doc = json!({"cards": [
             {"id": "a", "name": "Sol Ring", "count": 2, "front": {"src": "mpc", "id": "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE", "source": "MrTeferi", "dpi": 1200, "stamp": true}},
             {"id": "b", "name": "Delver of Secrets", "count": 1, "backName": "Insectile Aberration", "front": {"src": "scryfall", "id": "6ad8011d-3471-4369-9d68-b264cc027487", "set": "isd", "number": "51"}, "back": null}
-        ], "settings": {"dpi": 1200}});
+        ], "settings": {"dpi": 1200, "coverStamp": "spot"}});
         let (doc, copies) = crate::print::clean_doc(&doc).unwrap();
         crate::print::save(&pool, &a, "proj-secret-1", "SECRET blue", &doc, copies, crate::print::Base::New, None).await.unwrap();
 
@@ -2407,6 +2409,7 @@ mod tests {
         let (err, one) = call(&app, &a_key, "get_print_projects", json!({"project": "secret blue"})).await;
         assert!(!err, "{one}");
         assert!(one.contains("1 best (1200 dpi)") && one.contains("1 low") && one.contains("has a holo stamp"), "{one}");
+        assert!(one.contains("holo stamps emptied when printed, keeping the notch as a spot for a sticker"), "{one}");
         assert!(one.contains("No picture yet: Insectile Aberration"), "{one}");
         assert!(one.contains("Low resolution (upscaled when printed): Delver of Secrets (300 dpi)"), "{one}");
         assert!(one.contains("a double-faced card's back face prints behind its front"), "{one}");

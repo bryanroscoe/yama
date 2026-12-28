@@ -43,7 +43,7 @@ export function Archived() {
                 <span className="plans-list-main">
                   <b>{n.title}</b>
                   <span className="small dim">
-                    {n.copied_by ? `Copied from ${n.copied_by}'s shared plan, ` : ""}saved {fmtDate(n.updated_at)}, {n.decks === 1 ? "1 deck" : `${n.decks} decks`}
+                    {n.copied_by ? `Copied from ${n.copied_by}'s shared plan, saved ` : "Saved "}{fmtDate(n.updated_at)}, {n.decks === 1 ? "1 deck" : `${n.decks} decks`}
                   </span>
                 </span>
               </Link>

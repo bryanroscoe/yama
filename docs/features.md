@@ -177,6 +177,12 @@ window size, the build and the browser. No screenshot is taken. Admins read, res
 reports in Admin, Bug reports. Reports are limited to 20 per account a day and go with the
 account when it is deleted.
 
+### The design page
+
+Admin, Design (`/admin/design`) draws the colors, type, spacing, corners and every general component with
+the app's own code. A new component is added there with the feature that needs it, and it is where a
+change to a shared one is checked ([qc/README.md](qc/README.md)).
+
 ### What's new
 
 A page listing what has shipped, in plain sentences, with a notice on each device about what shipped since its first visit, until the page is opened (Account settings links to it too).
@@ -507,7 +513,10 @@ included. Marking changes no setting.
   clear-sleeve default alongside two-sided only);
   resolution 300,
   600, 800 or 1200 dpi (1200 by default); pictures below it upscaled with AI (Real-ESRGAN, for those
-  under 600 dpi), Lanczos, bicubic or not at all; holo stamps painted out if asked; brightness,
+  under 600 dpi), Lanczos, bicubic or not at all; a holo stamp still on a picture is printed, painted out, or
+  (since 27 Dec 2026) emptied with its notch and the break in the frame kept, a spot for a real holo
+  sticker; a stray light line at a picture's edge (some Scryfall scans have one) no longer
+  stretches into the bleed; brightness,
   contrast, saturation and gamma for a printer that prints dark; the order on the sheets (as added,
   name, type, colour, mana value); a small label on each sheet (project, sheet, side) in the bottom
   or left margin. The sheets show as they'll print, page by page, fronts or backs; tap a card to
@@ -666,11 +675,11 @@ included. Marking changes no setting.
   `All`, `Regular backs`, and `Two-sided` sheet range buttons when separated) and an inline **How
   to print double-faced cards** guide. MPC Autofill's images go in as they
   are when nothing needs doing, clipped to the bleed; other pictures are redrawn: upscaled, colour
-  changed, stamp painted out, bleed made. The dialog says beforehand how many pictures will be
+  changed, stamp painted out or emptied, bleed made. The dialog says beforehand how many pictures will be
   upscaled and how, and the PDF's rough size, and stops a print that would put a registration mark
   on a card or needs an upload this browser doesn't have; the PDF asks the print dialog for actual
   size. A redrawn picture is saved as JPEG at 100 (since 7 Dec 2026), or at 92 for a smaller file
-  (Layout, Pictures). A card printed many times is stored once. Each PDF goes in the print log (`/print/log`)
+  (Layout, Quality). A card printed many times is stored once. Each PDF goes in the print log (`/print/log`)
   with what it printed and the profile it used, and afterwards a note and "came out well" or
   "needs a reprint", and each cut tried on it with the machine's settings and whether it went
   through (since 8 Dec 2026). More files: every card's picture (and its back) with its bleed as a ZIP, a

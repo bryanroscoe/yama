@@ -15,6 +15,8 @@ On each page it takes:
 - **Presses:** menus, sheets, dialogs, tabs and disclosures it opened, one screenshot each, then puts the page back (Escape, a second press or a reload).
 - **Marked copies** (`-marked`) of any screen with findings, the findings outlined and numbered.
 
+This is the looking half of checking a page. The whole method, and what is known about each page, is in [qc/README.md](qc/README.md). After a run, `npm run qc -- findings --run DIR` lists its findings by page, less the ones already judged to be fine, with a fault on three or more pages said once.
+
 ## Running it
 
 ```sh

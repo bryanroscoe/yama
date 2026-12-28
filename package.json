@@ -8,6 +8,7 @@
     "test": "vitest run",
     "typecheck": "tsc -p packages/core && tsc -p web",
     "polish": "npm run polish -w web --",
+    "qc": "node web/scripts/qc/qc.mjs",
     "local": "scripts/dev-local.sh"
   },
   "devDependencies": {

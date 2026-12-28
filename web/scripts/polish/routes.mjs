@@ -85,16 +85,23 @@ export function patternFor(pathname, matchers) {
     .join("/");
 }
 
-// Public pages the server renders itself (server/src/public_precons.rs, sharing.rs) and static
+// Public pages the server renders itself (server/src/public_precons.rs, public_commanders.rs, sharing.rs) and static
 // files in web/public. Listed so their static pages (methodology) aren't sampled as if they were
 // one more deck, and seeded so a run always reaches them.
 export const SERVER_ROUTES = [
   "/precons",
   "/precons/methodology",
   "/precons/:slug",
+  "/commanders",
   "/u/:handle",
   "/u/:handle/collection",
+  "/u/:handle/wants",
+  "/u/:handle/report",
   "/d/:token",
+  "/d/:token/report",
+  "/print/s/:token/report",
+  "/r/:token",
+  "/r/:token/:deck",
   "/about/",
   "/privacy/",
   "/tos/",

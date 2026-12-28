@@ -271,6 +271,7 @@ describe("redrawing a picture", () => {
     expect(coversStamp({ src: "mpc", id: "s".repeat(25), stamp: false }, on)).toBe(false);
     expect(coversStamp({ src: "yama", id: "magic-back", picked: true }, on)).toBe(false);
     expect(coversStamp({ src: "scryfall", id: "x" }, { coverStamp: false })).toBe(false);
+    expect(coversStamp({ src: "scryfall", id: "x" }, { coverStamp: "spot" })).toBe("spot");
   });
   it("never crops an upload shaped like the card, with or without its own bleed", () => {
     expect(uploadCrop({ width: 630, height: 880 }, magic, 3)).toBeNull();
