@@ -3,6 +3,7 @@ import {
   backCell,
   backEdgeScales,
   CALIBRATION_MISFIT,
+  calibrationFrontGauges,
   calibrationRecord,
   calibrationSummary,
   cleanCalibrationLog,
@@ -496,6 +497,11 @@ describe("paper-edge gauges", () => {
       const b = gauges(back!.ops, g);
       expect(f.length).toBeGreaterThanOrEqual(2);
       expect(f.map((t) => t.text)).toEqual(f.map((_, i) => String(i + 1)));
+      // The reader works out the very gauges the sheet prints, whatever its label says.
+      const made = gauges(calibrationPages(s, "27 Dec 2026", { changedFrom: "A long profile name for a paper", at: "12:34", build: "abcdef1" })[0]!.ops, g);
+      const worked = calibrationFrontGauges(s);
+      expect(worked.map((x) => x.label)).toEqual(f.map((t) => t.text));
+      expect(made.map((t) => [t.text, t.x, t.y])).toEqual(f.map((t) => [t.text, t.x, t.y]));
       expect(b.map((t) => t.text)).toEqual(b.map((_, i) => String.fromCharCode(65 + i)));
       // Clear of the front's label and feed note, and of every card.
       const keep = texts(front!.ops)

@@ -10,6 +10,7 @@ import {
   backEdgeScales,
   backSettingsWords,
   calibrationBase,
+  calibrationFrontGauges,
   CALIBRATION_MISFIT,
   CUT_AGREE_MM,
   CUT_BEND,
@@ -90,13 +91,16 @@ export function CutReader({
 }) {
   const g = grid(s);
   const scales = cutTestScales(s, slots);
-  const gauges = cutTestGauges(s);
+  // The two sheets' scales are the same, but their gauges aren't: the cut test's are lettered, the calibration front's numbered.
+  const [sheet, setSheet] = useState<"cut" | "calibration">("cut");
+  const gaugeSets = { cut: cutTestGauges(s), calibration: calibrationFrontGauges(s) };
+  const gauges = gaugeSets[sheet];
   const backs = onApplyBacks && !g.backProblem ? backEdgeScales(s) : [];
   const base = calibrationBase(s);
   // Readings belong to the sheet they were read off: these cards, this mat, this offset. Any change
   // clears them, so an offset is never worked out from a cut file the sheet wasn't cut with.
   const at = (v: number) => Math.round(v * 1000) / 1000;
-  const layout = [g.pageW, g.pageH, s.cutMat, s.cutShiftX, s.cutShiftY, ...scales.map((k) => `${cutScaleKey(k)}@${at(k.at.x)},${at(k.at.y)}`), ...gauges.map((x) => `${x.label}${x.edge}@${at(x.at.x)},${at(x.at.y)}`), ...(backs.length ? [s.flip, base.backRotate, base.backOffsetX, base.backOffsetY] : [])].join(" ");
+  const layout = [g.pageW, g.pageH, s.cutMat, s.cutShiftX, s.cutShiftY, ...scales.map((k) => `${cutScaleKey(k)}@${at(k.at.x)},${at(k.at.y)}`), ...[...gaugeSets.cut, ...gaugeSets.calibration].map((x) => `${x.label}${x.edge}@${at(x.at.x)},${at(x.at.y)}`), ...(backs.length ? [s.flip, base.backRotate, base.backOffsetX, base.backOffsetY] : [])].join(" ");
   const [typed, setTyped] = useState<{ layout: string; values: Record<string, string> }>({ layout, values: {} });
   const values = typed.layout === layout ? typed.values : {};
   const setValue = (k: string, v: string) => {
@@ -146,7 +150,8 @@ export function CutReader({
   const [moved, setMoved] = useState(false);
 
   const keep = async (next?: CutFit) => {
-    const gaugeMap = Object.fromEntries(gauges.flatMap((x, i) => (typeof gaugeReads[i] === "number" && !Number.isNaN(gaugeReads[i]) ? [[x.label, gaugeReads[i] as number]] : [])));
+    // The log's gauges are the cut test sheet's letters; the calibration front's numbers aren't kept there.
+    const gaugeMap = sheet === "calibration" ? {} : Object.fromEntries(gauges.flatMap((x, i) => (typeof gaugeReads[i] === "number" && !Number.isNaN(gaugeReads[i]) ? [[x.label, gaugeReads[i] as number]] : [])));
     const record = fit && typeof fit !== "string" ? cutTestRecord(s, scales, readings, fit, today(), sheetId, { paper: activePaper, gauges: gaugeMap }) : null;
     setUnlogged(!!record && !!log && !cutRecordFits(record));
     setMoved(false);
@@ -189,10 +194,16 @@ export function CutReader({
   return (
     <Details label="Read the cut test sheet">
       <p className="small dim">
-        One sheet, read twice: the cut test sheet, or the front of the calibration sheet (Backs), which has the same marks and scales. <b>Before cutting</b>, photograph it or read the lettered edge gauges: the printer. <b>After cutting</b>, with the sheet still on the mat, read
+        One sheet, read twice: the cut test sheet, or the front of the calibration sheet (Backs), which has the same marks and scales. <b>Before cutting</b>, photograph it or read the edge gauges: the printer. <b>After cutting</b>, with the sheet still on the mat, read
         every scale by its card's number: the cutter. Type where the line sits on each, like R 0.3 or U 0.5 (0 on the red line, or a signed number: plus is R or D). Leave a box
         empty if you can't read it.
       </p>
+      <Field label="Sheet you printed">
+        <select value={sheet} disabled={saving} onChange={(e) => setSheet(e.target.value as "cut" | "calibration")}>
+          <option value="cut">Cut test sheet</option>
+          <option value="calibration">Calibration sheet, front</option>
+        </select>
+      </Field>
       {gauges.length > 0 && (
         <fieldset className="pp-gauge-card">
           <legend>Before cutting: edge gauges</legend>

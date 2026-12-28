@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { backEdgeScales, cutTestGauges, cutTestScales, DEFAULT_SETTINGS, grid, scmSettings, type CutRecord, type PrintSettings } from "@yama/core/print";
+import { backEdgeScales, calibrationFrontGauges, cutTestGauges, cutTestScales, DEFAULT_SETTINGS, grid, scmSettings, type CutRecord, type PrintSettings } from "@yama/core/print";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -82,6 +82,22 @@ describe("reading the cut test sheet", () => {
     expect(text()).toContain("Not only a shift");
     expect(text()).toContain("turned 0.40° clockwise");
     expect(text()).toContain("sitting crooked on the mat");
+  });
+
+  it("takes the calibration front's numbered gauges when that's the sheet, and keeps the scales already read", async () => {
+    await show(<CutReader settings={s} slots={slots} onApply={() => {}} />);
+    const numbered = calibrationFrontGauges(s);
+    expect(numbered.length).toBeGreaterThan(0);
+    await set(scaleBox(1, "top"), "D 0.5");
+    expect(gaugeBox("1")).toBeNull();
+    const select = [...host.querySelectorAll("select")].find((x) => [...x.options].some((o) => o.value === "calibration"))!;
+    await act(async () => {
+      select.value = "calibration";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    for (const x of numbered) expect(gaugeBox(x.label)).not.toBeNull();
+    for (const x of cutTestGauges(s)) expect(gaugeBox(x.label)).toBeNull();
+    expect(scaleBox(1, "top").value).toBe("D 0.5");
   });
 
   it("reads the gauges as where the printer put the page, and warns of a scaled print", async () => {

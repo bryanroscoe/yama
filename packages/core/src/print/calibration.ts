@@ -39,7 +39,7 @@ import {
   type CutTestScale,
   type SheetAbout,
 } from "./sheet";
-import { PAPER_GAP, paperGaugeOps, paperGauges } from "./paperGauges";
+import { PAPER_GAP, paperGaugeBox, paperGaugeOps, paperGauges, type PaperGauge } from "./paperGauges";
 import { fitBackPage, type CalibrationFix, type CalibrationRecord } from "./shared/backFit";
 import type { CutReading } from "./shared/cutFit";
 import type { PrintSettings } from "./types";
@@ -351,6 +351,26 @@ function flowOps(g: Grid, items: Flow[], box: Rect, keepOut: Rect[]): PdfOp[] | 
 
 // backSettingsWords is defined in layout.ts and re-exported above.
 
+/** The calibration front's edge scales and numbered paper gauges, placed by the layout alone, so the reader finds them as the sheet prints them. */
+function frontFurniture(s: PrintSettings, g: Grid, scales: ReturnType<typeof calibrationScales>, slots: number[]): { edges: CutTestScale[]; clear: Rect[]; gauges: PaperGauge[] } {
+  // The cut test's scales, but not where the turn-over note or a pointer (on a very small card) prints.
+  const { marks, bands } = cutTestKeepOut(g, s);
+  const pointerBox = ([a, b]: [Pt, Pt]): Rect => grow({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) }, 0.8);
+  const edges = cutTestScales(s).filter((k) => !k.underNote && !scales.some((x) => overlaps(k.box, pointerBox(x.pointer))));
+  const clear = [...marks, ...bands, ...edges.map((k) => k.box)];
+  const { noteBox } = sheetChrome({ v: 1, name: "", cards: [], back: null, settings: s }, [], "front", { sheet: 0, total: 1, mode: "duplex", backPage: 2 });
+  const avoid = [...slots.map((slot) => grow(trimOf(frontCell(g, s, slot), s), 1)), ...(noteBox ? [grow(noteBox, 1)] : []), ...clear];
+  return { edges, clear, gauges: paperGauges(g, "front", avoid) };
+}
+
+/** The calibration sheet's front paper gauges, numbered 1, 2, 3 ... as it prints them (the back's are lettered). */
+export function calibrationFrontGauges(project: PrintSettings): PaperGauge[] {
+  const s = calibrationSheetSettings(project);
+  const g = grid(s);
+  if (g.problem || !g.perPage) return [];
+  return frontFurniture(s, g, calibrationScales(s, g), cardSlots(g, s)).gauges;
+}
+
 /**
  * The calibration sheet's two pages: page 1 for the first pass (the front), page 2 for the other
  * side, turned by Turn the backs like any back page. Only thin lines, small text, the feed note's
@@ -389,14 +409,10 @@ export function calibrationPages(project: PrintSettings, made?: string, about?: 
   // ---- Page 1, the front: card outlines, the pointers, the words, the feed note and the label.
   // Labelled whatever the cards' sheets do: the back's label is the record of what it was printed with.
   const labelled: PrintSettings = { ...s, pageLabels: true };
-  // The cut test's scales, but not where the turn-over note or a pointer (on a very small card) prints.
-  const { marks: markClear, bands } = cutTestKeepOut(g, s);
-  const pointerBox = ([a, b]: [Pt, Pt]): Rect => grow({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) }, 0.8);
-  const frontEdges: CutTestScale[] = cutTestScales(s).filter((k) => !k.underNote && !scales.some((x) => overlaps(k.box, pointerBox(x.pointer))));
+  const { edges: frontEdges, clear: frontClear, gauges: frontGauges } = frontFurniture(s, g, scales, slots);
   const backEdges = backEdgeScales(project);
-  const chrome = sheetChrome({ v: 1, name: `Calibration sheet (${kind})`, cards: [], back: null, settings: labelled }, [], "front", { sheet: 0, total: 1, mode: "duplex", backPage: 2, made, about, exclude: frontEdges.map((k) => k.box) });
+  const chrome = sheetChrome({ v: 1, name: `Calibration sheet (${kind})`, cards: [], back: null, settings: labelled }, [], "front", { sheet: 0, total: 1, mode: "duplex", backPage: 2, made, about, exclude: [...frontEdges.map((k) => k.box), ...frontGauges.map((x) => paperGaugeBox(g, x))] });
   const front: PdfOp[] = [];
-  const frontClear = [...markClear, ...bands, ...frontEdges.map((k) => k.box)];
   for (const slot of slots) front.push(...outline(trimOf(frontCell(g, s, slot), s), GREY, frontClear));
   front.push(...markOps(g, s), ...edgeScaleOps(g, frontEdges));
   // Each front's number (the cut test's: its slot's), in the first corner clear of the scales and marks.
@@ -441,8 +457,7 @@ export function calibrationPages(project: PrintSettings, made?: string, about?: 
   if (unsaid.length && spareSlot !== undefined) {
     front.push(...(flowOps(g, unsaid, inner(trimOf(frontCell(g, s, spareSlot), s)), [...frontClear, ...keepOutOn(spareSlot, "front")]) ?? []));
   }
-  const frontAvoid = [...slots.map((slot) => grow(trimOf(frontCell(g, s, slot), s), 1)), ...chrome.label.map((o) => grow(textBox(g, o as Extract<PdfOp, { op: "text" }>), 1)), ...(chrome.noteBox ? [grow(chrome.noteBox, 1)] : []), ...frontClear];
-  front.push(...paperGaugeOps(g, paperGauges(g, "front", frontAvoid)));
+  front.push(...paperGaugeOps(g, frontGauges));
   front.push(...chrome.label, ...chrome.note);
 
   // ---- Page 2, the back: outlines and scales drawn with every back setting, card numbers, the words, gauges and label.
