@@ -4,7 +4,7 @@ routes:
   - /decks/changes
 files:
   - web/src/advisor/
-looked: 2026-12-27 dd6f208524ff laptop and phone, first screens, production
+looked: 2026-12-28 142fa446f798 local copy with a seeded account, laptop and phone, nothing waiting
 worked: never
 ---
 

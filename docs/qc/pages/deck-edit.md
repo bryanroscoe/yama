@@ -9,8 +9,8 @@ files:
   - web/src/decks/AddCards.tsx
   - web/src/components/SearchPicker.tsx
   - web/src/components/search-picker.css
-looked: 2026-12-28 275aa9f09115 local copy with a seeded account, laptop and phone
-worked: 2026-12-28 275aa9f09115 local copy with a seeded account, laptop and phone
+looked: 2026-12-28 e4fd4175d6d0 local copy with a seeded account, laptop and phone; also a draft whose new commander rules out what was offered
+worked: 2026-12-28 e4fd4175d6d0 local copy with a seeded account, laptop and phone; also a draft whose new commander rules out what was offered
 ---
 
 The list as text, with a card search beside it that adds or removes in one press.

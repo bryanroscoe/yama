@@ -6,7 +6,7 @@ use serde_json::Value;
 /// (id, name, mana cost, mana value, colors, type line, text, size, rating)
 type Seed = (&'static str, &'static str, &'static str, f64, &'static str, &'static str, &'static str, Option<(&'static str, &'static str)>, Option<f64>);
 
-const CARDS: [Seed; 12] = [
+const CARDS: [Seed; 14] = [
     ("lead", "Test Commander", "{G}{W}", 2.0, "GW", "Legendary Creature — Elf", "Whenever you cast a spell, you gain 1 life.", Some(("2", "2")), Some(50.0)),
     ("beast", "Beast Within", "{2}{G}", 3.0, "G", "Instant", "Destroy target permanent. Its controller creates a 3/3 green Beast creature token.", None, Some(85.0)),
     ("gift", "Generous Gift", "{2}{W}", 3.0, "W", "Instant", "Destroy target permanent. Its controller creates a 3/3 green Elephant creature token.", None, Some(78.0)),
@@ -17,6 +17,8 @@ const CARDS: [Seed; 12] = [
     ("mystic", "Elvish Mystic", "{G}", 1.0, "G", "Creature — Elf Druid", "{T}: Add {G}.", Some(("1", "1")), Some(73.0)),
     ("hierarch", "Big Mystic", "{G}", 1.0, "G", "Creature — Elf Druid", "{T}: Add {G}.", Some(("1", "3")), Some(99.0)),
     ("draw", "Plain Draw", "{1}{G}", 2.0, "G", "Sorcery", "Draw two cards.", None, Some(60.0)),
+    ("azorius", "Azorius Signet", "{2}", 2.0, "WU", "Artifact", "{1}, {T}: Add {W}{U}.", None, Some(70.0)),
+    ("boros", "Boros Signet", "{2}", 2.0, "WR", "Artifact", "{1}, {T}: Add {R}{W}.", None, Some(68.0)),
     ("land", "Mana Grove", "", 0.0, "G", "Land", "{T}: Add {G}.", None, Some(60.0)),
     ("forest", "Forest", "", 0.0, "G", "Basic Land — Forest", "({T}: Add {G}.)", None, None),
 ];
@@ -83,9 +85,14 @@ async fn container(pool: &SqlitePool, owner: &str, id: &str, kind: &str) {
     sqlx::query("INSERT INTO containers (id, owner_id, kind, name, created_at) VALUES (?, ?, ?, ?, 'now')").bind(id).bind(owner).bind(kind).bind(id).execute(pool).await.unwrap();
 }
 
+/// A deck of these cards, under the seeded commander.
 async fn deck_of(pool: &SqlitePool, owner: &str, main: &[&str]) -> String {
+    deck_led_by(pool, owner, &["lead"], main).await
+}
+
+async fn deck_led_by(pool: &SqlitePool, owner: &str, lead: &[&str], main: &[&str]) -> String {
     let card = |id: &str, board| DeckCard { oracle_id: id.into(), name: CARDS.iter().find(|c| c.0 == id).unwrap().1.into(), qty: 1, board };
-    let cards = std::iter::once(card("lead", Board::Commander)).chain(main.iter().map(|id| card(id, Board::Main))).collect();
+    let cards = lead.iter().map(|id| card(id, Board::Commander)).chain(main.iter().map(|id| card(id, Board::Main))).collect();
     crate::decks::create_deck_with_cards(pool, owner, "Test deck", None, cards).await.unwrap()
 }
 
@@ -106,19 +113,31 @@ async fn cards_that_do_the_same_job_come_best_first_and_yours_apart() {
     assert!(others.contains(&"gift") && others.contains(&"hydra") && ids(&all["yours"]).is_empty(), "{all}");
     assert!(all["others"][0]["closeness"].as_f64().unwrap() > 0.25 && all["others"][0]["owned"] == 0, "{all}");
 
-    // A proxy, a copy in a deck's box and one in a box a deck is linked to aren't free; one in a binder is.
+    // A proxy isn't free, nor is a copy a deck holds: in its box, a box it is linked to, its
+    // spares, or a section inside one of them, however deep. One in a binder's section is.
     let deck = deck_of(&pool, &me, &["beast"]).await;
-    for (id, kind) in [("deckbox", "deck"), ("linked", "box"), ("binder", "binder")] {
+    for (id, kind, inside) in [
+        ("deckbox", "deck", None),
+        ("linked", "box", None),
+        ("divider", "box", Some("linked")),
+        ("behind it", "box", Some("divider")),
+        ("spares", "box", None),
+        ("binder", "binder", None),
+        ("page", "binder", Some("binder")),
+    ] {
         container(&pool, &me, id, kind).await;
+        sqlx::query("UPDATE containers SET parent_id = ? WHERE id = ?").bind(inside).bind(id).execute(&pool).await.unwrap();
     }
-    sqlx::query("UPDATE decks SET container_id = 'linked' WHERE id = ?").bind(&deck).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE decks SET container_id = 'linked', spares_container_id = 'spares' WHERE id = ?").bind(&deck).execute(&pool).await.unwrap();
     copy(&pool, &me, "gift", true, None).await;
     copy(&pool, &me, "gift", false, Some("deckbox")).await;
-    copy(&pool, &me, "hydra", false, Some("linked")).await;
-    copy(&pool, &me, "pest", false, Some("binder")).await;
+    for held in ["linked", "divider", "behind it", "spares"] {
+        copy(&pool, &me, "hydra", false, Some(held)).await;
+    }
+    copy(&pool, &me, "pest", false, Some("page")).await;
     let (_, mine) = send(&app, Method::GET, "/api/cards/beast/similar", Some(&token), None).await;
     assert_eq!(ids(&mine["yours"]), ["pest"], "{mine}");
-    assert_eq!((mine["yours"][0]["free"].as_i64(), mine["yours"][0]["owned_in"].as_str()), (Some(1), Some("binder")), "{mine}");
+    assert_eq!((mine["yours"][0]["free"].as_i64(), mine["yours"][0]["owned_in"].as_str()), (Some(1), Some("page")), "{mine}");
     let gift = mine["others"].as_array().unwrap().iter().find(|c| c["oracle_id"] == "gift").unwrap();
     assert_eq!((gift["free"].as_i64(), gift["owned"].as_i64()), (Some(0), Some(2)), "{gift}");
 
@@ -128,13 +147,18 @@ async fn cards_that_do_the_same_job_come_best_first_and_yours_apart() {
     assert!(!ids(&fit["others"]).iter().any(|c| ["beast", "hydra"].contains(c)), "one it has and one in blue: {fit}");
 
     // Another account has none of this, and can't read the deck.
-    let (_, other) = user(&pool, "other@example.com").await;
+    let (them, other) = user(&pool, "other@example.com").await;
     let (_, theirs) = send(&app, Method::GET, "/api/cards/beast/similar", Some(&other), None).await;
     assert!(ids(&theirs["yours"]).is_empty() && theirs["others"].as_array().unwrap().iter().all(|c| c["owned"] == 0), "{theirs}");
     for path in [format!("/api/cards/pest/similar?deck={deck}"), format!("/api/decks/{deck}/fits"), "/api/cards/nothing/similar".into()] {
         assert_eq!(send(&app, Method::GET, &path, Some(&other), None).await.0, StatusCode::NOT_FOUND, "{path}");
     }
     assert_eq!(send(&app, Method::GET, "/api/cards/beast/similar", None, None).await.0, StatusCode::UNAUTHORIZED);
+    // Nor is a box of theirs ever named, should a copy of mine point at one.
+    container(&pool, &them, "theirs", "binder").await;
+    copy(&pool, &me, "mystic", false, Some("theirs")).await;
+    let (_, mine) = send(&app, Method::GET, "/api/cards/llanowar/similar", Some(&token), None).await;
+    assert_eq!((ids(&mine["yours"]), mine["yours"][0]["owned_in"].as_str()), (vec!["mystic"], None), "{mine}");
     // A basic land and a banned card have nothing to compare, which isn't an error.
     for id in ["forest", "out"] {
         let (status, none) = send(&app, Method::GET, &format!("/api/cards/{id}/similar"), Some(&token), None).await;
@@ -151,6 +175,9 @@ async fn the_same_card_under_another_name_is_first_and_marked() {
     // The better played 1/3 is close, but it isn't the same card.
     assert_eq!(ids(&r["others"]), ["mystic", "hierarch"], "{r}");
     assert_eq!((r["others"][0]["same"].as_bool(), r["others"][1].get("same")), (Some(true), None), "{r}");
+    // Two signets differ only in the colors of their mana: close, and not the same card.
+    let (_, r) = send(&app, Method::GET, "/api/cards/azorius/similar?limit=1", Some(&token), None).await;
+    assert_eq!((ids(&r["others"]), r["others"][0].get("same")), (vec!["boros"], None), "{r}");
 }
 
 #[tokio::test]
@@ -168,6 +195,15 @@ async fn a_deck_is_offered_cards_like_its_own_in_its_colors() {
     assert!(others.contains(&"mystic") && others.contains(&"pest"), "{r}");
     // Not a blue or banned card, a land, or one the deck has.
     assert!(["hydra", "out", "forest", "land", "beast", "llanowar", "lead"].iter().all(|id| !others.contains(id)), "{r}");
+
+    // With no commander yet its colors are its cards', basic lands among them; and a commander that
+    // is banned still gives the deck its colors.
+    for (lead, main) in [(&[][..], &["gift", "forest"][..]), (&["out"][..], &["gift"][..])] {
+        let deck = deck_led_by(&pool, &me, lead, main).await;
+        let (_, r) = send(&app, Method::GET, &format!("/api/decks/{deck}/fits"), Some(&token), None).await;
+        let others = ids(&r["others"]);
+        assert!(others.contains(&"beast") && !others.contains(&"hydra") && ids(&r["yours"]).is_empty(), "{lead:?} {main:?}: {r}");
+    }
 }
 
 #[tokio::test]

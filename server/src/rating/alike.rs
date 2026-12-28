@@ -92,9 +92,9 @@ fn h(s: &str) -> u64 {
     x.finish()
 }
 
-/// A card's Oracle text as the closeness reads it: its own name as `~`, no reminder text,
-/// lower case, colored mana as `{c}`.
-pub fn norm_text(name: &str, text: &str) -> String {
+/// A card's Oracle text without what differs between two names for one card: its own name as `~`,
+/// no reminder text, lower case.
+pub fn plain_text(name: &str, text: &str) -> String {
     let mut t = text.to_string();
     for face in name.split(" // ") {
         if face.is_empty() {
@@ -119,7 +119,13 @@ pub fn norm_text(name: &str, text: &str) -> String {
             _ => out.push(c),
         }
     }
-    let mut t = out.to_lowercase();
+    out.to_lowercase()
+}
+
+/// A card's Oracle text as the closeness reads it: its [`plain_text`], with colored mana of any
+/// color as `{c}`.
+pub fn norm_text(name: &str, text: &str) -> String {
+    let mut t = plain_text(name, text);
     for a in ['w', 'u', 'b', 'r', 'g'] {
         for b in ['w', 'u', 'b', 'r', 'g', 'p'] {
             t = t.replace(&format!("{{{a}/{b}}}"), "{c}");
@@ -295,6 +301,8 @@ pub mod tests {
             norm_text("Federation Resupply", "Search your library for an Aura card. (Reminder.) Federation Resupply costs {1}{W}{W/U}."),
             "search your library for an aura card.   ~ costs {1}{c}{c}."
         );
+        // Which color the mana is stays in the plain words: it tells one signet from another.
+        assert_eq!(plain_text("Azorius Signet", "{1}, {T}: Add {W}{U}. (Reminder.)").trim(), "{1}, {t}: add {w}{u}.");
         assert_eq!(norm_text("Kellan, the Fae-Blooded // Birthright Boon", "Kellan attacks."), "~ attacks.");
         let f = text_features("X", "Draw a card.", "Instant");
         assert!(f.contains_key(&h("t:draw a card")) && f.contains_key(&h("t:a")));

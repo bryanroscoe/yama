@@ -5,7 +5,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SymbolText } from "../components/ManaSymbols";
-import { Fragment, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 import { api, placeName, type Card, type CollectionItem, type Printing } from "../api";
 import { signInPath, useMe } from "../auth";
@@ -158,6 +158,13 @@ export function CardView({ oracleId, onBack, backLabel, onOpenCard, readOnly = f
   const detail = useQuery({ ...cardDetailQuery(oracleId), enabled: !guest });
   const card = detail.data?.card ?? (guest ? hit : undefined);
   usePageTitle(card?.name);
+  // One card opened from another takes its place in the same page or sheet: it starts at its top,
+  // with focus on Back (below), not where the last one was scrolled to.
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const scroller = root.current?.closest(".card-page, .sheet");
+    if (scroller) scroller.scrollTop = 0;
+  }, []);
   const [flipped, setFlipped] = useState(false);
   // What the last add did, and which printing's row it was tapped in (none: the buttons at the
   // top), so the line shows beside that button.
@@ -218,9 +225,9 @@ export function CardView({ oracleId, onBack, backLabel, onOpenCard, readOnly = f
 
   if (!card) {
     return (
-      <div className="cp">
+      <div className="cp" ref={root}>
         <div className="cp-inner">
-          <Button className="cp-back" onClick={onBack} aria-label={backLabel}>
+          <Button className="cp-back" onClick={onBack} aria-label={backLabel} autoFocus>
             {close ? <CloseIcon /> : <BackIcon />}
             <span className="cp-back-text">{backLabel}</span>
           </Button>
@@ -286,7 +293,7 @@ export function CardView({ oracleId, onBack, backLabel, onOpenCard, readOnly = f
   );
 
   return (
-    <div className="cp">
+    <div className="cp" ref={root}>
       {card.image_art_crop && (
         <div className="cp-hero" aria-hidden="true">
           <CardThumb src={card.image_art_crop} eager />

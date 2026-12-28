@@ -13,10 +13,11 @@ import { CardTile } from "./CardTile";
 const SHOWN = 6;
 
 export function SimilarCards({ oracleId, deckId, onOpen }: { oracleId: string; deckId?: string; onOpen: (oracleId: string) => void }) {
+  // Asked again each time a card opens: your decks and copies change, here or on another device.
   const similar = useQuery({
     queryKey: ["search", "similar", oracleId, deckId ?? null],
     queryFn: ({ signal }) => api<SimilarAnswer>(`/api/cards/${encodeURIComponent(oracleId)}/similar${deckId ? `?deck=${encodeURIComponent(deckId)}` : ""}`, { signal }),
-    staleTime: 60_000,
+    staleTime: 0,
     retry: false,
   });
   // An extra: while it loads, offline, or with nothing close, the page goes without it.
@@ -35,7 +36,7 @@ export function SimilarCardsView({ data, inDeck, onOpen }: { data: SimilarAnswer
           <p>
             Cards that do the same job, by Scryfall's role tags and the rules text, the closest and best rated first. Read both cards before you swap one for the other: close isn't the same.
           </p>
-          <p>The first group has a real copy of yours that isn't in a deck.{inDeck ? " Only cards in this deck's colors that it doesn't have are listed." : ""}</p>
+          <p>The first group has a real copy of yours that isn't in a deck or among its spares.{inDeck ? " Only cards in this deck's colors that it doesn't have are listed." : ""}</p>
         </HelpPopover>
       </div>
       {inDeck && <p className="cp-note">For this deck: its colors, and not in it already.</p>}

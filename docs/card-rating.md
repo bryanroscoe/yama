@@ -192,7 +192,7 @@ each with the cards you have a free copy of first and the rest after them:
 - **What does the same job as this card?** (`GET /api/cards/{id}/similar`.) Every Commander card
   0.25 close or more, ordered by closeness × (0.25 + rating / 100)^(2 × (1 − closeness)): closeness
   finds the cards that do the job, and the rating says which do it well, and says less the closer
-  they are. A card with the same words, cost, type and size under another name (Llanowar Elves and
+  they are. A card with the same words, colors, cost, type and size under another name (Llanowar Elves and
   Elvish Mystic) comes first and is marked. With a deck of yours, only cards in its colors that it
   doesn't have.
 - **What would fit this deck?** (`GET /api/decks/{id}/fits`.) A card's rating, plus 40 points for
@@ -211,8 +211,8 @@ Both read the closeness a little differently from the estimate (`Alike::for_swap
 - **For a card**, closeness is 70% tags and 30% text, and a mana value apart costs e^−0.15. A deck's
   fits keep the even halves and e^−0.2, which found more of what Bryan's plans add.
 
-A **free** copy is a real one, not a proxy, in no deck's box and in no box or binder a deck is
-linked to. It shows on a card's page and sheet, on Edit the list until something is typed, and in
+A **free** copy is a real one, not a proxy, that no deck holds: not in a deck's box, a box or binder
+a deck is linked to, its swappable spares, or a section inside one of those. It shows on a card's page and sheet, on Edit the list until something is typed, and in
 the MCP as `find_similar_cards` (a card, a deck or both).
 
 **Measured** (28 Dec 2026). Two sets of pairs, each split into cards the settings were chosen on and

@@ -207,7 +207,7 @@ Oracle text, Commander legality, Game Changer tag, the card's rating with why (s
 
 Since 21 Nov 2026: the add buttons read "+ Regular", "+ Foil", "+ Proxy", each add can be undone from its status line, and the main button names the printing it adds; that printing is never one that isn't out yet or has no price when another has. "You own" counts real copies and names proxies apart; In your decks groups a deck's lists on one line and shows five decks until asked for all; a printing's price history opens under its row; and Add to wish list sits beside Add a proxy.
 
-Since 28 Dec 2026: **Cards like this one**, under In your decks: up to 12 cards you have a real copy of outside every deck, and 12 others, that do the same job by Scryfall's role tags and the rules text, closest and best rated first ([card-rating.md](card-rating.md), "Cards like this one"). A card with the same words, cost, type and size under another name says so. Tapping one opens it in the page's place, and Back returns. Opened from a deck of yours, it lists only cards in the deck's colors that it doesn't have. Signed in and online only.
+Since 28 Dec 2026: **Cards like this one**, under In your decks: up to 12 cards you have a real copy of that no deck holds, and 12 others, that do the same job by Scryfall's role tags and the rules text, closest and best rated first ([card-rating.md](card-rating.md), "Cards like this one"). A card with the same words, colors, cost, type and size under another name says so. Tapping one opens it in the page's place, and Back returns. Opened from a deck of yours, it lists only cards in the deck's colors that it doesn't have. Signed in and online only.
 
 ### Reserve List and printing history
 

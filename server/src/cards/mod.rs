@@ -291,7 +291,7 @@ pub(crate) async fn with_price_and_ownership(pool: &SqlitePool, owner: &str, car
         "SELECT p.oracle_id, SUM(i.qty), COUNT(DISTINCT IFNULL(i.container_id, '')), MIN(ct.name), MIN(i.container_id IS NULL)
          FROM collection_items i
          JOIN printings p ON p.scryfall_id = i.scryfall_id
-         LEFT JOIN containers ct ON ct.id = i.container_id
+         LEFT JOIN containers ct ON ct.id = i.container_id AND ct.owner_id = i.owner_id
          WHERE i.owner_id = ? AND i.qty > 0 AND p.oracle_id IN ({marks})
          GROUP BY p.oracle_id"
     );

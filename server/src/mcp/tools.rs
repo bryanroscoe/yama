@@ -3345,7 +3345,7 @@ async fn similar_cards(st: &AppState, user: &User, args: &Value) -> AppResult<St
         "deck": deck.map(|d| d.name),
         "yours": rows(&found.yours),
         "others": rows(&found.others),
-        "note": format!("yours have a free copy: a real one outside every deck's box (free counts them). closeness (0 to 1) compares Scryfall's role tags and the rules text, so read both cards before calling one a replacement; same_card is the same words, cost, type and size under another name. most_like names the deck's cards a suggestion is closest to. Lists are by closeness and rating, not by results. price_usd is a market reference dated by price_date, not a store quote; null is unknown, never zero. {RATING_NOTE}"),
+        "note": format!("yours have a free copy: a real one no deck holds, in its box or its swappable spares (free counts them). closeness (0 to 1) compares Scryfall's role tags and the rules text, so read both cards before calling one a replacement; same_card is the same words, colors, cost, type and size under another name. most_like names the deck's cards a suggestion is closest to. Lists are by closeness and rating, not by results. price_usd is a market reference dated by price_date, not a store quote; null is unknown, never zero. {RATING_NOTE}"),
     });
     Ok(out.to_string())
 }

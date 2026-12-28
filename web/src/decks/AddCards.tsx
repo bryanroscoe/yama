@@ -62,13 +62,14 @@ export function AddCards({ deckId, text, onChange, identity, disabled = false, n
     enabled: query.length > 0,
     placeholderData: (prev) => prev,
   });
-  // Cards like the deck's own, by its saved list (server/src/similar.rs). An extra: a failure, or no
-  // connection, leaves the search as it was.
+  // Cards like the deck's own, by its saved list (server/src/similar.rs), asked again each time this
+  // opens: a save, here or on another device, changes them. An extra: a failure, or no connection,
+  // leaves the search as it was.
   const suggested = useQuery({
     queryKey: ["search", "fits", deckId],
     queryFn: ({ signal }) => api<SimilarAnswer>(`/api/decks/${encodeURIComponent(deckId!)}/fits`, { signal }),
     enabled: !!deckId,
-    staleTime: 60_000,
+    staleTime: 0,
     retry: false,
   });
   const hits = ((results.data?.cards ?? []) as Hit[]).slice(0, SHOWN);
@@ -128,7 +129,9 @@ export function AddCards({ deckId, text, onChange, identity, disabled = false, n
           </span>
           <span className="small dim">{c.type_line}</span>
           <span className="small">
-            {offered ? c.like && <span className="dim">Like {c.like.join(" and ")}. </span> : fit.text && <span className={fit.ok ? "dim" : "edit-list-hit-warn"}>{fit.text}. </span>}
+            {offered && c.like && <span className="dim">Like {c.like.join(" and ")}. </span>}
+            {/* An offered card fits the saved list: said only when the one being edited rules it out. */}
+            {fit.text && !(offered && fit.ok) && <span className={fit.ok ? "dim" : "edit-list-hit-warn"}>{fit.text}. </span>}
             {owned && <span className={c.owned ? "edit-list-hit-own" : "dim"}>{owned}.</span>}
           </span>
           {offered && <RatingMark mark={c.rating} rank={c.edhrec_rank} />}

@@ -4,15 +4,15 @@
 //!
 //! - **Alike** is [`crate::rating::alike`]'s closeness, from Scryfall's role tags and the rules
 //!   text, with the tags for what a card does ahead of those for how it does it. A card with the
-//!   same words, cost, type line and size under another name is marked the same card.
+//!   same words, colors, cost, type line and size under another name is marked the same card.
 //! - **Which first:** closeness × (0.25 + rating / 100)^(2 × (1 − closeness)). How close a card is
 //!   finds the ones that do the job; the rating says which of them do it well, and says less the
 //!   closer they are.
 //! - **Fitting a deck:** a card's rating, plus 40 points for each tenfold it is closer to the five
 //!   cards of the deck it is most like. On Bryan's twenty planned decks it put half of what the
 //!   plans added in the first hundred cards of the deck's colors (44% by the rating alone).
-//! - **Yours first:** cards with a real copy outside every deck come apart from the rest, so an
-//!   answer starts with what can go in today.
+//! - **Yours first:** cards with a real copy no deck holds ([`free_copies`]) come apart from the
+//!   rest, so an answer starts with what can go in today.
 //!
 //! The comparison is kept in memory ([`Cache`]): built from the card tables on first use and again
 //! when the ratings are rebuilt. It holds public card data only; decks and copies are read for each
@@ -62,8 +62,8 @@ struct Entry {
     rating: f64,
     /// The same before a rating is held to 0 to 100.
     points: f64,
-    /// The same for two cards with the same words, cost, type line and size. None for a card with
-    /// no words of its own.
+    /// The same for two cards with the same words, colors, cost, type line and size. None for a
+    /// card with no words of its own.
     twin: Option<u64>,
 }
 
@@ -121,10 +121,12 @@ impl Index {
                 .iter()
                 .map(|f| {
                     let (rating, points) = rated.get(&f.oracle_id).copied().unwrap_or_default();
-                    let words = rating::alike::norm_text(&f.name, &f.text);
+                    // Its mana symbols as printed: the closeness reads every color of mana alike,
+                    // and Azorius Signet isn't Boros Signet.
+                    let words = rating::alike::plain_text(&f.name, &f.text);
                     let twin = (!words.trim().is_empty()).then(|| {
                         let mut h = DefaultHasher::new();
-                        (words.split_whitespace().collect::<Vec<_>>(), &f.type_line, printed.get(&f.oracle_id)).hash(&mut h);
+                        (words.split_whitespace().collect::<Vec<_>>(), f.identity, &f.type_line, printed.get(&f.oracle_id)).hash(&mut h);
                         h.finish()
                     });
                     Entry { oracle_id: f.oracle_id.clone(), identity: f.identity, land: f.is_land(), rating, points, twin }
@@ -234,17 +236,17 @@ impl Cache {
     }
 }
 
-/// A card as both answers give it: a search hit, with how many real copies are outside every deck.
+/// A card as both answers give it: a search hit, with how many real copies no deck holds.
 #[derive(Serialize)]
 pub struct Found {
     #[serde(flatten)]
     pub hit: SearchCard,
-    /// Real copies (no proxies) in no deck's box.
+    /// Real copies (no proxies) no deck holds ([`free_copies`]).
     pub free: i64,
     /// How close it is to the card asked about, 0 to 1.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub closeness: Option<f64>,
-    /// The same card under another name: the same words, cost, type line and size.
+    /// The same card under another name: the same words, colors, cost, type line and size.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub same: bool,
     /// For a deck: the cards in it that this one is most like.
@@ -267,15 +269,20 @@ struct Pick {
     like: Vec<usize>,
 }
 
-/// The owner's real copies of each card outside every deck: not in a deck's box, nor in any
-/// container a live deck of theirs is linked to.
+/// The owner's real copies of each card that no deck holds: not in a deck's box, a container a live
+/// deck of theirs is linked to or keeps its swappable spares in, or a section inside one of those.
 async fn free_copies(pool: &SqlitePool, owner: &str) -> AppResult<HashMap<String, i64>> {
     let rows: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT p.oracle_id, SUM(i.qty) FROM collection_items i
+        "WITH RECURSIVE held(id) AS (
+             SELECT id FROM containers WHERE owner_id = ?1 AND kind = 'deck'
+             UNION SELECT container_id FROM decks WHERE owner_id = ?1 AND archived = 0 AND container_id IS NOT NULL
+             UNION SELECT spares_container_id FROM decks WHERE owner_id = ?1 AND archived = 0 AND spares_container_id IS NOT NULL
+             UNION SELECT c.id FROM containers c JOIN held h ON c.parent_id = h.id WHERE c.owner_id = ?1
+         )
+         SELECT p.oracle_id, SUM(i.qty) FROM collection_items i
            JOIN printings p ON p.scryfall_id = i.scryfall_id
-           LEFT JOIN containers c ON c.id = i.container_id AND c.owner_id = i.owner_id
-          WHERE i.owner_id = ?1 AND i.proxy = 0 AND i.qty > 0 AND IFNULL(c.kind, '') <> 'deck'
-            AND NOT EXISTS (SELECT 1 FROM decks d WHERE d.owner_id = ?1 AND d.archived = 0 AND d.container_id = i.container_id)
+          WHERE i.owner_id = ?1 AND i.proxy = 0 AND i.qty > 0
+            AND (i.container_id IS NULL OR i.container_id NOT IN (SELECT id FROM held))
           GROUP BY p.oracle_id",
     )
     .bind(owner)
@@ -324,6 +331,8 @@ async fn answer(pool: &SqlitePool, owner: &str, index: &Index, picks: impl Itera
 /// One of the owner's decks as both answers read it.
 pub struct Deck {
     pub name: String,
+    /// The colors its cards may be: its commanders', or with none those of its main deck.
+    identity: u8,
     cards: Vec<DeckCard>,
 }
 
@@ -338,16 +347,19 @@ async fn deck(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<Deck> {
     .fetch_optional(pool)
     .await?;
     let (name, cards) = row.ok_or(AppError::NotFound("deck"))?;
-    Ok(Deck { name, cards: serde_json::from_str(&cards).map_err(anyhow::Error::from)? })
+    let cards: Vec<DeckCard> = serde_json::from_str(&cards).map_err(anyhow::Error::from)?;
+    let lead = if cards.iter().any(|c| c.board == Board::Commander) { Board::Commander } else { Board::Main };
+    let of: Vec<&str> = cards.iter().filter(|c| c.board == lead).map(|c| c.oracle_id.as_str()).collect();
+    // From the card data, not the index: that leaves out basic lands and banned cards, and a list
+    // of Forests is green.
+    let colors: Vec<String> = sqlx::query_scalar("SELECT color_identity FROM cards WHERE oracle_id IN (SELECT value FROM json_each(?))")
+        .bind(serde_json::to_string(&of).map_err(anyhow::Error::from)?)
+        .fetch_all(pool)
+        .await?;
+    Ok(Deck { name, identity: colors.iter().fold(0, |a, c| a | rating::identity_bits(c)), cards })
 }
 
 impl Deck {
-    /// The colors its cards may be: its commanders', or with none those of its cards.
-    fn identity(&self, index: &Index) -> u8 {
-        let of = |keep: &dyn Fn(&DeckCard) -> bool| self.cards.iter().filter(|c| keep(c)).filter_map(|c| index.at.get(&c.oracle_id)).fold(0, |a, c| a | index.cards[*c].identity);
-        if self.cards.iter().any(|c| c.board == Board::Commander) { of(&|c| c.board == Board::Commander) } else { of(&|c| c.board == Board::Main) }
-    }
-
     /// Its commanders and main deck, as places in the index.
     fn inside(&self, index: &Index) -> Vec<usize> {
         self.cards.iter().filter(|c| c.board != Board::Side).filter_map(|c| index.at.get(&c.oracle_id).copied()).collect()
@@ -367,7 +379,7 @@ pub async fn similar(st: &AppState, owner: &str, oracle_id: &str, deck_id: Optio
     let index = st.similar.get(&st.pool).await?;
     // A banned card, a token or a basic land has no place in the index, so nothing to compare.
     let Some(&i) = index.at.get(oracle_id) else { return Ok((Answer { yours: vec![], others: vec![] }, within)) };
-    let of_deck: Option<(u8, HashSet<usize>)> = within.as_ref().map(|d| (d.identity(&index), d.inside(&index).into_iter().collect()));
+    let of_deck: Option<(u8, HashSet<usize>)> = within.as_ref().map(|d| (d.identity, d.inside(&index).into_iter().collect()));
     let near = {
         let index = index.clone();
         tokio::task::spawn_blocking(move || {
@@ -384,7 +396,7 @@ pub async fn similar(st: &AppState, owner: &str, oracle_id: &str, deck_id: Optio
 pub async fn fits(st: &AppState, owner: &str, deck_id: &str, limit: usize) -> AppResult<(Answer, Deck)> {
     let within = deck(&st.pool, owner, deck_id).await?;
     let index = st.similar.get(&st.pool).await?;
-    let (identity, inside) = (within.identity(&index), within.inside(&index));
+    let (identity, inside) = (within.identity, within.inside(&index));
     let fits = {
         let index = index.clone();
         tokio::task::spawn_blocking(move || index.fits(&inside, &|c| index.cards[c].identity & !identity == 0)).await.map_err(anyhow::Error::from)?

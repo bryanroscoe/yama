@@ -475,11 +475,11 @@ export interface Found extends Card {
   price_date: string | null;
   owned: number;
   owned_in: string | null;
-  /** Real copies in no deck's box. */
+  /** Real copies no deck holds, in its box or its spares. */
   free: number;
   /** How close it is to the card asked about, 0 to 1. */
   closeness?: number;
-  /** The same words, cost, type and size under another name. */
+  /** The same words, colors, cost, type and size under another name. */
   same?: boolean;
   /** For a deck: its cards this one is most like. */
   like?: string[];

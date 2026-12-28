@@ -94,6 +94,18 @@ describe("cards like this one", () => {
     expect(closed).toBe(1);
   });
 
+  it("starts each card at the top of the sheet, with focus on the way back", () => {
+    show();
+    const sheet = document.querySelector<HTMLElement>(".sheet")!;
+    for (const [open, back] of [["Elvish Mystic", "Llanowar Elves"], ["Llanowar Elves", "Close"]] as const) {
+      sheet.scrollTop = 900;
+      press(open);
+      expect(document.querySelector("h1")!.textContent).toBe(open);
+      expect(sheet.scrollTop).toBe(0);
+      expect(document.activeElement!.getAttribute("aria-label")).toBe(back);
+    }
+  });
+
   it("says when the cards are ones for the deck it was opened from", () => {
     show("d1");
     expect(section()!.textContent).toContain("For this deck: its colors, and not in it already.");
