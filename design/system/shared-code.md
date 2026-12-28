@@ -1,7 +1,9 @@
 # Shared code in the app
 
 What the web app has one of, so a page doesn't grow its own. `web/src/conventions.test.ts` fails
-when a page goes round one of these. Add a section here with each new shared piece.
+when a page goes round one of these. Every component is
+listed in [components.md](components.md), the general ones are drawn at Admin, Design; add a section here for one that
+needs explaining.
 
 ## Formatting: `@yama/core` (`packages/core/src/format.ts`)
 
@@ -100,7 +102,7 @@ A pill track for choosing one of two to five views or values of the same thing
 - `compact` is the smaller track for a toolbar (13 px labels). `as="span"` puts it inside a line.
 - Six or more choices, or choices that are different tasks, aren't a segmented control
   (design/tokens.md, rule 8).
-- Navigation between a tab's pages is the frame's strip, not this control
+- Navigation between a tab's pages is the frame's (the laptop rail's list, or the strip), not this control
   (`components/TabSections.tsx`, from the table in `nav.tsx`).
 
 ### Dialog
@@ -362,7 +364,7 @@ There is no `Tabs` component, on purpose. Each thing that looks like tabs is one
 
 | It does this | Use |
 |---|---|
-| Goes to another page of the same tab | A line in the tab's `sections` in `nav.tsx`; the frame draws the strip (`TabSections`). `SubNav` for an area inside a page (the admin area) |
+| Goes to another page of the same tab | A line in the tab's `sections` in `nav.tsx`; the frame lists it under the tab in the laptop rail (`RailPages`) and in the strip elsewhere (`TabSections`). `SubNav` for an area inside a page (the admin area) |
 | Jumps to a section of a long page | `SectionTabs` (links; the section in view is current) |
 | Switches a view or a value in place | `Segmented` (buttons, `aria-pressed`) |
 | Opens one of several things and closes it again | buttons with `aria-expanded` in a named `role="group"` (the import page's "Where your deck is") |

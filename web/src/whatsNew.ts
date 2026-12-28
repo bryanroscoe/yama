@@ -24,6 +24,34 @@ export const NEWS: NewsEntry[] = [
     link: { to: "/cards", label: "Search cards" },
   },
   {
+    id: "2026-12-27-real-printing-prices",
+    date: "2026-12-27",
+    title: "Prices skip copies you can't play",
+    items: [
+      "About 60 old cards showed the price of a gold-bordered or Collectors' Edition copy. City of Traitors said $51.93; it now shows its cheapest playable printing, about $557.",
+    ],
+    link: { to: "/cards", label: "Search cards" },
+  },
+  {
+    id: "2026-12-27-holo-sticker-spot",
+    date: "2026-12-27",
+    title: "Leave a spot for a holo sticker",
+    items: [
+      "Holo stamps still on a picture (Layout, Quality) can now be emptied: the printed oval goes and the frame keeps its notch, so a real holo sticker fits there.",
+      "Some Scryfall pictures printed with a grey band in the bleed along the top or right. That's fixed: make the PDF again to print them clean.",
+    ],
+    link: { to: "/print", label: "Open Print proxies" },
+  },
+  {
+    id: "2026-12-27-sidebar-pages",
+    date: "2026-12-27",
+    title: "More of Yama in the sidebar",
+    items: [
+      "On a laptop, the sidebar lists the pages of the part of Yama you're in, instead of a row above the page. They stay there while you look at a deck.",
+      "Plans, Print and Simulations each have their own place in the sidebar, under Workshop (shown with Advanced on). Custom cards and the print log are under Print, and Mythic Tools is under Playgroup.",
+    ],
+  },
+  {
     id: "2026-12-27-one-calibration-sheet",
     date: "2026-12-27",
     title: "One calibration sheet for the backs and the cutter",

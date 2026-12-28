@@ -2885,12 +2885,12 @@ async fn history_printing(pool: &SqlitePool, args: &Value) -> AppResult<(String,
         let ids = crate::cards::resolve_names(pool, &[name.to_string()]).await?;
         let Some(oid) = ids.values().next() else { return Err(AppError::bad(format!("Yama doesn't know a card called {name:?}"))) };
         if args.get("cheapest").and_then(Value::as_bool).unwrap_or(false) {
-            // As `get_cards` picks it: playable printings only.
+            // As `get_cards` picks it: real paper copies only.
             sqlx::query_as(AssertSqlSafe(format!(
                 "SELECT {COLUMNS} FROM printings p JOIN price_latest ps ON ps.scryfall_id = p.scryfall_id
-                  WHERE p.oracle_id = ? AND ps.usd IS NOT NULL AND IFNULL(p.digital, 0) = 0
-                    AND IFNULL(p.set_type, '') NOT IN ('memorabilia', 'funny', 'token', 'minigame')
-                  ORDER BY ps.usd LIMIT 1"
+                  WHERE p.oracle_id = ? AND ps.usd IS NOT NULL AND IFNULL(p.digital, 0) = 0 AND {}
+                  ORDER BY ps.usd LIMIT 1",
+                crate::cards::search::REAL_CARD_SQL
             )))
             .bind(oid)
             .fetch_optional(pool)
@@ -3342,13 +3342,13 @@ async fn card(pool: &SqlitePool, user: &User, args: &Value) -> AppResult<String>
         .bind(card.default_printing.as_deref().unwrap_or(""))
         .fetch_optional(pool)
         .await?;
-        // Gold-bordered, digital and novelty printings aren't playable in a sanctioned game.
-        let cheapest: Option<(f64, String, String, String)> = sqlx::query_as(
+        // The same copies a deck's cheapest total counts, so the two agree.
+        let cheapest: Option<(f64, String, String, String)> = sqlx::query_as(AssertSqlSafe(format!(
             "SELECT ps.usd, ps.date, p.set_name, p.collector_number FROM printings p JOIN price_latest ps ON ps.scryfall_id = p.scryfall_id
-             WHERE p.oracle_id = ? AND ps.usd IS NOT NULL
-               AND IFNULL(p.digital, 0) = 0 AND IFNULL(p.set_type, '') NOT IN ('memorabilia', 'funny', 'token', 'minigame')
+             WHERE p.oracle_id = ? AND ps.usd IS NOT NULL AND IFNULL(p.digital, 0) = 0 AND {}
              ORDER BY ps.usd LIMIT 1",
-        )
+            crate::cards::search::REAL_CARD_SQL
+        )))
         .bind(oid)
         .fetch_optional(pool)
         .await?;

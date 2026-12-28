@@ -476,7 +476,7 @@ section 4 is the first sketch; the current system is [above](#the-system-at-a-gl
 - **Cards, collection and prices:** [Mana symbols (2026-11-12)](#mana-symbols-2026-11-12), [Release calendar and What's new (2026-10-19)](#release-calendar-and-whats-new-2026-10-19), [A deck's cards in the collection, and Mythic re-imports (2026-10-23)](#a-decks-cards-in-the-collection-and-mythic-re-imports-2026-10-23), [Deck market values (2026-10-27)](#deck-market-values-2026-10-27), [A deck's price two ways (8 December 2026)](#a-decks-price-two-ways-8-december-2026), [Scan this deck (2026-10-29)](#scan-this-deck-2026-10-29), [Mythic Tools bridge (2026-10-31, proposal)](#mythic-tools-bridge-2026-10-31-proposal), [Store trips (2026-11-01)](#store-trips-2026-11-01), [Deleting collection containers (2026-11-02)](#deleting-collection-containers-2026-11-02), [Sell lists for store buylists (2026-11-02)](#sell-lists-for-store-buylists-2026-11-02), [Local buylist offers (2026-11-02)](#local-buylist-offers-2026-11-02), [Price history (2026-11-02)](#price-history-2026-11-02), [New cards' EDHREC rank history (2026-12-06)](#new-cards-edhrec-rank-history-2026-12-06), [A rating for every card (8 December 2026)](#a-rating-for-every-card-8-december-2026), [Recording printed copies in a deck box (2026-11-02)](#recording-printed-copies-in-a-deck-box-2026-11-02), [Sections in boxes, and scanning a box (16 November 2026)](#sections-in-boxes-and-scanning-a-box-16-november-2026).
 - **Decks, plans and sharing:** [A meter for the cutter: reading the cut test sheet (27 December 2026)](#a-meter-for-the-cutter-reading-the-cut-test-sheet-27-december-2026), [Recommended choices in the print layout (27 December 2026)](#recommended-choices-in-the-print-layout-27-december-2026), [Same end first by hand, and calibration kept by how a sheet feeds (22 December 2026)](#same-end-first-by-hand-and-calibration-kept-by-how-a-sheet-feeds-22-december-2026), [Front in deck + two-sided in clear sleeve as the default for double-faced prints (18 December 2026)](#front-in-deck--two-sided-in-clear-sleeve-as-the-default-for-double-faced-prints-18-december-2026), [Sheet offset labels, outer-margin back cut guides, and trailing-edge + downward positioning (17 December 2026)](#sheet-offset-labels-outer-margin-back-cut-guides-and-trailing-edge--downward-positioning-17-december-2026), [Selective card reprints in Print proxies (17 December 2026)](#selective-card-reprints-in-print-proxies-17-december-2026), [Finished proxy batches in the collection, and adding to a print project (16 December 2026)](#finished-proxy-batches-in-the-collection-and-adding-to-a-print-project-16-december-2026), [Silhouette Electrostatic Mat, direct .studio3 export and Card Maker alignment (15 December 2026)](#silhouette-electrostatic-mat-direct-studio3-export-and-card-maker-alignment-15-december-2026), [Custom proxy cards (14 December 2026)](#custom-proxy-cards-14-december-2026), [Archidekt links (11 December 2026)](#archidekt-links-11-december-2026), [Print builder workbench and WYSIWYG feed directions (10 December 2026)](#print-builder-workbench-and-wysiwyg-feed-directions-10-december-2026), [The scanned card back (10 December 2026)](#the-scanned-card-back-10-december-2026), [Printing and cutting at home, the second day (8 December 2026)](#printing-and-cutting-at-home-the-second-day-8-december-2026), [What the first cut on a Cameo 5 Alpha taught (7 December 2026)](#what-the-first-cut-on-a-cameo-5-alpha-taught-7-december-2026), [Silhouette Card Maker layouts (7 December 2026)](#silhouette-card-maker-layouts-7-december-2026), [Print proxies: quality, upscaling, holo stamps, profiles and the print log (7 December 2026)](#print-proxies-quality-upscaling-holo-stamps-profiles-and-the-print-log-7-december-2026), [Printing proxies at home (6 December 2026)](#printing-proxies-at-home-6-december-2026), [Swap and sort checklists (4 December 2026)](#swap-and-sort-checklists-4-december-2026), [Where a plan came from (21 November 2026)](#where-a-plan-came-from-21-november-2026), [Plans don't wait for approval (20 November 2026)](#plans-dont-wait-for-approval-20-november-2026), [Swappable spares in the deck box (15 November 2026)](#swappable-spares-in-the-deck-box-15-november-2026), [Brackets, deck stats and exports (2026-10-19)](#brackets-deck-stats-and-exports-2026-10-19), [Deck import (2026-10-22)](#deck-import-2026-10-22), [Sharing and deck configurations (2026-10-28)](#sharing-and-deck-configurations-2026-10-28), [Review, installed decks and the Lab tab (2026-10-28)](#review-installed-decks-and-the-lab-tab-2026-10-28), [Check this deck (2026-11-01)](#check-this-deck-2026-11-01), [Deck configurations and quieter editing (2026-11-03)](#deck-configurations-and-quieter-editing-2026-11-03), [One plan page (2026-11-04)](#one-plan-page-2026-11-04), [Printing with MakePlayingCards (2026-11-05)](#printing-with-makeplayingcards-2026-11-05), [Plans: one plan per deck (2026-11-06)](#plans-one-plan-per-deck-2026-11-06), [Site design pass (2026-11-08)](#site-design-pass-2026-11-08), [Public by default and the navigation (2026-11-12)](#public-by-default-and-the-navigation-2026-11-12), [Check a deck without an account (2026-11-12)](#check-a-deck-without-an-account-2026-11-12).
 - **Assistants:** [Ask Claude, the advisor (2026-10-22)](#ask-claude-the-advisor-2026-10-22), [Yama's tools for Claude (MCP, 2026-10-22)](#yamas-tools-for-claude-mcp-2026-10-22).
-- **Navigation:** [The slim rail and workspace pages (7 December 2026)](#the-slim-rail-and-workspace-pages-7-december-2026), [Navigation frame (2026-11-12)](#navigation-frame-2026-11-12).
+- **Navigation:** [Pages in the rail (27 December 2026)](#pages-in-the-rail-27-december-2026), [The slim rail and workspace pages (7 December 2026)](#the-slim-rail-and-workspace-pages-7-december-2026), [Navigation frame (2026-11-12)](#navigation-frame-2026-11-12).
 
 ### The proposal (17 October 2026)
 
@@ -937,6 +937,22 @@ are fixed in the same change.
   600), as one undo step; images chosen by hand (`picked`) are left alone. "Paint out" (off by
   default) covers any stamp left when the PDF is made, re-finding it on the full picture and
   filling the notch so the frame's edge runs straight.
+- **A spot for a sticker (27 December 2026).** Bryan, printing on foil stock: "I want a spot for the
+  oval sticker still though ... I want the border for it. Want that to be an option too but not to
+  have the oval itself still in there." So `coverStamp` has a third value, `"spot"` (the old `true`
+  and `false` mean what they did): the stamp's own outline is looked for where every real stamp prints
+  (within 0.6 mm of the card's middle, 81 to 83 mm down) at a real one's size (ovals 4.6 to 6.2 mm
+  wide, triangles 5 to 6.8), and only that is filled, from the ring of notch round it. The notch, its
+  border and the break in the frame line stay. With no outline that reads as a stamp's, the picture
+  is left as it is and not counted as emptied. Checked on 38 stamped Scryfall pictures and one MPC
+  Autofill picture, whose stamp it left alone.
+- **Stray edge lines are mended before the bleed is made (27 December 2026).** Some Scryfall scans
+  have an outermost row or column much lighter than the border (TRK #550 to 557, top and right).
+  Stretched into the bleed it printed a grey band round a black card. `mendEdges` (`resample.ts`)
+  replaces one or two such lines with the line inside them: only when most of the edge steps away
+  from its neighbour and that neighbour agrees with the next, so a real border, a gradient or art to
+  the edge stays as it is. Only pictures with no bleed of their own, and up to 3 million pixels (a
+  Scryfall PNG is 0.8 million; a bigger file isn't one of those scans).
 - **Upscaling to the PDF's resolution, 1200 dpi by default.** Below it, a picture is brought up
   (`web/src/print/upscale.worker.ts`, off the page's thread): Lanczos (the standard sharp
   resampler, `resample.ts`), the browser's bicubic, or AI (the default: Real-ESRGAN's
@@ -3344,6 +3360,7 @@ Bryan (2026-11-02) asked for price history that lasts and doesn't fill the disk.
 - **Reading.** `GET /api/printings/{id}/prices` keeps its shape (one point per observed day from the first price, gaps left out) with Cardmarket foil and etched and tickets added, and optional `from`/`to`. The MCP `price_history` tool gives a printing's change points over up to 1,000 days with the low, high and dates, and `card` adds the price 30 days before.
 - **More providers (2026-11-03, migration 0065, `server/src/prices/mtgjson.rs`).** MTGJSON's daily `AllPricesToday` adds Card Kingdom's retail and buylist prices and Mana Pool's lowest listings (series 20 to 28, one feed per provider: `mtgjson:cardkingdom`, `mtgjson:manapool`), mapped to Yama's printings by `cardIdentifiers.csv`; MTGJSON's copies of TCGplayer, Cardmarket and Cardhoarder aren't read, since Scryfall gives those. Each value keeps its provider, kind (retail, buylist, lowest listing), finish and date; providers are never combined into one number, and none is a store quote. A provider missing from a day's file leaves a gap for it; a printing it stops listing gets no price from that day. A card's faces share a Scryfall id: their one value is used, and if they disagree that day has none. The hourly scheduler asks a 113-byte `Meta.json` whether there's a new day; a successful file is read at most once per source day even if a provider is absent, so its gap does not trigger hourly bulk downloads; the first import replays MTGJSON's last 90 days (`AllPrices`, 147 MB compressed, read twice as a stream, about 430 MB at its peak on a debug build) while the feeds have nothing observed. On a copy of production: 88 days, 4,623,383 rows, `price_point` 20.1 MB to 103.3 MB (Card Kingdom about 45 MB, Mana Pool about 39 MB, under the design's 150 MB per provider); a day adds about 47,000 rows, 0.85 MB, 0.31 GB a year. MTGJSON's two files can disagree for the same day on a few printings (7 rows of 47,000 on 2 Nov), so a day comes from whichever file was read first. Interrupted backfill batches remain unpublished, and a replay or first daily import clears those abandoned rows before publishing its own snapshot. `yama-server prices import-mtgjson` and `prices backfill-mtgjson` run them by hand; `GET /api/printings/{id}/price-series` and the MCP `price_history` tool's `source` read each series on its own feed's days.
 - **Deck valuation (AGENTS.md, 2026-11-03 review correction).** The deck page leads with dated Card Kingdom buylist references for real owned copies, matched by printing, finish and near-mint English condition. Each physical copy is counted once across commander/main rows; proxies are excluded and missing prices stay unknown. All priced printings are listed individually, including premium basics and penny offers. The public feed cannot establish which copies are economical to sell, so the API and UI do not sum these references into saleable cash or invent a fixed bulk cutoff. Review ordinary basics, bulk, premium printings, quantity limits and selling costs before a realistic valuation. The market replacement estimate and private live Sell-list offers remain separate.
+- **Real copies only (27 December 2026, issue #344).** A price that stands for a card, rather than for one printing, never comes from a copy no format allows: Scryfall's `memorabilia` sets (World Championship decks, Collectors' Edition, 30th Anniversary Edition, oversized commanders and display cards) and any other gold border (`cards::search::REAL_CARD_SQL`). Search, sort and the shown price had fallen back to the lowest of *any* other printing when the default printing has no dollar price, which it hasn't for about 60 old cards whose default is a Magic Online set: City of Traitors showed $51.93, a World Championship copy, instead of $556.89. Card totals, plan markets and the assistant's deck analysis kept their own lists of such sets, which had missed the oversized Helvault promos, and `get_cards`' cheapest printing left out Unfinity's Commander-legal cards; all of them now read the one rule. Ten oversized Magic Player Rewards promos still pass it, since Scryfall files them as ordinary promos (issue #355). A card with no real copy priced (Mox Emerald) has no price, not its Collectors' Edition one. The default printing's own price still leads when it has one, so a card can be cheaper in another printing.
 - **TCGplayer.** US market prices are TCGplayer's, via Scryfall, so the site notice now carries TCGplayer's required line: "This product uses TCGplayer data but is not endorsed or certified by TCGplayer."
 
 ### New cards' EDHREC rank history (2026-12-06)
@@ -4023,7 +4040,7 @@ left and a right side version of this."
   follows another tab's change. Until someone presses the toggle, a workspace page opens slim and
   every other page full; once they press it, their choice holds everywhere, workspaces included.
 - **Workspace pages.** `isWorkspace` in `rail.ts` names them: for now a print project
-  (`/print/<id>`, not `/print/new`, `/print/log` or a shared `/print/s/<token>`).
+  (`/print/<id>`, not `/print/new`, `/print/log`, `/print/custom` or a shared `/print/s/<token>`).
   `.shell[data-workspace]` lifts the column cap (`--content-w`) and narrows the gutter, so the
   page, the strip of the tab's pages and the footer all span the window.
 - **The print builder's three columns.** The builder is a query container
@@ -4038,6 +4055,30 @@ left and a right side version of this."
   a phone (sheet first) from the cards up to the sheet, as it did before. The
   sticky sheet is sized to fit the window under its bar (`--pp-ratio`, the page's width over its
   height), and the layout column scrolls on its own when taller than the window.
+
+### Pages in the rail (27 December 2026)
+
+Bryan, 27 December 2026, with a picture of the rail: "On desktop I think we can start splitting
+stuff out into more and more sidebar things, especially the printing and stuff like that. There
+are just too many subparts of the site to not do that." The Workshop was one tab whose strip had
+grown to ten entries, with custom cards and the print log not listed at all. This replaces the
+single Workshop tab and the strip on a laptop of the 12 November frame; no address changed.
+
+- **The full rail lists the open tab's pages** under the tab (`RailPages` in
+  `components/TabSections.tsx`), from the same `sections` in `nav.tsx` as the strip. Only the open
+  tab's: every tab's at once would be about 30 rows. They stay on a page the strip leaves out (a deck,
+  a plan's deck), with none marked. The strip remains on phones, beside the slim rail, and on a
+  laptop page whose tab the rail doesn't have (a print project opened with Advanced off).
+- **Workshop is a heading over three tabs** (`WORKSHOP_TABS`): Plans, Print and Simulations. Print
+  gained Custom cards and Print log. Mythic Tools moved under Playgroup, since it brings a
+  playgroup's games over; it still needs Advanced and the server's bridge.
+- **Phones keep the Workshop whole.** `WORKSHOP` in `nav.tsx` is the row on the You page and its one
+  strip, built from the same tabs' sections. Where the two screens' strips differ both are
+  drawn, and the stylesheet hides the other's with `display: none`, so a screen reader meets one.
+- **Short windows.** The tabs scroll in a list of their own (`.nav-list`) between the wordmark and
+  you, so neither ever covers a tab. The list fades at its end while there is more below (a rule
+  where scroll-driven animations or motion are off), and opening a tab low in it scrolls its pages
+  into view.
 
 ### Public store catalog cache (2026-11-11)
 
@@ -5120,3 +5161,25 @@ Bryan, 18 Dec 2026: "When we print duial sided cards we need just the fron of th
 
 - **Default in Print proxies (`dfcBacks: "both"`, `dfcOwnSheet: true`) without shifting saved projects or profiles.** `DEFAULT_SETTINGS` (`packages/core/src/print/types.ts`, used by `newProject`) and MCP creation paths (`make_print_project` when the account has no default profile and `save_print_profile` when not cloning from an existing profile in `server/src/mcp/print.rs`) explicitly initialize new projects and profiles with `dfcBacks: "both"` and `dfcOwnSheet: true`, so each double-faced card prints 1 regular-backed front copy on the regular deck sheets plus 1 true two-sided copy on its own final sheet(s) for a clear sleeve. When reading existing saved settings (`cleanSettings`, `server/src/print.rs` `sheet()` and `list()`, and MCP readers), omitted `dfcBacks` / `dfcOwnSheet` keep their historical fallbacks (`"behind"`, `false`) so existing saved projects and profiles never shift pagination or reprint counts. `add_to_print_project` (`server/src/mcp/print.rs`) allows safe appends on printed `dfcOwnSheet` projects whenever the printed watermark falls strictly within full regular-backed sheets, while still refusing appends that could shift printed partial or dedicated double-faced sheets.
 - **Clearer UI options and Plan → MakePlayingCards support.** `Layout → Backs` puts **Front in deck + two-sided (2 cards)** first alongside **Two-sided only (1 card)** and **Separate faces (2 cards)**, `PrintBuilder` promotes **Front in deck + two-sided (own sheet)** as the primary switch on the split-faces banner, and `CardsPanel` / `SheetPreview` / `ExportDialog` / MCP labels use consistent deck-front + two-sided clear-sleeve wording. `packages/core/src/plan/mpc.ts` (`expandMpcCards`, `MpcDfcMode`, optional `dfcMode` on `mpcOrder`), `packages/core/src/plan/prints.ts` (`printPlan` physical-card `printedCount`, tier, and estimate), `web/src/plan/MpcPrint.tsx`, and `web/src/plan/GetCards.tsx` add the same **Front in deck + two-sided in clear sleeve (2 cards)** default (grouping regular-backed deck copies ahead of two-sided clear-sleeve copies) alongside **Two-sided only (1 card)**, remembered in `localStorage` (`yama.mpc`).
+
+### Checking every page, and a design that keeps up (27 December 2026)
+
+Bryan, 27 Dec 2026: "Design a way and project memory for how to QC the look and working of every
+page, lots of small mistakes over time compound. Also we probably need a consistent design over time
+that will get updated as features are added." The method is [docs/qc/README.md](docs/qc/README.md).
+
+- **The memory is in the repository, one file a page** (`docs/qc/pages`): what the page is for, how to
+  tell it works, what is wrong with it, what looks wrong but is meant, and when it was last looked at
+  and worked. Every agent and tool reads the same notes, and they change in the same commit as the
+  page. `npm test` fails when an address or component belongs to no file.
+- **A check is a fingerprint of the page's own files, not a commit.** `npm run qc -- due` compares it
+  with the code now, so a rebase or squash changes nothing and any edit makes the page due. Checks
+  also go stale after 90 days, since data, browsers and shared pieces move.
+- **Due pages don't fail CI.** Two branches that touch one page would each record a fingerprint the
+  merge makes wrong, turning main red and stopping releases. What is owed stays listed instead.
+- **The design is drawn by the app.** `/admin/design` renders the real components, so it can't fall
+  behind them as a picture or a canvas does. Tests hold the component list, that page and
+  `tokens.json` to the code.
+- **Drift only goes down.** 57 stylesheets hold 715 spacing values, 235 corners and 170 solid colors off the
+  scales. (Washes and shadows, which have an opacity, and spacing in em aren't counted.) Rewriting them at once would risk every page, so each file's count is a ceiling
+  (`design/system/drift.json`) that is lowered as pages are touched.

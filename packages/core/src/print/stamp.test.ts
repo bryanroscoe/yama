@@ -230,6 +230,54 @@ describe("coverStamp", () => {
     expect(lit).toBe(0);
   });
 
+  for (const kind of ["triangle", "oval"] as const)
+    for (const [w, bleed] of [[745, 0], [1088, 3]] as const) {
+      it(`empties a ${kind} and keeps its notch, for a sticker (${w} px)`, () => {
+        const p = draw({ w, bleed, stamp: kind });
+        const spot = draw({ w, bleed, stamp: kind, stampless: true });
+        const before = p.px.slice();
+        const st = findStamp(p.px, p.w, p.h)!;
+        expect(coverStamp(p.px, p.w, p.h, st, { notch: false })).toBe(true);
+        // Just as drawn with the notch and nothing in it: no stamp left, no frame smeared in, the notch's ends sharp.
+        expect(meanDiff(p, spot, 24, 77, 39, 86)).toBeLessThan(0.5);
+        let worst = 0;
+        for (let i = 0; i < p.px.length; i++) worst = Math.max(worst, Math.abs(p.px[i]! - spot.px[i]!));
+        expect(worst).toBeLessThan(kind === "oval" ? 30 : 60);
+        expect(findStamp(p.px, p.w, p.h)).toBeNull();
+        // Nothing outside the notch moves.
+        expect(meanDiff(p, { ...p, px: before }, 0, 0, 63, 79)).toBe(0);
+      });
+    }
+
+  it("empties a stamp whose light arch findStamp took in, without touching the arch", () => {
+    const p = draw({ w: 745, stamp: "oval" });
+    const st = findStamp(p.px, p.w, p.h)!;
+    const spot = draw({ w: 745, stamp: "oval", stampless: true });
+    coverStamp(p.px, p.w, p.h, { ...st, cy: st.cy - 0.004, rx: st.rx * 1.35, ry: st.ry * 1.35 }, { notch: false });
+    expect(meanDiff(p, spot, 24, 77, 39, 86)).toBeLessThan(0.5);
+  });
+
+  it("empties the whole stamp when findStamp enclosed only part of it", () => {
+    for (const stamp of ["oval", "triangle"] as const) {
+      const p = draw({ w: 745, stamp });
+      const st = findStamp(p.px, p.w, p.h)!;
+      const spot = draw({ w: 745, stamp, stampless: true });
+      expect(coverStamp(p.px, p.w, p.h, { ...st, cx: st.cx + 0.006, rx: st.rx * 0.6, ry: st.ry * 0.6 }, { notch: false })).toBe(true);
+      expect(meanDiff(p, spot, 24, 77, 39, 86)).toBeLessThan(0.5);
+    }
+  });
+
+  it("leaves the picture alone, and says so, where it can't make out a stamp's outline", () => {
+    const p = draw({ w: 745, stamp: "oval" });
+    const st = findStamp(p.px, p.w, p.h)!;
+    for (const stamp of ["oval", "triangle"] as const) {
+      const none = draw({ w: 745, stamp, stampless: true });
+      const copy = none.px.slice();
+      expect(coverStamp(none.px, none.w, none.h, { ...st, kind: stamp }, { notch: false })).toBe(false);
+      expect(meanDiff(none, { ...none, px: copy }, 0, 0, 63, 88)).toBe(0);
+    }
+  });
+
   it("does nothing with an empty ellipse", () => {
     const p = draw({ w: 272, bleed: 3, stamp: "triangle" });
     const copy = p.px.slice();

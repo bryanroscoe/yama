@@ -37,10 +37,13 @@ laptop has them in a left rail under the wordmark, which goes home, with you at 
 has a top bar (wordmark, search, you) and five tabs along the bottom, with Scan in Cards' place
 (since 22 Nov 2026: `/scan` opens the collection's scanner at once; card search is the top bar's
 magnifier). A tab with more than
-one page lists them in a strip above the page. You (your avatar) opens your public profile,
+one page lists them under it in the laptop's rail while you are in that tab (since 27 Dec 2026; a
+deck's page keeps them too), and in a strip above the page on a phone or beside the slim rail. You (your avatar) opens your public profile,
 Sharing settings, Settings, connecting an assistant, What's new, help and the admin area.
-Workshop holds plans, getting the cards, swap sheets, checklists, simulations, datasets and Mythic Tools: a
-rail tab on a laptop, a row on the You page on a phone. It shows with Advanced on (You,
+Workshop is a heading in the laptop's rail with three tabs of its own (since 27 Dec 2026): Plans
+(all plans, Get the cards, Swap cards, Checklists), Print (projects, custom cards, the print log)
+and Simulations (Lab runs, Try a change, Compare decks, datasets); Mythic Tools is under Playgroup
+there. On a phone Workshop is a row on the You page, with all of those pages in one strip. It shows with Advanced on (You,
 Settings): on by itself for admins, power users and an account that already has a plan, a lab
 run, a Mythic link or a wish, off for everyone else until they turn it on. It hides navigation
 only; the pages still open by link. Every older address still opens its page
@@ -174,6 +177,12 @@ window size, the build and the browser. No screenshot is taken. Admins read, res
 reports in Admin, Bug reports. Reports are limited to 20 per account a day and go with the
 account when it is deleted.
 
+### The design page
+
+Admin, Design (`/admin/design`) draws the colors, type, spacing, corners and every general component with
+the app's own code. A new component is added there with the feature that needs it, and it is where a
+change to a shared one is checked ([qc/README.md](qc/README.md)).
+
 ### What's new
 
 A page listing what has shipped, in plain sentences, with a notice on each device about what shipped since its first visit, until the page is opened (Account settings links to it too).
@@ -188,7 +197,7 @@ Scryfall bulk import: ~36.5k cards, ~116k printings, daily prices kept by date, 
 
 ### Card search
 
-Subset of Scryfall syntax (`t:` `o:` `c:` `id<=` `mv` `pow` `f:` `kw:` `is:commander` `is:gamechanger`, `-`, `or`, parentheses; `set:` `a:` `year` `usd<` `is:reserved` and more `is:` values such as `is:partner` and `is:mdfc`; a card with no price never matches a price comparison). The search box suggests card names as you type, and picking one opens the card. Sorts by name, popularity, rating, mana value, color, price or first release. Works offline from a 5 MB card bundle kept on the device, which has no printings or prices: there, searches by set, artist, year and price say they need a connection. The bundle carries the Reserve List since 8 Dec 2026, so `is:reserved` works offline too once a device has the new copy (one saved before is checked again at once).
+Subset of Scryfall syntax (`t:` `o:` `c:` `id<=` `mv` `pow` `f:` `kw:` `is:commander` `is:gamechanger`, `-`, `or`, parentheses; `set:` `a:` `year` `usd<` `is:reserved` and more `is:` values such as `is:partner` and `is:mdfc`; a card with no price never matches a price comparison). The search box suggests card names as you type, and picking one opens the card. Sorts by name, popularity, rating, mana value, color, price or first release. Works offline from a 5 MB card bundle kept on the device, which has no printings or prices: there, searches by set, artist, year and price say they need a connection. A card's price is its default printing's market price; when that printing has none (a set not out yet, or one only on Magic Online), it's the lowest among the card's other real printings, never a gold-bordered or other memorabilia copy no format allows (since 27 Dec 2026; City of Traitors had shown $51.93 for a World Championship copy instead of $556.89). The bundle carries the Reserve List since 8 Dec 2026, so `is:reserved` works offline too once a device has the new copy (one saved before is checked again at once).
 
 Since 21 Nov 2026: no results offers "Did you mean" names and the search syntax; a query the server can't read is explained in a sentence; signed-out typing suggests names (from the public search, after three letters); the sort stays on screen on a phone; and Next opens the new page at its top.
 
@@ -241,7 +250,7 @@ Since 8 Dec 2026 a deck's singles have two totals wherever Yama prices a deck, e
 
 | Where | At its printings | At the cheapest printings |
 |---|---|---|
-| Your deck's page (Value tile, Stats tab, the Cards tab's Table view per card), the Decks list tiles, MCP `get_deck`, `get_deck_analysis` and `compare_decks` for a saved deck | Your real copies one by one, each at its own printing and finish (the deck's box first; a copy counts once in the deck), then the printing the imported list named for the rest | Each card's cheapest eligible nonfoil paper printing |
+| Your deck's page (Value tile, Stats tab, the Cards tab's Table view per card), the Decks list tiles, MCP `get_deck`, `get_deck_analysis` and `compare_decks` for a saved deck | Your real copies one by one, each at its own printing and finish (the deck's box first; a copy counts once in the deck), then the printing the imported list named for the rest | Each card's cheapest eligible nonfoil paper printing (no gold-bordered or other memorabilia copy) |
 | A shared deck's page (`/d/...`) | The printing the list names, else the owner's real copies when their collection is shared (as the page shows them) | The same |
 | Precons: the Lab's Precons table and page, the public `/precons` page, MCP `get_precon`, the shopping list's sealed products | The box's printings: each card's English printing in the precon's own set with the lowest collector number, in its usual finish (a foil-only face commander as foil) | The same, beside the sealed deck's market price |
 | Check a deck (`/check`) and a pasted list in the MCP tools | None: a pasted list is read by name, so it has no printings of its own, and says so | The same |
@@ -506,7 +515,10 @@ included. Marking changes no setting.
   clear-sleeve default alongside two-sided only);
   resolution 300,
   600, 800 or 1200 dpi (1200 by default); pictures below it upscaled with AI (Real-ESRGAN, for those
-  under 600 dpi), Lanczos, bicubic or not at all; holo stamps painted out if asked; brightness,
+  under 600 dpi), Lanczos, bicubic or not at all; a holo stamp still on a picture is printed, painted out, or
+  (since 27 Dec 2026) emptied with its notch and the break in the frame kept, a spot for a real holo
+  sticker; a stray light line at a picture's edge (some Scryfall scans have one) no longer
+  stretches into the bleed; brightness,
   contrast, saturation and gamma for a printer that prints dark; the order on the sheets (as added,
   name, type, colour, mana value); a small label on each sheet (project, sheet, side) in the bottom
   or left margin. The sheets show as they'll print, page by page, fronts or backs; tap a card to
@@ -665,11 +677,11 @@ included. Marking changes no setting.
   `All`, `Regular backs`, and `Two-sided` sheet range buttons when separated) and an inline **How
   to print double-faced cards** guide. MPC Autofill's images go in as they
   are when nothing needs doing, clipped to the bleed; other pictures are redrawn: upscaled, colour
-  changed, stamp painted out, bleed made. The dialog says beforehand how many pictures will be
+  changed, stamp painted out or emptied, bleed made. The dialog says beforehand how many pictures will be
   upscaled and how, and the PDF's rough size, and stops a print that would put a registration mark
   on a card or needs an upload this browser doesn't have; the PDF asks the print dialog for actual
   size. A redrawn picture is saved as JPEG at 100 (since 7 Dec 2026), or at 92 for a smaller file
-  (Layout, Pictures). A card printed many times is stored once. Each PDF goes in the print log (`/print/log`)
+  (Layout, Quality). A card printed many times is stored once. Each PDF goes in the print log (`/print/log`)
   with what it printed and the profile it used, and afterwards a note and "came out well" or
   "needs a reprint", and each cut tried on it with the machine's settings and whether it went
   through (since 8 Dec 2026). More files: every card's picture (and its back) with its bleed as a ZIP, a
