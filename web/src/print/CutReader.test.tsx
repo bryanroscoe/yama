@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CutReader } from "./CutReader";
-import { rememberSheet } from "./sheetMade";
+import { rememberCutFile, rememberSheet } from "./sheetMade";
 
 // SCM Letter landscape 4 × 2, cut on the Electrostatic mat with −0.6 down already in its cut file.
 const s: PrintSettings = scmSettings({ ...DEFAULT_SETTINGS, registration: "scm", landscape: true, flip: "hand", cutMat: "electrostatic", cutShiftY: -0.6 });
@@ -185,13 +185,14 @@ describe("reading the cut test sheet", () => {
     const onApplyBacks = vi.fn();
     const onRecord = vi.fn(async (_: CutRecord) => {});
     let ids = 0;
+    const onRemove = vi.fn();
     const printed: PrintSettings = { ...s, flip: "hand-same", backOffsetX: 0.1, backOffsetY: 0, backRotate: 0 };
     rememberSheet(printed);
     // Read against a light first: the project's backs have moved since the sheet was printed.
     const now: PrintSettings = { ...printed, backOffsetX: 0.6 };
     const log = { profile: "Thin glossy", records: [] };
     // One card in the project: a calibration sheet still has every card's scales.
-    const node = (settings: PrintSettings) => <CutReader settings={settings} slots={[0]} onApply={onApply} onApplyBacks={onApplyBacks} log={log} onRecord={onRecord} newId={() => `sheet${++ids}`} />;
+    const node = (settings: PrintSettings) => <CutReader settings={settings} slots={[0]} onApply={onApply} onApplyBacks={onApplyBacks} log={log} onRecord={onRecord} onRemove={onRemove} newId={() => `sheet${++ids}`} />;
     await show(node(now));
     await pickSheet("calibration");
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Printed with: Backs right"]')!.value).toBe("0.1");
@@ -213,10 +214,70 @@ describe("reading the cut test sheet", () => {
     // Logged as one sheet, cut with what it was cut with.
     const records = onRecord.mock.calls.map(([x]) => x);
     expect(new Set(records.map((x) => x.id)).size).toBe(1);
+    expect(onRemove).not.toHaveBeenCalled();
     for (const x of records) expect(x.cutWith).toEqual({ cutShiftX: 0, cutShiftY: -0.6 });
     // The label says otherwise: the sheet's own numbers win.
     await set(host.querySelector<HTMLInputElement>('input[aria-label="Printed with: Backs right"]')!, "0.4");
     expect(text()).toContain("Backs right 0.6 → 0.9 mm");
+  });
+
+  it("keeps what a sheet no browser record names was printed with, however the settings move after", async () => {
+    const onApply = vi.fn();
+    const node = (settings: PrintSettings) => <CutReader settings={settings} slots={slots} onApply={onApply} onApplyBacks={() => {}} />;
+    await show(node(s));
+    await pickSheet("calibration");
+    await readShift([1, 4, 5, 8]);
+    await press("Use these numbers");
+    expect(onApply).toHaveBeenLastCalledWith({ cutShiftX: 0.3, cutShiftY: -0.8 });
+    await show(node({ ...s, cutShiftX: 0.3, cutShiftY: -0.8 }));
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Printed with: Landed down"]')!.value).toBe("-0.6");
+    expect(text()).toContain("This project has these numbers");
+  });
+
+  it("counts one calibration sheet once, however it's read and re-read", async () => {
+    const onRecord = vi.fn(async (_: CutRecord) => {});
+    const onRemove = vi.fn();
+    let ids = 0;
+    rememberSheet(s);
+    await show(<CutReader settings={s} slots={slots} onApply={() => {}} onApplyBacks={() => {}} log={{ profile: "Thin glossy", records: [] }} onRecord={onRecord} onRemove={onRemove} newId={() => `sheet${++ids}`} />);
+    await pickSheet("calibration");
+    await readShift([1]);
+    await press("Use these numbers");
+    await readShift([8]);
+    await press("Use these numbers");
+    const [first, second] = onRecord.mock.calls.map(([x]) => x);
+    expect(Object.keys(second!.readings).length).toBeGreaterThan(Object.keys(first!.readings).length);
+    expect(onRemove.mock.calls).toEqual([[first!.id]]);
+    // Its readings are used: they don't turn into a cut test sheet's, cut with the new offset.
+    await pickSheet("cut");
+    expect(scaleBox(1, "top").value).toBe("");
+    await pickSheet("calibration");
+    await readShift([1, 8]);
+    await press("Only add this sheet to the log");
+    await press("Read another sheet");
+    expect(scaleBox(1, "top").value).toBe("");
+    // Another sheet is another record.
+    expect(onRemove).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts from a sheet made while it's open, and from the cut file downloaded for it", async () => {
+    rememberSheet({ ...s, backOffsetX: 0.1 });
+    await show(<CutReader settings={s} slots={slots} onApply={() => {}} onApplyBacks={() => {}} />);
+    await pickSheet("calibration");
+    const starts = (label: string) => host.querySelector<HTMLInputElement>(`input[aria-label="Printed with: ${label}"]`)!.value;
+    await act(async () => rememberSheet({ ...s, backOffsetX: 0.9 }));
+    expect(starts("Backs right")).toBe("0.9");
+    await act(async () => rememberCutFile({ cutShiftX: 0.3, cutShiftY: -0.8 }));
+    expect([starts("Backs right"), starts("Landed right"), starts("Landed down")]).toEqual(["0.9", "0.3", "-0.8"]);
+    // With readings typed, a newer sheet doesn't change what they were read off.
+    await readShift([1]);
+    await act(async () => rememberSheet({ ...s, backOffsetX: 0.2 }));
+    expect(starts("Backs right")).toBe("0.9");
+    // A blank there holds back this sheet, not the cut test sheet.
+    await set(host.querySelector<HTMLInputElement>('input[aria-label="Printed with: Landed right"]')!, "");
+    expect(text()).toContain("Not a number: Landed right");
+    await pickSheet("cut");
+    expect(text()).toContain("Landed right 0 → 0.3 mm");
   });
 
   it("asks for more fronts before it reads the backs from one card's", async () => {

@@ -5088,9 +5088,12 @@ one, he chose one sheet photographed twice: before cutting (the printer) and aft
   the see-through scales, which read the other way on each edge. The one-page Cut Test Sheet stays
   for sheets without backs.
   The reader works a calibration sheet out from what it was printed and cut with, shown as `Printed
-  with` to check against its label (it starts as the last sheet made in this browser,
-  `sheetMade.ts`), never from the settings now: the light reading has usually moved the back
-  alignment before the same sheet is cut, and adding the edges to that would count it twice. It
+  and cut with` to check against the back's label and the cut file's name (it starts as the last
+  sheet made in this browser, `sheetMade.ts`, else the settings when the sheet was picked, and stays
+  put while the readings are used): the light reading has usually moved the back alignment before the
+  same sheet is cut, and adding the edges to that would count it twice. Reading more of a sheet
+  replaces its record in the cut log, so one sheet counts once. The sheet has its own cut file, since
+  the project's cuts only the places its cards fill. It
   shows every card's scales even when the project fills fewer, and asks for fronts in opposite
   corners before it reads the backs, since a cut's turn worked out from one card is mostly misread.
 - **How other cutters do it.** Silhouette Studio's Print & Cut calibration (Send, right-click the

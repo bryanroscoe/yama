@@ -36,9 +36,10 @@ import {
   type CutTestScale,
   type PrintSettings,
 } from "@yama/core/print";
-import { useRef, useState } from "react";
+import { fmtDateTime } from "@yama/core";
+import { useEffect, useRef, useState } from "react";
 import { ActionBar, Button, Details, Field, StatusPill } from "../components/ui";
-import { lastSheet, madeWith, type SheetMade } from "./sheetMade";
+import { lastSheet, madeWith, onSheetMade, type SheetMade } from "./sheetMade";
 
 const EDGE_WORDS: Record<CutTestScale["edge"], string> = { top: "Top", bottom: "Bottom", left: "Left side", right: "Right side" };
 const MAT_WORDS: Record<CutMat, string> = { sticky: "Standard mat", electrostatic: "Electrostatic mat" };
@@ -69,7 +70,13 @@ const gaugeValue = (text: string): number | null => {
 
 type Sheet = "cut" | "calibration";
 
-/** What a calibration sheet was printed and cut with, as its two labels say it. */
+/** What a calibration sheet is taken to be printed with until told: the last one made in this browser, else the settings now. */
+const startFrom = (project: PrintSettings) => {
+  const last = lastSheet();
+  return { madeAt: last?.at ?? null, started: last?.made ?? madeWith(project) };
+};
+
+/** What a calibration sheet was printed with, as its back's label says, and cut with, as its cut file's name does. */
 const MADE_FIELDS: [keyof SheetMade, string, string][] = [
   ["backRotate", "Turn the backs", "°"],
   ["backOffsetX", "Backs right", "mm"],
@@ -134,10 +141,14 @@ export function CutReader({
   const [sheet, setSheet] = useState<Sheet>("cut");
   // What the calibration sheet was printed with: typed off its label, else the last one made in this browser, else the settings now.
   const [madeText, setMadeText] = useState<Partial<Record<keyof SheetMade, string>>>({});
-  const [remembered, setRemembered] = useState(lastSheet);
-  const started = remembered ?? madeWith(project);
+  // Kept as they were when the sheet was picked: using its readings changes the settings, and must not change what it was printed with.
+  const [{ madeAt, started }, setStarted] = useState(() => startFrom(project));
+  // This calibration sheet's readings have been used or logged: they stay, but only as this sheet's.
+  const [used, setUsed] = useState(false);
+  // Its record in the log, so reading more of it replaces that one: one sheet counts once.
+  const [logged, setLogged] = useState<{ id: string; profile: string } | null>(null);
   const madeOf = (k: keyof SheetMade) => (madeText[k] === undefined ? started[k] : signedNumber(madeText[k]));
-  const badMade = MADE_FIELDS.filter(([k]) => madeOf(k) === null).map(([, label]) => label);
+  const badMade = (sheet === "calibration" ? MADE_FIELDS : []).filter(([k]) => madeOf(k) === null).map(([, label]) => label);
   const made = Object.fromEntries(MADE_FIELDS.map(([k]) => [k, madeOf(k) ?? 0])) as unknown as SheetMade;
   const { s, scales, gauges, layout } = sheetParts(sheet, project, slots, made);
   const g = grid(s);
@@ -192,6 +203,27 @@ export function CutReader({
   latest.current = target;
   const [moved, setMoved] = useState(false);
 
+  /** Starts on a sheet: a calibration sheet from the last one made here, with these readings (none unless they're its own). */
+  const start = (next: Sheet, kept: Record<string, string> = {}) => {
+    const from = startFrom(project);
+    setStarted(from);
+    setMadeText({});
+    setSheet(next);
+    setTyped({ layout: sheetParts(next, project, slots, from.started).layout, values: kept });
+    setSheetId(newId());
+    setUsed(false);
+    setLogged(null);
+    setUnlogged(false);
+    setMoved(false);
+  };
+  // A sheet made while this is open (in Export) is the one to read, unless another's numbers are being typed.
+  const untouched = !used && !Object.keys(madeText).length && !Object.values(values).some((v) => v.trim());
+  const refresh = useRef(() => {});
+  refresh.current = () => {
+    if (untouched) setStarted(startFrom(project));
+  };
+  useEffect(() => onSheetMade(() => refresh.current()), []);
+
   const keep = async (next?: CutFit) => {
     // The log's gauges are the cut test sheet's letters; the calibration front's numbers aren't kept there.
     const gaugeMap = sheet === "calibration" ? {} : Object.fromEntries(gauges.flatMap((x, i) => (typeof gaugeReads[i] === "number" && !Number.isNaN(gaugeReads[i]) ? [[x.label, gaugeReads[i] as number]] : [])));
@@ -207,6 +239,11 @@ export function CutReader({
       } finally {
         setSaving(false);
       }
+      if (sheet === "calibration") {
+        if (logged && logged.id !== sheetId && logged.profile === log.profile) onRemove?.(logged.id);
+        setLogged({ id: sheetId, profile: log.profile });
+        setUsed(true);
+      }
       if (latest.current !== target) {
         setMoved(!!next);
         return;
@@ -217,7 +254,10 @@ export function CutReader({
       if (backFix) onApplyBacks?.(backFix.next);
     }
     // A calibration sheet's readings stay: they give the same settings however often they're used, and its backs may still be to read.
-    if (sheet === "calibration") return;
+    if (sheet === "calibration") {
+      if (next) setUsed(true);
+      return;
+    }
     setTyped({ layout, values: {} });
     setSheetId(newId());
   };
@@ -244,11 +284,8 @@ export function CutReader({
           value={sheet}
           disabled={saving}
           onChange={(e) => {
-            const next = e.target.value as Sheet;
-            setRemembered(lastSheet());
-            setSheet(next);
-            // Both sheets have the same scales on the cards they share: what's typed stays.
-            setTyped({ layout: sheetParts(next, project, slots, made).layout, values });
+            // Both sheets have the same scales on the cards they share: what's typed stays, unless it was already used as this sheet's.
+            start(e.target.value as Sheet, used ? {} : values);
           }}
         >
           <option value="cut">Cut test sheet</option>
@@ -257,10 +294,11 @@ export function CutReader({
       </Field>
       {sheet === "calibration" && (
         <fieldset className="pp-gauge-card">
-          <legend>Printed with</legend>
+          <legend>Printed and cut with</legend>
           <p className="small dim">
-            Check these against the sheet's own labels: the backs' turn and move are on the back (0 if it says raw), where the cut landed is on the front (0 if it isn't there).{" "}
-            {remembered ? "They start as the last calibration sheet made in this browser." : "They start as the settings now."} The new numbers are worked out from these, so it's fine if you've
+            Check these: the backs' turn and move are on the back's label (0 if it says raw), and Landed right and down are in the name of the cut file you cut it with, after R and D
+            (0 if the name has neither).{" "}
+            {madeAt ? `They start as the last calibration sheet made in this browser, ${fmtDateTime(madeAt, { year: false })}.` : "They start as the settings when you picked this sheet."} The new numbers are worked out from these, so it's fine if you've
             already used the reading against the light.
           </p>
           <div className="pp-pair">
@@ -479,6 +517,11 @@ export function CutReader({
             {log && (
               <Button size="small" variant="outline" disabled={saving} onClick={() => void keep()}>
                 Only add this sheet to the log
+              </Button>
+            )}
+            {sheet === "calibration" && used && (
+              <Button size="small" variant="quiet" disabled={saving} onClick={() => start("calibration")}>
+                Read another sheet
               </Button>
             )}
           </ActionBar>

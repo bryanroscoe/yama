@@ -482,7 +482,30 @@ describe("the cut test on the calibration sheet", () => {
       const oneFit = readCutTest(s, one, fronts);
       if (typeof oneFit === "string") throw new Error(oneFit);
       expect(readBackEdges(s, { fit: oneFit, readings: one, scales: fronts }, backReads, backs)).toContain("opposite corners");
+      // A side of one corner's card and the top of the other's: they span the sheet, but a turn would pass for a shift.
+      const pair = [fronts.findIndex((k) => k.slot === 0 && k.reads === "x"), fronts.findIndex((k) => k.slot === g.perPage - 1 && k.edge === "bottom")];
+      const two = frontReads.map((v, i) => (pair.includes(i) ? v : null));
+      const twoFit = readCutTest(s, two, fronts);
+      if (typeof twoFit === "string") throw new Error(twoFit);
+      expect(twoFit.used).toBe(2);
+      expect(twoFit.covers).toBe(true);
+      expect(readBackEdges(s, { fit: twoFit, readings: two, scales: fronts }, backReads, backs)).toContain("turned cut");
     }
+  });
+
+  it("reads the backs of a one-card sheet, whose scales can't tell a turn, once they're all read", () => {
+    const base = settings({ ...DEFAULT_SETTINGS, flip: "hand" });
+    const s = { ...base, skip: Array.from({ length: grid(base).perPage }, (_, i) => i).filter((i) => i !== 4) };
+    const fronts = cutTestScales(s);
+    const backs = backEdgeScales(s);
+    const reads = fronts.map((k) => (k.reads === "x" ? 0.3 : -0.2));
+    const say = (r: (number | null)[]) => {
+      const fit = readCutTest(s, r, fronts);
+      if (typeof fit === "string") throw new Error(fit);
+      return readBackEdges(s, { fit, readings: r, scales: fronts }, backs.map(() => 0.1), backs);
+    };
+    expect(typeof say(reads)).toBe("object");
+    expect(typeof say(reads.map((v, i) => (i === 0 ? null : v)))).toBe("string");
   });
 
   it("always says what both sides were printed with, on small cards and nearly empty sheets too", () => {

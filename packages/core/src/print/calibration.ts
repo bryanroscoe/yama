@@ -452,7 +452,7 @@ export function calibrationPages(project: PrintSettings, made?: string, about?: 
     { text: "Read it from the back side against a window, lamp or flashlight: the instructions are there." },
     { ruler: 50 },
     {
-      text: `Then cut it${s.registration === "none" ? "" : " with this project's cut file"} and read where the cut crosses each card's edge scales, by its number (red is 0, lines 0.5 mm apart; R and D plus, L and U minus).${s.registration === "none" ? "" : " Type them in Yama, Layout -> Cutter -> Read the cut test sheet."}`,
+      text: `Then cut it${s.registration === "none" ? "" : " with its own cut file (Yama, Layout -> Backs)"} and read where the cut crosses each card's edge scales, by its number (red is 0, lines 0.5 mm apart; R and D plus, L and U minus).${s.registration === "none" ? "" : " Type them in Yama, Layout -> Cutter -> Read the cut test sheet."}`,
     },
   ];
   const frontCard = trimOf(frontCell(g, s, frontSlot), s);
@@ -616,6 +616,8 @@ export function readBackEdges(
   const { fit } = front;
   // From one part of the sheet, a tenth of a millimetre misread looks like a turn, and across the page that's most of one.
   if (!fit.covers) return "Read the fronts of cards in opposite corners of the sheet too: the backs are worked out against where the cut landed all over it.";
+  // Two readings in opposite corners still can't tell a turned cut from a turned back page (a sheet with one card never can: all of it read is enough).
+  if (fit.model === "shift" && fit.used < front.scales.length) return "Read more of the fronts' scales too, a card's four sides in two opposite corners: with these, a turned cut would pass for a turned back.";
   const a = (fit.turn * Math.PI) / 180;
   // The fit's shift is the average of the readings, so its turn and stretch run from the middle of the scales read.
   const middle = (reads: "x" | "y"): Pt => {
