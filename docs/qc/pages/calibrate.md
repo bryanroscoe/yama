@@ -11,7 +11,7 @@ files:
   - web/src/print/Fold.tsx
   - web/src/print/print.css
 looked: 2026-12-28 2559f9eab2dd 1440, phone; made-up profiles, every step, a saved reading, a number off the page
-worked: never
+worked: 2026-12-28 2559f9eab2dd local copy: every step, a new empty account, saved numbers in the next sheet and cut file
 ---
 
 Line the backs up with the fronts, and the cuts with the print, for one print profile, with no project open.
