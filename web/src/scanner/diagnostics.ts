@@ -114,6 +114,13 @@ export interface FrameNote {
   locateMs?: number;
   cutMs?: number;
   /**
+   * The card found again in the cut its line is read from (refind.ts): the time that took (ms), and
+   * how far its furthest corner had moved since it was placed, as a share of the card's width
+   * (absent: nothing better was found, and it was read where it was placed).
+   */
+  refindMs?: number;
+  moved?: number;
+  /**
    * What the camera said of the frame the read was cut from (the app's camera since 27 Nov 2026,
    * cameraSource.ts `FrameCapture`): its autofocus state, whether the camera says autofocus was on
    * the collector line (absent where it didn't say which region it used) and whether the line's

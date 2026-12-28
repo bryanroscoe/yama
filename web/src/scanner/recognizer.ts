@@ -15,6 +15,7 @@ import { cardShaped } from "./cardShape";
 import { ART_SURE, artLead, LEAD_MARGIN, leads, PROXY_LEAD_FLOOR, sameCard } from "./fuse";
 import { meanEmbedding, ViewMemory, viewsAgree } from "./views";
 import { cardThumb, frameSharpness } from "./gateFrame";
+import { halfTurn } from "./image";
 import { fromBase64, galleryOf, readGallery, upTo, type Gallery } from "./gallery";
 import { GLOBAL_MPC_FLOOR, GLOBAL_MPC_INDEX, mpcBackOf, mpcMatches, type MpcBackMatch, type MpcMeta, type MpcSet } from "./mpc";
 import { searchMpcGallery, type MpcGallery } from "./mpcGallery";
@@ -187,6 +188,11 @@ export interface Recognizer {
    * 20: the finder looks once, not four ways round).
    */
   matchAt(frame: RgbaImage, handed: Handed, opts?: { turn?: boolean; remote?: RemoteEmbed }): Promise<Recognition>;
+  /**
+   * The card's corners in another picture of it (`frame`: its full-resolution cut), one pass about
+   * where it was, or null when no card is there (refind.ts). The card being tracked is left alone.
+   */
+  refind(frame: RgbaImage, was: Quad): Promise<Quad | null>;
   /** Forget the tracked card (after it was accepted, say). */
   reset(): void;
   /**
@@ -224,9 +230,6 @@ export interface Handed {
 
 /** Pool matches kept per frame. */
 const POOL_TOP = 3;
-
-/** The quad turned half round: its top-left is the far corner. */
-export const halfTurn = (q: Quad): Quad => [q[2], q[3], q[0], q[1]];
 
 /**
  * Which way up the art was read for the card last read (`matchAt` with `turn`): upright when that
@@ -649,7 +652,7 @@ export async function createRecognizer(
     };
   };
   // The second pass: the card's long side fills `refine_fill` of the window.
-  const around = (d: Detection): Window => ({
+  const around = (d: Pick<Detection, "centre" | "short">): Window => ({
     cx: d.centre[0],
     cy: d.centre[1],
     side: Math.max((d.short * constants.card_aspect) / constants.refine_fill, constants.refine_min_side),
@@ -912,6 +915,12 @@ export async function createRecognizer(
     return { fine, inView };
   };
 
+  const refind = async (frame: RgbaImage, was: Quad): Promise<Quad | null> => {
+    const centre: Point = [was.reduce((n, p) => n + p[0], 0) / 4, was.reduce((n, p) => n + p[1], 0) / 4];
+    const again = await detect(frame, around({ centre, short: shortSide(was) }));
+    return again.vote >= IN_VIEW ? again.quad : null;
+  };
+
   const locate = async (frame: RgbaImage, handed?: Handed): Promise<Located> => {
     const t0 = now();
     const { fine, inView } = handed ? { fine: { quad: handed.quad!, vote: handed.upright ?? (handed.quad ? 1 : 0) }, inView: !!handed.quad } : await find(frame);
@@ -1017,6 +1026,7 @@ export async function createRecognizer(
     identify,
     locate,
     matchAt,
+    refind,
     reset() {
       tracked = null;
       trackedFor = 0;

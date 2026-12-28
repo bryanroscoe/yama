@@ -21,9 +21,10 @@ import type { ScanCatalog } from "../scanner";
 import { buildFamilies, resolveBuildFamily } from "./buildCatalog";
 import { CURRENT, cardsTarget, listTarget, swapPool, targetOptions, type TargetOption } from "./checkTargets";
 import { playVerdict, unlockSound } from "./checkSound";
+import { useVerdictClock } from "./useVerdictClock";
 import { holdSound } from "../sound";
 import {
-  classify, loadCheck, newCheck, shownVerdict, stillMissing, storeCheck, takeOut, tally, toScanDraft, verdictText, VERDICT_SHOWN_MS,
+  classify, loadCheck, newCheck, shownVerdict, stillMissing, storeCheck, takeOut, tally, toScanDraft, verdictText,
   type CheckDraft, type CheckTarget, type SwapPair, type Verdict,
 } from "./deckCheck";
 import { addCard, deviceFlag, fixCard, loadDraft, removeCard, setDeviceFlag, storeDraft } from "./deckScan";
@@ -437,15 +438,7 @@ function Camera({ deck, target, draft, verdicts, setDraft, muted, onMute, onClos
   const sum = tally(target, verdicts);
   // The clock the last card's verdict is shown by: it comes down VERDICT_SHOWN_MS after counting.
   const lastAt = draft.cards.reduce((m, c) => Math.max(m, c.at), 0);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    // Also when the newest card was removed, so an older one isn't shown for good.
-    setNow(Date.now());
-    const left = lastAt + VERDICT_SHOWN_MS - Date.now();
-    if (left <= 0) return;
-    const timer = setTimeout(() => setNow(Date.now()), left);
-    return () => clearTimeout(timer);
-  }, [lastAt]);
+  const now = useVerdictClock(lastAt);
   // Once the scanner has gone on to another card, the last card's verdict stays down.
   const movedOn = useRef<number | null>(null);
   const recent = [...draft.cards].sort((a, b) => b.at - a.at).map((c) => c.name);

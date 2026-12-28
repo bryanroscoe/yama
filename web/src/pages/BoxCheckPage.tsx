@@ -19,9 +19,10 @@ import { NameEntry } from "../scanner/NameEntry";
 import type { ScanCatalog } from "../scanner";
 import { playVerdict, unlockSound } from "../decks/checkSound";
 import { deviceFlag, setDeviceFlag } from "../decks/deckScan";
+import { useVerdictClock } from "../decks/useVerdictClock";
 import { holdSound } from "../sound";
 import { finishName, finishesOf, plural, shortDate, usd } from "@yama/core";
-import { addCard, addQty, checkBox, copyShort, fixCard, fixOps, loadBoxCheck, missingPlaces, moveOps, newBoxCheck, printingShort, removeCard, scannedPrintedAs, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type BoxLine, type Op } from "./boxCheck";
+import { addCard, addQty, checkBox, copyShort, fixCard, fixOps, keepsVerdict, loadBoxCheck, missingPlaces, moveOps, newBoxCheck, printingShort, removeCard, scannedPrintedAs, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type BoxLine, type Op } from "./boxCheck";
 import { PrintingChoice, postOps, readPrintingsOn, ReadPrintingsSetting, refreshCollection, scannedPrinting, setReadPrintings, useDraftFiling, WrongPrintings, type DraftFiling } from "./PrintingFixes";
 import { opIds, printingLabel } from "./collectionEdit";
 import { pathLabel } from "./containerTree";
@@ -321,6 +322,7 @@ export function BoxCheckPage() {
           box={box}
           where={where}
           draft={draft}
+          lines={result.lines}
           items={items.data}
           preview={previewFor}
           muted={muted}
@@ -339,7 +341,7 @@ export function BoxCheckPage() {
 const cardKeyOf = (name: string) => name.split(" // ")[0]!.trim().toLowerCase();
 
 
-function VerdictCard({ name, v, compact = false }: { name: string; v: Verdict; compact?: boolean }) {
+function VerdictCard({ name, v, compact = false, pending = false }: { name: string; v: Verdict; compact?: boolean; pending?: boolean }) {
   return (
     <div className={`deck-check-verdict ${TONE[v.kind]}${compact ? " is-compact" : ""}`} role="status" aria-live="assertive">
       <span className="deck-check-mark" aria-hidden="true">{MARK[v.kind]}</span>
@@ -347,6 +349,7 @@ function VerdictCard({ name, v, compact = false }: { name: string; v: Verdict; c
         <b className="deck-check-title">{v.title}</b>
         <span className="deck-check-name">{name}</span>
         <span className="deck-check-detail">{v.detail}</span>
+        {pending && <span className="deck-check-detail">Not counted yet.</span>}
       </span>
     </div>
   );
@@ -446,8 +449,8 @@ function AddHere({ line, scanned, onClose, onAdd, busy, error }: { line: BoxLine
   );
 }
 
-function Camera({ box, where, draft, items, preview, muted, onMute, readPrintings, onReadPrintings, filing, onClear, onClose }: {
-  box: Container; where: string; draft: BoxCheckDraft; items: CollectionItem[]; preview: (name: string, printing?: ReturnType<typeof scannedPrinting>) => Verdict; muted: boolean; onMute: (on: boolean) => void;
+function Camera({ box, where, draft, lines, items, preview, muted, onMute, readPrintings, onReadPrintings, filing, onClear, onClose }: {
+  box: Container; where: string; draft: BoxCheckDraft; lines: BoxLine[]; items: CollectionItem[]; preview: (name: string, printing?: ReturnType<typeof scannedPrinting>) => Verdict; muted: boolean; onMute: (on: boolean) => void;
   readPrintings: boolean; onReadPrintings: (on: boolean) => void; filing: DraftFiling; onClear: () => void; onClose: () => void;
 }) {
   const [catalog, setCatalog] = useState<ScanCatalog | null>(null);
@@ -468,7 +471,14 @@ function Camera({ box, where, draft, items, preview, muted, onMute, readPrinting
       cancelled = true;
     };
   }, [readPrintings]);
-  const recent = [...draft.cards].sort((a, b) => b.at - a.at).map((c) => c.name);
+  const counted = [...draft.cards].sort((a, b) => b.at - a.at);
+  const recent = counted.map((c) => c.name);
+  // The last card counted since the camera opened: its verdict stays over the camera (keepsVerdict).
+  const [openedAt] = useState(() => Date.now());
+  const last = counted[0] && counted[0].at >= openedAt ? counted[0] : null;
+  const now = useVerdictClock(last?.at ?? 0);
+  // Once the scanner has gone on to another card, a card filed here stays down.
+  const movedOn = useRef<number | null>(null);
   const settings = (
     <>
       <ReadPrintingsSetting on={readPrintings} onChange={onReadPrintings} where={where} />
@@ -519,6 +529,14 @@ function Camera({ box, where, draft, items, preview, muted, onMute, readPrinting
             settingsSummary={`${readPrintings ? "Printings" : "Names only"}, ${keepAdding ? "keep going" : "ask about each card"}${closeups ? "" : ", no close-ups"}${muted ? ", muted" : ""}`}
             acceptLabel="Count it and scan next"
             renderResult={(card) => <VerdictCard name={card.name} v={preview(card.name, readPrintings ? scannedPrinting(card) : undefined)} compact />}
+            overlay={(pending, { another }) => {
+              if (another && last) movedOn.current = last.at;
+              const card = pending ?? last;
+              if (!card) return null;
+              const v = pending ? preview(pending.name, readPrintings ? scannedPrinting(pending) : undefined) : verdictFor(lines.find((l) => l.key === cardKeyOf(card.name)));
+              if (!pending && !keepsVerdict(v.kind, last!.at, { another: movedOn.current === last!.at, now })) return null;
+              return <div className="deck-check-overlay"><VerdictCard name={card.name} v={v} pending={!!pending} /></div>;
+            }}
           />
         </Suspense>
       ) : (

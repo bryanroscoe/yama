@@ -8,7 +8,7 @@
 
 import type { CollectionItem, Container } from "../api";
 import { addCard, fixCard, removeCard, setPrinting, type ScannedCard, type ScannedPrinting } from "../decks/deckScan";
-import { cardKey } from "../decks/deckCheck";
+import { cardKey, VERDICT_SHOWN_MS } from "../decks/deckCheck";
 import { placeLabel, subtreeIds } from "./containerTree";
 
 export { addCard, fixCard, removeCard, setPrinting, cardKey };
@@ -382,6 +382,15 @@ export function verdictFor(line: BoxLine | undefined): { kind: VerdictKind; titl
   }
   return { kind: "ok", title: "Here", detail: line.here > 1 ? `${line.ok} of ${line.here} seen.` : "Yama has it here." };
 }
+
+/**
+ * Whether the last card counted keeps its verdict over the camera. One filed here clears after a
+ * moment, or once the scanner reads another card. One to put right stays until the next card's
+ * verdict takes its place: with Keep going on, where it should be was gone before it could be read
+ * (Bryan, 24 Dec 2026).
+ */
+export const keepsVerdict = (kind: VerdictKind, countedAt: number, scanner: { another: boolean; now: number }): boolean =>
+  kind !== "ok" || (!scanner.another && scanner.now - countedAt < VERDICT_SHOWN_MS);
 
 const KEY = (boxId: string) => `yama.boxCheck.${boxId}`;
 const local = (): Storage | null => (typeof localStorage === "undefined" ? null : localStorage);

@@ -15,6 +15,11 @@ export interface Shot {
   still?: boolean;
   /** What the camera said of the frame as it took it (the app's camera; cameraSource.ts). */
   capture?: FrameCapture;
+  /**
+   * The card finder's second look, in this cut (refind.ts): how long it took, and how far the
+   * furthest corner moved, as a share of the card's width (absent: the corners stayed as they came).
+   */
+  refind?: { ms: number; moved?: number };
 }
 
 /** The card's bottom edge, corner to corner: both collector areas, with room for a card cut high. */

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { embedFileOf, type ArtWorkerReply, type ArtWorkerRequest, type BundleInfo } from "./artClient";
 import type { Accelerate, Session } from "./recognizer";
 import type { GpuOrt, TensorLike } from "./accel";
+import type { Quad } from "./types";
 
 class Tensor implements TensorLike {
   constructor(
@@ -67,6 +68,8 @@ let identifyGate: Promise<void> | null = null;
 let matchAtGate: Promise<void> | null = null;
 let activeCalls = 0;
 let maxActive = 0;
+/** The second look in a cut fails (refind.ts). */
+let refindFails = false;
 const events: string[] = [];
 const blankRecognition = { quad: null, upright: 1, matches: [], timings: { detectMs: 0, embedMs: 0, totalMs: 0 } };
 let hook: Accelerate | null = null;
@@ -110,6 +113,11 @@ vi.mock("./recognizer", async (importOriginal) => ({
           events.push("match-at:end");
           activeCalls -= 1;
         }
+      },
+      async refind(_frame: unknown, was: Quad) {
+        events.push("refind");
+        if (refindFails) throw new Error("The model stopped");
+        return was;
       },
       // (The MPC images the worker hands it: mpc.ts.)
       setMpc(sets: unknown) {
@@ -161,6 +169,7 @@ beforeEach(async () => {
   activeCalls = 0;
   maxActive = 0;
   events.length = 0;
+  refindFails = false;
   failUrls.clear();
   seenSha.clear();
   lastMpc = null;
@@ -258,6 +267,25 @@ describe("a model switched in Scan settings", () => {
     await Promise.all([p1, p2, p3]);
     expect(maxActive).toBe(1);
     expect(events).toEqual(["identify:start", "identify:end", "reset", "match-at:start", "match-at:end"]);
+  });
+
+  it("finds the card again in a cut after the work before it, and answers even when that fails (refind.ts)", async () => {
+    let releaseIdentify!: () => void;
+    identifyGate = new Promise<void>((resolve) => {
+      releaseIdentify = resolve;
+    });
+    const quad: Quad = [[0, 0], [2, 0], [2, 2], [0, 2]];
+    const p1 = send({ type: "identify", id: 40, width: 2, height: 2, buffer: new ArrayBuffer(16) });
+    const p2 = send({ type: "refind", id: 41, width: 2, height: 2, buffer: new ArrayBuffer(16), quad });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(events).toEqual(["identify:start"]);
+    releaseIdentify();
+    await Promise.all([p1, p2]);
+    expect(events).toEqual(["identify:start", "identify:end", "refind"]);
+    expect(posted.at(-1)).toEqual({ type: "refound", id: 41, quad });
+    refindFails = true;
+    await send({ type: "refind", id: 42, width: 2, height: 2, buffer: new ArrayBuffer(16), quad });
+    expect(posted.at(-1)).toEqual({ type: "refound", id: 42, quad: null, error: "The model stopped" });
   });
 
   it("keeps embed-reply out-of-band so remote match-at does not deadlock behind queued work", async () => {

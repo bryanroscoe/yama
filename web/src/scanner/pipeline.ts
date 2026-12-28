@@ -242,7 +242,8 @@ export async function* readCollectorLines(
 
 /**
  * The title of a card whose quad is known: the usual title cut, then the tighter one, each read as
- * one line. With `opts.isDone`, also tries the Godzilla/UB nickname bar and, when upright reads
+ * one line. `opts.flipped` is told when the title was read at the other end: the card lies upside
+ * down in `quad`, so its collector line is at the other end too. With `opts.isDone`, also tries the Godzilla/UB nickname bar and, when upright reads
  * fail to match cleanly (e.g. an upside-down proxy without a copyright line), flips the quad 180°
  * and tries the other end. For telling cards apart when the art isn't sure (fuse.ts).
  */
@@ -250,7 +251,7 @@ export async function readTitles(
   frame: RgbaImage,
   quad: Quad,
   ocr: OcrEngine,
-  opts?: { isDone?: (texts: readonly string[]) => boolean; extended?: boolean },
+  opts?: { isDone?: (texts: readonly string[]) => boolean; extended?: boolean; flipped?: () => void },
 ): Promise<string[]> {
   const gray = toGray(frame);
   const q = refineQuad(gray, quad) ?? quad;
@@ -261,6 +262,7 @@ export async function readTitles(
   // A crop read the card's legal line ("© 2026 Wizards of the Coast", or a proxy's bottom footer),
   // printed at the bottom: the card was cut upside down, so its title is at the other end.
   if (out.some(legalLine)) {
+    opts?.flipped?.();
     const f = await read(flipped);
     if (opts?.extended !== false && opts?.isDone && !opts.isDone(f)) f.push(await one(flipped, NICKNAME_REGION));
     return f;
@@ -270,7 +272,10 @@ export async function readTitles(
   if (opts.isDone(out)) return out;
   for (const r of [NAME_REGION, ALT_NAME_REGION, NICKNAME_REGION]) {
     out.push(await one(flipped, r));
-    if (opts.isDone(out)) return out;
+    if (opts.isDone(out)) {
+      opts.flipped?.();
+      return out;
+    }
   }
   return out;
 }

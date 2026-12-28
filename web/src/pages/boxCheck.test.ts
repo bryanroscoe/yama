@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Container } from "../api";
-import { addCard, addQty, checkBox, fixOps, loadBoxCheck, missingPlaces, moveOps, newBoxCheck, scannedPrintedAs, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type Row, type ScannedPrinting } from "./boxCheck";
+import { VERDICT_SHOWN_MS } from "../decks/deckCheck";
+import { addCard, addQty, checkBox, fixOps, keepsVerdict, loadBoxCheck, missingPlaces, moveOps, newBoxCheck, scannedPrintedAs, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type Row, type ScannedPrinting } from "./boxCheck";
 
 const box = (id: string, name: string, parent: string | null, kind = "box"): Container => ({ id, name, kind, copies: 0, parent_id: parent });
 const containers = [box("big", "Big box", null), box("bb", "Bulk Basic", "big"), box("red", "Bulk Red", null), box("deck", "Rohan", null, "deck")];
@@ -257,6 +258,18 @@ describe("scanning a box with its printings read", () => {
     const d = addCard(newBoxCheck("big"), "Sol Ring", { key: "a", printing: CMM });
     expect(setPrinting(d, "a", C21).cards[0]!.printing).toEqual(C21);
     expect(setPrinting(d, "a", null).cards[0]).not.toHaveProperty("printing");
+  });
+});
+
+describe("the last card's verdict over the camera", () => {
+  it("clears by itself for a card filed here, and stays for one to put right until the next card's takes its place", () => {
+    const soon = { another: false, now: 1_000 + VERDICT_SHOWN_MS - 1 };
+    const later = { another: false, now: 1_000 + VERDICT_SHOWN_MS };
+    expect(keepsVerdict("ok", 1_000, soon)).toBe(true);
+    expect(keepsVerdict("ok", 1_000, later)).toBe(false);
+    // The scanner is on another card already.
+    expect(keepsVerdict("ok", 1_000, { ...soon, another: true })).toBe(false);
+    for (const kind of ["wrong", "elsewhere", "unknown"] as const) expect(keepsVerdict(kind, 1_000, { another: true, now: 600_000 })).toBe(true);
   });
 });
 
