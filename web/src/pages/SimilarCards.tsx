@@ -36,7 +36,10 @@ export function SimilarCardsView({ data, inDeck, onOpen }: { data: SimilarAnswer
           <p>
             Cards that do the same job, by Scryfall's role tags and the rules text, the closest and best rated first. Read both cards before you swap one for the other: close isn't the same.
           </p>
-          <p>The first group has a real copy of yours that isn't in a deck or among its spares.{inDeck ? " Only cards in this deck's colors that it doesn't have are listed." : ""}</p>
+          <p>
+            {yours.length ? "The first group has a real copy of yours that isn't in a deck or among its spares." : "You have no real copy of these outside your decks and their spares."}
+            {inDeck ? " Only cards in this deck's colors that it doesn't have are listed." : ""}
+          </p>
         </HelpPopover>
       </div>
       {inDeck && <p className="cp-note">For this deck: its colors, and not in it already.</p>}

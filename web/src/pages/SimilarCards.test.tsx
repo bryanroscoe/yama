@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CardDetail, Found, SimilarAnswer } from "../api";
 import { CardSheet } from "./Cards";
 
@@ -61,6 +61,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   client.clear();
+  vi.unstubAllGlobals();
 });
 
 describe("cards like this one", () => {
@@ -104,6 +105,55 @@ describe("cards like this one", () => {
       expect(sheet.scrollTop).toBe(0);
       expect(document.activeElement!.getAttribute("aria-label")).toBe(back);
     }
+  });
+
+  it("asks the server each time a card opens, and keeps focus on the way back while one loads", async () => {
+    let mystic: SimilarAnswer = LIKE["Elvish Mystic"]!;
+    let release: () => void = () => {};
+    const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const name = decodeURIComponent(/o-([^/?]+)/.exec(url)?.[1] ?? "");
+      if (url.includes("/similar")) return json(name === "Elvish Mystic" ? mystic : LIKE[name]);
+      if (url === "/api/cards/o-Elvish%20Mystic" || url === "/api/cards/o-Elvish Mystic") await new Promise<void>((r) => (release = r));
+      if (/\/api\/cards\/o-[^/]+$/.test(url)) return json({ card: found(name), printings: [], rulings: [] });
+      return json(url.includes("/collection") ? [] : { decks: [], combos: [], more_combos: 0 });
+    }));
+    client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+    act(() =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <CardSheet oracleId="o-Llanowar Elves" readOnly onClose={() => {}} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      ),
+    );
+    await settle();
+    press("Elvish Mystic");
+    await settle();
+    // Its details are still on the way: only the way back is drawn, with focus.
+    expect(document.querySelector("h1")).toBeNull();
+    expect(document.activeElement!.getAttribute("aria-label")).toBe("Llanowar Elves");
+    release();
+    await settle();
+    expect(names()).toEqual(["Fyndhorn Elves"]);
+    expect(document.activeElement!.getAttribute("aria-label")).toBe("Llanowar Elves");
+    // Back, a copy or a deck changes elsewhere, and the card is opened again.
+    press("Llanowar Elves");
+    mystic = { yours: [found("Boreal Druid", { free: 1, owned: 1 })], others: [] };
+    await settle();
+    press("Elvish Mystic");
+    await settle();
+    expect(names()).toEqual(["Boreal Druid"]);
+  });
+
+  it("says in its help whether any of them is yours to use", () => {
+    show();
+    const help = () => (press("Help: how these are found"), section()!.textContent);
+    expect(help()).toContain("The first group has a real copy of yours");
+    press("Elvish Mystic");
+    expect(help()).toContain("You have no real copy of these outside your decks and their spares.");
   });
 
   it("says when the cards are ones for the deck it was opened from", () => {

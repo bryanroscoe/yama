@@ -20,8 +20,8 @@ files:
   - web/src/components/Rulings.tsx
   - web/src/cardDetail.ts
   - web/src/offline/
-looked: 2026-12-28 13f19303edb4 local copy with a seeded account, laptop and phone; every step but the offline search, whose card list that copy hadn't saved
-worked: 2026-12-28 13f19303edb4 local copy with a seeded account, laptop and phone; every step but the offline search, whose card list that copy hadn't saved
+looked: 2026-12-28 b32964d65411 local copy with a seeded account, laptop and phone; every step but the offline search, whose card list that copy hadn't saved
+worked: 2026-12-28 b32964d65411 local copy with a seeded account, laptop and phone; every step but the offline search, whose card list that copy hadn't saved
 ---
 
 Card search, the release calendar, and a card's own sheet with its printings and prices. Works offline from the card list on the device.

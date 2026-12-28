@@ -282,7 +282,7 @@ async fn free_copies(pool: &SqlitePool, owner: &str) -> AppResult<HashMap<String
          SELECT p.oracle_id, SUM(i.qty) FROM collection_items i
            JOIN printings p ON p.scryfall_id = i.scryfall_id
           WHERE i.owner_id = ?1 AND i.proxy = 0 AND i.qty > 0
-            AND (i.container_id IS NULL OR i.container_id NOT IN (SELECT id FROM held))
+            AND NOT EXISTS (SELECT 1 FROM held WHERE held.id = i.container_id)
           GROUP BY p.oracle_id",
     )
     .bind(owner)
