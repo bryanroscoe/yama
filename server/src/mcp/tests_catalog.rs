@@ -289,7 +289,7 @@ async fn every_tool_answers_empty_and_wrong_arguments_cleanly() {
 /// `deck`.) A tool with one of these must be in
 /// `isolation_cases` (or `ISOLATION_ELSEWHERE`), so a new tool that takes an id can't ship
 /// without its two-account check.
-const OWNED: [&str; 21] = ["id", "run_id", "deck", "plan", "key", "store", "stores", "container", "box", "from", "to", "other", "entrants", "left", "right", "wish", "playgroup", "checklist", "project", "profile", "copy_from"];
+const OWNED: [&str; 26] = ["id", "run_id", "deck", "plan", "key", "store", "stores", "container", "box", "from", "to", "other", "entrants", "left", "right", "wish", "playgroup", "checklist", "project", "profile", "copy_from", "gear", "printer", "paper", "cutter", "preset"];
 
 /// Tools with an owned argument whose isolation is tested where their fixtures live.
 const ISOLATION_ELSEWHERE: [(&str, &str); 1] = [("dataset", "datasets/tests.rs, mcp_reads_are_owner_scoped_and_never_offer_dataset_import_permissions")];
@@ -307,6 +307,8 @@ struct Fixture {
     print: String,
     custom_card: String,
     profile: String,
+    /// A printer, paper, cutter and preset, by id: their names could be anyone's.
+    gear: [String; 4],
 }
 
 /// One of everything for account A, each carrying `SECRET` in text that only reading A's rows
@@ -394,7 +396,16 @@ async fn one_of_everything(app: &axum::Router, pool: &SqlitePool, owner: &str, t
     crate::print::custom::save(pool, owner, "custom-a-0001", &custom_clean, crate::print::custom::SaveBase::New).await.unwrap();
     let profile = crate::print::profiles::Profile::from_json(&json!({"name": "SECRET Epson", "settings": {"flip": "hand"}, "notes": "SECRET"})).unwrap();
     crate::print::profiles::put(pool, owner, "profile-a-0001", &profile).await.unwrap();
-    Fixture { deck, change, checklist, print: "print-a-0001".into(), custom_card: "custom-a-0001".into(), profile: "profile-a-0001".into() }
+    let gear = ["printer-a-0001", "paper-a-0001", "cutter-a-0001", "preset-a-0001"].map(String::from);
+    crate::print::gear::write(pool, owner, |a| {
+        for (id, kind) in gear.iter().zip(["printer", "paper", "cutter"]) {
+            a.put_item(id, &json!({"kind": kind, "name": format!("SECRET {kind}"), "notes": "SECRET"}))?;
+        }
+        a.put_preset(&gear[3], &json!({"printer_id": gear[0], "paper_id": gear[1], "name": "SECRET preset", "computer": "SECRET Mac"}))
+    })
+    .await
+    .unwrap();
+    Fixture { deck, change, checklist, print: "print-a-0001".into(), custom_card: "custom-a-0001".into(), profile: "profile-a-0001".into(), gear }
 }
 
 /// What account A must get from a call, so a case can't pass only because its arguments are wrong.
@@ -497,6 +508,15 @@ fn isolation_cases(f: &Fixture) -> Vec<(&'static str, Value, ForOwner)> {
         ("save_print_profile", json!({"copy_from": f.profile, "name": "Copied profile"}), Works),
         ("record_print_calibration", json!({"profile": f.profile, "sheet": {"date": "2026-12-14", "printed_with": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}, "says": {"backRotate": 0.3, "backOffsetX": 0, "backOffsetY": -1}, "spread": 0.1}}), Works),
         ("record_cut_check", json!({"profile": f.profile, "sheet": {"date": "2026-12-27", "readings": {"1-left": 0.1, "1-top": -0.6}}}), Works),
+        ("save_print_profile", json!({"profile": f.profile, "cutter": f.gear[2]}), Works),
+        ("save_print_gear", json!({"kind": "paper", "gear": f.gear[1], "notes": "Mine"}), Works),
+        ("save_print_gear", json!({"kind": "paper", "gear": f.gear[1], "delete": true}), Unchecked),
+        ("save_print_gear", json!({"kind": "paper", "gear": f.gear[1], "merge_into": f.gear[1]}), Unchecked),
+        ("save_print_numbers", json!({"what": "cut_offset", "cutter": f.gear[2], "mat": "sticky", "value": {"cutShiftX": 0.1}}), Works),
+        ("save_print_numbers", json!({"what": "backs", "printer": f.gear[0], "paper": f.gear[1], "flip": "hand", "value": {"backOffsetX": 0.1}}), Works),
+        ("save_print_numbers", json!({"what": "backs", "profile": f.profile, "own": "keep"}), Works),
+        ("save_printer_preset", json!({"printer": f.gear[0], "paper": f.gear[1], "preset": f.gear[3], "media": "Matte"}), Shows),
+        ("record_studio_calibration", json!({"cutter": f.gear[2], "date": "2026-12-28"}), Shows),
         ("save_custom_card", json!({"id": f.custom_card, "name": "Renamed blade"}), Works),
         // It asks MPC Autofill: the owner's call is in print.rs's own tests, offline.
         ("make_print_project", json!({"deck": deck}), Unchecked),
@@ -796,8 +816,11 @@ fn descriptions_are_short_and_written_for_anyone() {
     // update_deck's box, save_deck's printings and which copies edit_copies means (the same day)
     // about 520, to about 35,945; find_similar_cards (28 Dec 2026, Bryan: "expand the level of
     // cards that we use and index too, especially when a card is very similar or equivalent,
-    // especially for the deck") about 390, to about 36,340.
-    assert!(total <= 36_400, "the descriptions are {total} characters in all");
+    // especially for the deck") about 390, to about 36,340; get_print_gear, save_print_gear,
+    // save_print_numbers, save_printer_preset and record_studio_calibration (28 Dec 2026, Bryan:
+    // "save these different offsets to the concept of a printer, cutter, and/or paper") about
+    // 1,050, to about 37,390.
+    assert!(total <= 37_500, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
     for word in his {

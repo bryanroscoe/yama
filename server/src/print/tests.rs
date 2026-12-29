@@ -444,7 +444,7 @@ async fn keeps_a_calibration_log_on_the_profile_through_saves_and_out_of_shared_
     assert_eq!(made["calibration_log"], json!([]));
     let sheet = |id: &str| {
         json!({"id": id, "date": "2026-12-14", "printedWith": {"backRotate": 0.35, "backOffsetX": 0, "backOffsetY": -0.9, "corrected": true},
-               "readings": {"1-top": 0.25, "2-left": -0.4}, "says": {"backRotate": 0.22, "backOffsetX": 0.16, "backOffsetY": -1.44}, "spread": 0.04, "note": "Photos 872-873."})
+               "readings": {"1-top": 0.25, "2-left": if id == "sheet-1" { -0.4 } else { -0.3 }}, "says": {"backRotate": 0.22, "backOffsetX": 0.16, "backOffsetY": -1.44}, "spread": 0.04, "note": "Photos 872-873."})
     };
     let add = |body: Value| testutil::send(&app, Method::POST, "/api/print/profiles/profile-epson-1/calibration", Some(&token), Some(body));
     let (s, p) = add(json!({"record": sheet("sheet-1")})).await;

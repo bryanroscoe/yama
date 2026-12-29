@@ -1409,7 +1409,7 @@ pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 // ── print profiles: the printer's layout, back alignment and calibration log ─
 
 /// The caller's print profile by id or (case-insensitive) name, else their default when none is named.
-async fn profile_id(pool: &SqlitePool, owner: &str, wanted: Option<&str>) -> AppResult<String> {
+pub(super) async fn profile_id(pool: &SqlitePool, owner: &str, wanted: Option<&str>) -> AppResult<String> {
     let rows: Vec<(String, String, bool)> = sqlx::query_as(
         "SELECT id, name, is_default FROM print_profiles WHERE owner_id = ?1 AND (?2 IS NULL OR id = ?2 OR lower(name) = lower(?2) OR instr(lower(name), lower(?2)) > 0)
          ORDER BY id = ?2 DESC, lower(name) = lower(?2) DESC, is_default DESC, name, id LIMIT 50",
@@ -1490,11 +1490,11 @@ fn calibration_summary(log: &[Value]) -> Option<(usize, [f64; 3], [f64; 3], bool
     Some((used.len(), average, range, agree))
 }
 
-fn signed(v: f64, digits: usize) -> String {
+pub(super) fn signed(v: f64, digits: usize) -> String {
     format!("{}{:.*}", if v > 0.0 { "+" } else { "" }, digits, v)
 }
 
-fn fit_words(f: &Value) -> String {
+pub(super) fn fit_words(f: &Value) -> String {
     let n = |k: &str| f[k].as_f64().unwrap_or(0.0);
     format!("turn {}°, right {} mm, down {} mm", signed(n("backRotate"), 2), signed(n("backOffsetX"), 2), signed(n("backOffsetY"), 2))
 }
@@ -1544,6 +1544,7 @@ fn profile_words(p: &Value, full: bool) -> String {
     if let Some(colour) = colour_words(s) {
         let _ = write!(out, " Pictures print with {colour}.");
     }
+    out.push_str(&super::print_gear::whose_numbers(p));
     let log: Vec<Value> = p["calibration_log"].as_array().cloned().unwrap_or_default();
     if log.is_empty() {
         out.push_str(" Calibration log: empty.\n");
@@ -1585,7 +1586,7 @@ fn profile_words(p: &Value, full: bool) -> String {
                 "  {}. {}{} (id {}): printed with {}; says {}; fit {:.2} mm",
                 i + 1,
                 r["date"].as_str().unwrap_or(""),
-                if r["skip"] == true { ", left out of the average" } else { "" },
+                left_out(r),
                 r["id"].as_str().unwrap_or("none"),
                 if printed["corrected"] == false { "no corrections (raw)".to_string() } else { fit_words(printed) },
                 fit_words(&r["says"]),
@@ -1594,9 +1595,7 @@ fn profile_words(p: &Value, full: bool) -> String {
             if let Some(flip) = r["fed"]["flip"].as_str() {
                 let _ = write!(out, ", fed {flip} {}", if r["fed"]["landscape"] == true { "landscape" } else { "portrait" });
             }
-            if let Some(paper) = r["paper"].as_str() {
-                let _ = write!(out, ", paper \"{paper}\"");
-            }
+            out.push_str(&paper_words(r));
             if let Some(n) = r["note"].as_str() {
                 let _ = write!(out, ". Note: {n}");
             }
@@ -1607,13 +1606,35 @@ fn profile_words(p: &Value, full: bool) -> String {
     out
 }
 
+/// Why a sheet isn't in the average, if it isn't (gear.rs `sheets`).
+pub(super) fn left_out(r: &Value) -> &'static str {
+    if r["beforeStudio"] == true {
+        ", from before the cutter was calibrated in Studio, so left out of the average"
+    } else if r["copy"] == true {
+        ", a copy of a sheet already counted"
+    } else if r["skip"] == true {
+        ", left out of the average"
+    } else {
+        ""
+    }
+}
+
+/// The paper a sheet was on, in words: its own, else its profile's.
+pub(super) fn paper_words(r: &Value) -> String {
+    match (r["paper"].as_str(), r["profilePaper"].as_str()) {
+        (Some(p), _) => format!(", paper \"{p}\""),
+        (None, Some(p)) => format!(", logged for paper \"{p}\""),
+        _ => ", paper not said".into(),
+    }
+}
+
 const CUT_KEYS: [&str; 2] = ["cutShiftX", "cutShiftY"];
 
-fn mat_words(mat: &str) -> &'static str {
+pub(super) fn mat_words(mat: &str) -> &'static str {
     if mat == "electrostatic" { "Electrostatic mat" } else { "Standard mat" }
 }
 
-fn offset_words(f: &Value) -> String {
+pub(super) fn offset_words(f: &Value) -> String {
     let n = |k: &str| f[k].as_f64().unwrap_or(0.0);
     format!("right {} mm, down {} mm", signed(n("cutShiftX"), 2), signed(n("cutShiftY"), 2))
 }
@@ -1671,7 +1692,7 @@ fn cut_log_words(p: &Value, full: bool) -> String {
                 "  Cut {}. {}{} (id {}): {}, cut with {}; says {}; turn {}°, stretch {} / {} mm per 100 mm; fit {:.2} mm",
                 i + 1,
                 r["date"].as_str().unwrap_or(""),
-                if r["skip"] == true { ", left out of the average" } else { "" },
+                left_out(r),
                 r["id"].as_str().unwrap_or("none"),
                 mat_words(r["mat"].as_str().unwrap_or("sticky")),
                 offset_words(&r["cutWith"]),
@@ -1684,9 +1705,7 @@ fn cut_log_words(p: &Value, full: bool) -> String {
             if let Some(g) = r["gauges"].as_object() {
                 let _ = write!(out, ", paper gauges {}", g.iter().map(|(k, v)| format!("{k} {}", v.as_f64().unwrap_or(0.0))).collect::<Vec<_>>().join(", "));
             }
-            if let Some(paper) = r["paper"].as_str() {
-                let _ = write!(out, ", paper \"{paper}\"");
-            }
+            out.push_str(&paper_words(r));
             if let Some(n) = r["note"].as_str() {
                 let _ = write!(out, ". Note: {n}");
             }
@@ -1719,7 +1738,7 @@ pub(super) async fn profiles(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 }
 
 /// Optional text field on `save_print_profile`: absent/null keeps the current value, `""` clears it.
-fn opt_patch_text(args: &Value, key: &str, max: usize, keep_newlines: bool) -> AppResult<Option<String>> {
+pub(super) fn opt_patch_text(args: &Value, key: &str, max: usize, keep_newlines: bool) -> AppResult<Option<String>> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => {
@@ -1772,7 +1791,7 @@ fn patch_colour(args: &Value, settings: &mut serde_json::Map<String, Value>) -> 
 }
 
 /// The colour settings that aren't "no change", in words: "brightness +20, saturation +15".
-fn colour_words(s: &Value) -> Option<String> {
+pub(super) fn colour_words(s: &Value) -> Option<String> {
     let mut said: Vec<String> = ["brightness", "contrast", "saturation"].iter().filter_map(|k| s[*k].as_f64().filter(|n| *n != 0.0).map(|n| format!("{k} {}", signed(n, 0)))).collect();
     if let Some(gamma) = s["gamma"].as_f64().filter(|n| *n != 1.0) {
         said.push(format!("gamma {gamma}"));
@@ -1808,6 +1827,11 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
     };
     let printer_arg = opt_patch_text(args, "printer", 120, false)?;
     let paper_arg = opt_patch_text(args, "paper", 120, false)?;
+    let cutter_arg = match args.get("cutter").and_then(Value::as_str).map(str::trim) {
+        None => None,
+        Some("") => Some(String::new()),
+        Some(name) => Some(super::print_gear::find(&print::gear::read(pool, &user.id).await?, "cutter", name)?.id.clone()),
+    };
     let notes_arg = opt_patch_text(args, "notes", 2000, true)?;
     let default_arg = match args.get("default") {
         None | Some(Value::Null) => None,
@@ -1842,11 +1866,12 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         && name_arg.is_none()
         && printer_arg.is_none()
         && paper_arg.is_none()
+        && cutter_arg.is_none()
         && notes_arg.is_none()
         && default_arg.is_none()
         && patch_settings.is_empty()
     {
-        return Err(AppError::bad("Give at least one field to change (name, printer, paper, notes, default, back, cut_mat, cut_shift, flip, landscape or colour)."));
+        return Err(AppError::bad("Give at least one field to change (name, printer, paper, cutter, notes, default, back, cut_mat, cut_shift, flip, landscape or colour)."));
     }
 
     if let Some(wanted) = target {
@@ -1856,7 +1881,7 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
             pool,
             &user.id,
             &id,
-            &print::profiles::ProfilePatch { name: name_arg, printer: printer_arg, paper: paper_arg, notes: notes_arg, default: default_arg, settings: patch_settings },
+            &print::profiles::ProfilePatch { name: name_arg, printer: printer_arg, paper: paper_arg, notes: notes_arg, default: default_arg, settings: patch_settings, cutter_id: cutter_arg, ..Default::default() },
         )
         .await?;
         return Ok(format!(
@@ -1884,11 +1909,23 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
             profile_words(&saved, false).trim_start_matches("- ")
         ));
     }
+    let mut cutter = cutter_arg;
     let (mut printer, mut settings) = if let Some(src_wanted) = copy_from {
         let all = print::profiles::list(pool, &user.id).await?;
         let src_id = profile_id(pool, &user.id, Some(src_wanted)).await?;
         let src = all.iter().find(|p| p["id"].as_str() == Some(&src_id)).ok_or(AppError::NotFound("print profile"))?;
-        (src["printer"].as_str().unwrap_or("").to_string(), src["settings"].as_object().cloned().unwrap_or_default())
+        cutter = cutter.or_else(|| src["cutter_id"].as_str().map(String::from));
+        let mut settings = src["settings"].as_object().cloned().unwrap_or_default();
+        // Another paper or printer: that one's alignment and colour were never measured on it.
+        let other = |arg: &Option<String>, key: &str| arg.as_deref().is_some_and(|a| a != src[key].as_str().unwrap_or(""));
+        for group in print::gear::GROUPS {
+            let from_paper = other(&paper_arg, "paper") && group != print::gear::Group::CutOffset;
+            let from_printer = other(&printer_arg, "printer") && matches!(group, print::gear::Group::Backs | print::gear::Group::Colour);
+            if from_paper || from_printer {
+                settings.retain(|k, _| !group.keys().contains(&k.as_str()));
+            }
+        }
+        (src["printer"].as_str().unwrap_or("").to_string(), settings)
     } else {
         let mut defaults = serde_json::Map::new();
         defaults.insert("dfcBacks".into(), json!("both"));
@@ -1903,7 +1940,7 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
     }
 
     st.limits.print_saves.check_user(user)?;
-    let profile = print::profiles::Profile::from_json(&json!({
+    let mut profile = print::profiles::Profile::from_json(&json!({
         "name": new_name,
         "printer": printer,
         "paper": paper_arg.unwrap_or_default(),
@@ -1911,6 +1948,7 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         "default": default_arg.unwrap_or(false),
         "settings": Value::Object(settings),
     }))?;
+    profile.cutter_id = cutter;
     let (saved, replayed) = print::profiles::put_with_op(pool, &user.id, &id, &profile, op, &request_hash).await?;
     if replayed {
         return Ok(format!(
@@ -1956,7 +1994,7 @@ pub(super) async fn record_calibration(c: Ctx<'_>, args: &Value) -> AppResult<St
     st.limits.print_saves.check_user(user)?;
     // The average is taken in the same transaction as the sheet goes in, so a sheet skipped or
     // removed on the page meanwhile can't slip into it.
-    let (saved, added, before) = print::profiles::add_calibration(pool, &user.id, &id, &record, |log, settings| {
+    let (saved, added) = print::profiles::add_calibration(pool, &user.id, &id, &record, |log, settings| {
         if !use_average {
             return Ok(set_back.clone());
         }
@@ -1975,10 +2013,16 @@ pub(super) async fn record_calibration(c: Ctx<'_>, args: &Value) -> AppResult<St
     })
     .await?;
     let asked = use_average || set_back.is_some();
-    let mut said = vec![if added { format!("added the sheet of {} to its calibration log", record["date"].as_str().unwrap_or("")) } else { format!("already had that sheet (same op_id), so changed nothing{}", if asked { "; to set the back alignment now, use save_print_profile" } else { "" }) }];
-    if added && asked {
+    let mut said = vec![match &added.elsewhere {
+        _ if !added.new => format!("already had that sheet (same op_id), so changed nothing{}", if asked { "; to set the back alignment now, use save_print_profile" } else { "" }),
+        // Its own paper decides whose log it is in, whichever profile printed it.
+        Some(paper) => format!("added the sheet of {} to the calibration log of its own paper, \"{paper}\", not this profile's", record["date"].as_str().unwrap_or("")),
+        None => format!("added the sheet of {} to its calibration log", record["date"].as_str().unwrap_or("")),
+    }];
+    if let Some((before, now)) = &added.set {
         let was = BACK_KEYS.map(|k| before[k].as_f64().unwrap_or(0.0));
-        said.push(format!("set its back alignment from turn {}°, right {} mm, down {} mm to {}", was[0], was[1], was[2], fit_words(&saved["settings"])));
+        let whose = if added.elsewhere.is_some() { "that paper's" } else { "its" };
+        said.push(format!("set {whose} back alignment from turn {}°, right {} mm, down {} mm to {}", was[0], was[1], was[2], fit_words(now)));
     }
     Ok(format!(
         "Print profile \"{}\": {}. A project keeps its own copy of the settings until the profile is applied to it in Yama's print page.\n{}",
@@ -2014,7 +2058,7 @@ pub(super) async fn record_cut(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     let given = json!({
         "date": sheet.get("date"), "mat": sheet.get("mat").filter(|v| !v.is_null()).cloned().unwrap_or(json!(profile_mat)), "cutWith": cut_with,
         "readings": sheet.get("readings"), "spread": sheet.get("spread"),
-        "turn": sheet.get("turn"), "stretchX": sheet.get("stretch_x"), "stretchY": sheet.get("stretch_y"), "gauges": sheet.get("gauges"),
+        "time": sheet.get("time"), "turn": sheet.get("turn"), "stretchX": sheet.get("stretch_x"), "stretchY": sheet.get("stretch_y"), "gauges": sheet.get("gauges"),
         "paper": sheet.get("paper"), "note": sheet.get("note"), "skip": sheet.get("skip"),
         "id": match op {
             Some(op) => format!("mcp-{}", &crate::util::sha256_hex(&format!("{}\ncut\n{op}", user.id))[..32]),
@@ -2030,7 +2074,7 @@ pub(super) async fn record_cut(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     st.limits.print_saves.check_user(user)?;
     // The average is taken in the same transaction as the sheet goes in, so a sheet skipped or
     // removed on the page meanwhile can't slip into it.
-    let (saved, added, before) = print::profiles::add_cut(pool, &user.id, &id, &record, |log, settings| {
+    let (saved, added) = print::profiles::add_cut(pool, &user.id, &id, &record, |log, settings| {
         if !use_average {
             return Ok(set_shift.clone());
         }
@@ -2041,7 +2085,7 @@ pub(super) async fn record_cut(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     .await?;
     let says = &record["says"];
     let asked = use_average || set_shift.is_some();
-    let mut said = vec![if added {
+    let mut said = vec![if added.new {
         format!(
             "added the sheet of {} ({}, cut with {}) to its cut log: it says Cut offset {}",
             record["date"].as_str().unwrap_or(""),
@@ -2052,9 +2096,9 @@ pub(super) async fn record_cut(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     } else {
         format!("already had that sheet (same op_id), so changed nothing{}", if asked { "; to set the Cut offset now, use save_print_profile" } else { "" })
     }];
-    if added && asked {
+    if let Some((before, now)) = &added.set {
         let was = CUT_KEYS.map(|k| before[k].as_f64().unwrap_or(0.0));
-        said.push(format!("set its Cut offset from right {} mm, down {} mm to {}", was[0], was[1], offset_words(&saved["settings"])));
+        said.push(format!("set its Cut offset from right {} mm, down {} mm to {}", was[0], was[1], offset_words(now)));
     }
     Ok(format!(
         "Print profile \"{}\": {}. A project keeps its own copy of the settings until the profile is applied to it in Yama's print page.\n{}",
