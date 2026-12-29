@@ -972,7 +972,11 @@ impl Account {
     fn paper_called(&mut self, name: &str) -> AppResult<String> {
         match self.named("paper", name) {
             Some(i) => Ok(i.id.clone()),
-            None => self.add_item("paper", name),
+            // One merged into another is that one, not a new paper.
+            None => match self.items.iter().find(|i| i.kind == "paper" && i.name == name).and_then(|i| self.item("paper", &i.id)) {
+                Some(i) => Ok(i.id.clone()),
+                None => self.add_item("paper", name),
+            },
         }
     }
 
@@ -993,12 +997,32 @@ impl Account {
             }
     }
 
+    /// A sheet's record, with its paper under the name that paper has now: a sheet that named one
+    /// since renamed or merged into another is of the same paper as the rest. `paperWas` is the
+    /// name it was logged under, which the record keeps.
+    fn record_now(&self, r: &Reading) -> Value {
+        let mut v = parse(&r.record);
+        let Some(was) = v["paper"].as_str().map(str::trim).filter(|p| !p.is_empty()).map(String::from) else {
+            return v;
+        };
+        let name = match r.kind.as_str() {
+            "back" if !r.printer_id.is_empty() => self.name_of("paper", &r.paper_id),
+            // A cutter's log has cuts of every paper, and one may name another than its profile's.
+            "cut" if self.named("paper", &was).is_none() => self.items.iter().find(|i| i.kind == "paper" && i.name == was).map(|i| self.name_of("paper", &i.id)).unwrap_or_default(),
+            _ => String::new(),
+        };
+        if !name.is_empty() && !name.eq_ignore_ascii_case(&was) {
+            (v["paper"], v["paperWas"]) = (json!(name), json!(was));
+        }
+        v
+    }
+
     /// A log's sheets, oldest first, as they count: `copy` for one already counted (the same sheet
     /// logged on two profiles), `beforeStudio` for a cut from before the cutter was calibrated in
     /// Studio. Both also say `skip`, so every average leaves them out. `profilePaper` names the
     /// paper of the profile it was logged on, for a sheet that doesn't say its own.
     fn sheets(&self, kind: &str, log: &(String, String, String), profile: &str) -> Vec<Value> {
-        let mut found: Vec<(&Reading, Value)> = self.readings.iter().filter(|r| Self::in_log(r, kind, log, profile)).map(|r| (r, parse(&r.record))).collect();
+        let mut found: Vec<(&Reading, Value)> = self.readings.iter().filter(|r| Self::in_log(r, kind, log, profile)).map(|r| (r, self.record_now(r))).collect();
         found.sort_by(|a, b| a.1["date"].as_str().cmp(&b.1["date"].as_str()));
         // Of one sheet's records, the first that isn't left out is the one that counts.
         let sheets = by_sheet(found.iter().map(|(_, v)| v));
@@ -1064,7 +1088,7 @@ impl Account {
         {
             paper_id = self.paper_called(&name)?;
             log.1 = paper_id.clone();
-            elsewhere = Some(name);
+            elsewhere = (paper_id != p.paper_id).then_some(name);
         }
         // Past every reading a Studio calibration has counted, though the newest may be deleted since
         // (the table never reuses one either: AUTOINCREMENT).
@@ -1128,13 +1152,15 @@ impl Account {
     pub fn change_reading(&mut self, id: &str, kind: &str, record: &str, skip: Option<bool>) -> AppResult<()> {
         let n = self.profile(id)?;
         let log = Self::log_of(&self.profiles[n], kind);
-        let all: Vec<(i64, Value)> = self.readings.iter().filter(|r| r.kind == kind && (r.profile_id == id || Self::in_log(r, kind, &log, id))).map(|r| (r.seq, parse(&r.record))).collect();
+        let mine: Vec<&Reading> = self.readings.iter().filter(|r| r.kind == kind && (r.profile_id == id || Self::in_log(r, kind, &log, id))).collect();
+        let all: Vec<(i64, Value)> = mine.iter().map(|r| (r.seq, parse(&r.record))).collect();
+        let sheets: Vec<Value> = mine.iter().map(|r| self.record_now(r)).collect();
+        let sheets = by_sheet(sheets.iter());
         let named = |v: &Value| v["id"].as_str() == Some(record);
         let found = all.iter().position(|(_, v)| named(v)).ok_or(AppError::NotFound(if kind == "cut" { "cut sheet" } else { "calibration sheet" }))?;
         match skip {
             None => self.readings.retain(|r| !all.iter().any(|(seq, v)| *seq == r.seq && named(v))),
             Some(skip) => {
-                let sheets = by_sheet(all.iter().map(|(_, v)| v));
                 for ((seq, v), _) in all.iter().zip(&sheets).filter(|(_, sheet)| **sheet == sheets[found]) {
                     let mut v = v.clone();
                     if let Some(r) = self.readings.iter_mut().find(|r| r.seq == *seq)

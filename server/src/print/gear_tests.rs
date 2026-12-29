@@ -525,7 +525,17 @@ async fn merging_two_papers_keeps_the_ones_numbers_and_every_sheet() {
     assert_eq!((matte["settings"]["backOffsetY"].as_f64(), same["settings"]["backOffsetY"].as_f64()), (Some(0.4), Some(0.9)), "neither moves");
     assert_eq!((state(&same, "backs"), state(&same, "colour"), matte["settings"]["brightness"].as_i64()), ("ask".into(), "gear".into(), Some(10)));
     assert_eq!(ids(&matte["calibration_log"]).len(), 2);
-    assert_eq!(matte["calibration_log"][1]["paper"], "Matte 250", "a sheet keeps the name it was logged under");
+    let papers = |p: &Value| -> Vec<(Value, Value)> { p["calibration_log"].as_array().unwrap().iter().map(|r| (r["paper"].clone(), r["paperWas"].clone())).collect() };
+    assert_eq!(papers(&matte)[1], (json!("Matte"), json!("Matte 250")), "one paper now, and the name it was logged under is kept");
+    // A sheet labelled with the merged one's name is this paper's, not a new paper's.
+    let mut old_label = sheet("sheet-old-label", "2026-12-29", back(0.0, 0.1, 0.2), None);
+    old_label["paper"] = json!("Matte 250");
+    let p = api.ok(Method::POST, "profiles/profile-matte/calibration", json!({"record": old_label})).await;
+    assert_eq!(papers(&p).last().unwrap(), &(json!("Matte"), json!("Matte 250")));
+    assert_eq!(api.ok(Method::GET, "gear", Value::Null).await["papers"].as_array().unwrap().len(), 2);
+    // Renamed, a sheet that names it goes along.
+    api.put("gear/paper-matte", json!({"kind": "paper", "name": "Matte 250g"})).await;
+    assert_eq!(papers(&api.profile("profile-matte").await)[1], (json!("Matte 250g"), json!("Matte 250")));
     let setup = g["setups"].as_array().unwrap().iter().find(|s| s["paper_id"] == "paper-matte").unwrap();
     let chosen: Vec<_> = setup["presets"].as_array().unwrap().iter().map(|p| (p["id"].as_str().unwrap(), p["chosen"].as_bool().unwrap())).collect();
     assert_eq!(chosen, [("preset-matte", true), ("preset-same", false)]);

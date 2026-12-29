@@ -1622,7 +1622,10 @@ pub(super) fn left_out(r: &Value) -> &'static str {
 /// The paper a sheet was on, in words: its own, else its profile's.
 pub(super) fn paper_words(r: &Value) -> String {
     match (r["paper"].as_str(), r["profilePaper"].as_str()) {
-        (Some(p), _) => format!(", paper \"{p}\""),
+        (Some(p), _) => match r["paperWas"].as_str() {
+            Some(was) => format!(", paper \"{p}\" (logged as \"{was}\")"),
+            None => format!(", paper \"{p}\""),
+        },
         (None, Some(p)) => format!(", logged for paper \"{p}\""),
         _ => ", paper not said".into(),
     }
@@ -3060,6 +3063,28 @@ mod tests {
         assert!(err && !msg.contains("SECRET"), "{msg}");
         let (err, msg) = call(&app, &b_key, "save_print_profile", json!({"copy_from": "prof-base-01", "name": "Cloned"})).await;
         assert!(err && !msg.contains("SECRET"), "{msg}");
+    }
+
+    #[tokio::test]
+    async fn sheets_of_two_papers_merged_into_one_average_together() {
+        let (app, pool) = app().await;
+        let (_, session) = power_user(&pool, "merge-mcp@example.com").await;
+        let key = super::super::tests::key(&app, &session, Some("mcp")).await;
+        let ok = async |tool: &str, args: Value| {
+            let (err, said) = call(&app, &key, tool, args).await;
+            assert!(!err, "{tool}: {said}");
+            said
+        };
+        for (paper, day) in [("Matte", "2026-12-16"), ("Matte 250", "2026-12-17")] {
+            ok("save_print_profile", json!({"name": paper, "printer": "Photo printer", "paper": paper, "flip": "hand", "landscape": true})).await;
+            let mut read = sheet(day, 0.0, 0.2, -0.3);
+            read["paper"] = json!(paper);
+            ok("record_print_calibration", json!({"profile": paper, "sheet": read})).await;
+        }
+        ok("save_print_gear", json!({"kind": "paper", "gear": "Matte 250", "merge_into": "Matte"})).await;
+        ok("record_print_calibration", json!({"profile": "Matte", "sheet": sheet("2026-12-18", 0.0, 0.2, -0.3), "use_average": true})).await;
+        let said = ok("get_print_profiles", json!({"profile": "Matte"})).await;
+        assert!(said.contains("paper \"Matte\" (logged as \"Matte 250\")"), "{said}");
     }
 
     #[tokio::test]
