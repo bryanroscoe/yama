@@ -25,6 +25,7 @@ import {
   sheetTurn,
   sheetTrims,
   studio3Problem,
+  studio3Untried,
   type BackFit,
   type CalibrationEdge,
   type CalibrationRecord,
@@ -65,6 +66,7 @@ export function CalibrationSheet({ settings: s, onToggle, profile, now, primary 
   const cutSlots = cutSlotsFor(s);
   const { pageW, pageH, trims } = sheetTrims(s, cutSlots);
   const studio = !studio3Problem(s) && !cutBorderProblem(pageW, pageH, cutTrims(trims, s), s);
+  const untried = studio ? studio3Untried(s) : null;
   const corrected = s.calibrationCorrected;
   const make = async (what: "sheet" | "open" | "cut") => {
     const tab = what === "open" && now ? openPendingPdfTab("Building Calibration sheet.pdf…") : null;
@@ -97,6 +99,7 @@ export function CalibrationSheet({ settings: s, onToggle, profile, now, primary 
           </Button>
         )}
       </ActionBar>
+      {untried && <p className="small dim">{untried}</p>}
       <CheckRow
         checked={corrected}
         onChange={(e) => onToggle(e.target.checked)}

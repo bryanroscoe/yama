@@ -865,7 +865,7 @@ export function cutTemplateDxfFile(s: PrintSettings, p?: PrintProject, slots?: n
 }
 
 /**
- * Ready-to-open Silhouette Studio 5 (.studio3) cut file: US Letter, CAMEO 5, 3 marks (10 mm inset),
+ * Ready-to-open Silhouette Studio 5 (.studio3) cut file: US Letter or A4, CAMEO 5, 3 marks (10 mm inset),
  * configured for the chosen mat (Standard 12 × 12 in or Electrostatic 12 × 12 in) and cut offset.
  */
 export function cutTemplateStudio3File(s: PrintSettings, p?: PrintProject, slots?: number[]): Blob {

@@ -68,7 +68,7 @@ describe("Silhouette Studio .studio3 export", () => {
     expect(studio3Problem(scmLetter())).toBeNull();
     expect(studio3Problem(scmLetter({ scmMarks: 4 }))).toMatch(/3-corner/);
     expect(studio3Problem(scmLetter({ scmBorderless: true }))).toMatch(/borderless/i);
-    expect(studio3Problem(scmLetter({ page: "a4", pageW: PAGE_SIZES.a4.w, pageH: PAGE_SIZES.a4.h }))).toMatch(/US Letter/);
+    expect(studio3Problem(scmLetter({ page: "a3", pageW: PAGE_SIZES.a3.w, pageH: PAGE_SIZES.a3.h }))).toMatch(/US Letter and A4/);
     expect(studio3Problem({ ...DEFAULT_SETTINGS, registration: "silhouette", registrationInset: 10 })).toBeNull();
     expect(studio3Problem({ ...DEFAULT_SETTINGS, registration: "silhouette", registrationInset: 15 })).toMatch(/10 mm/);
   });

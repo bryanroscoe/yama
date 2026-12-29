@@ -19,6 +19,8 @@ import {
   sheetSizes,
   sheetTrims,
   studio3Problem,
+  studio3SquarePage,
+  studio3Untried,
   turnedByHand,
   type PrintSettings,
 } from "@yama/core/print";
@@ -53,6 +55,8 @@ export function ScmSteps({ s, slots }: { s: PrintSettings; slots?: number[] }) {
   const cut = cutWords(s);
   const esMat = s.cutMat === "electrostatic";
   const canStudio3 = !studio3Problem(s);
+  const square = canStudio3 ? studio3SquarePage(s) : null;
+  const untried = canStudio3 ? studio3Untried(s) : null;
   const landscape = found && "layout" in found ? found.layout.landscape : g.pageW > g.pageH;
   const bigMat = Math.max(g.pageW, g.pageH) > 304.8 + 0.01;
   const { pageW, pageH, trims } = sheetTrims(s, slots);
@@ -88,6 +92,7 @@ export function ScmSteps({ s, slots }: { s: PrintSettings; slots?: number[] }) {
             )}
             — and open only that in Silhouette Studio (any edition, the free one too). Don't place or import the PDF in Studio: the cut file already has the cut lines, and the PDF
             goes to the printer.
+            {untried && <> {untried}</>}
           </>
         ) : matchesUpstreamTemplate && found && "layout" in found ? (
           <>
@@ -225,8 +230,8 @@ export function ScmSteps({ s, slots }: { s: PrintSettings; slots?: number[] }) {
           <>
             {" "}
             Turn the Electrostatic Mat bed power ON and smooth the protective sheet flat with no trapped air bubbles before loading.
-            {landscape &&
-              " Studio locks the Electrostatic Mat to portrait, so Yama's .studio3 uses an 11 × 11 in custom page with a 73.5 mm bottom mark inset — align your landscape sheet to the top-left of the page outline."}
+            {square &&
+              ` Studio locks the Electrostatic Mat to portrait, so Yama's .studio3 uses ${square.page} custom page with a ${square.bottomInset} bottom mark inset — align your landscape sheet to the top-left of the page outline.`}
           </>
         )}
         {s.scmClearCorners ? " The fronts are left white around the marks, so the machine doesn't take a card's black border for one." : ""}

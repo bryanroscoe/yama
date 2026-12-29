@@ -41,6 +41,8 @@ import {
   slotsInAlphaBands,
   slotsUnderMarks,
   studio3Problem,
+  studio3SquarePage,
+  studio3Untried,
   TRAILING_EDGE_ZONE_MM,
   trailingClearLandscapePreset,
   trailingEdgeShift,
@@ -627,6 +629,8 @@ function CutMatAndFiles({ settings: s, set, project, projectId, slots }: { setti
   const { pageW, pageH, trims } = sheetTrims(s, slots);
   const shifted = cutTrims(trims, s);
   const studio3Issue = studio3Problem(s);
+  const square = studio3SquarePage(s);
+  const untried = studio3Untried(s);
   const borderIssue = g.problem ? null : cutBorderProblem(pageW, pageH, shifted, s);
   const cutScanBlocked = !g.problem && (slotsUnderMarks(g, s, slots).length > 0 || slotsInAlphaBands(g, s, slots).length > 0);
   const name = project?.name ?? "Proxies";
@@ -690,9 +694,10 @@ function CutMatAndFiles({ settings: s, set, project, projectId, slots }: { setti
         <p className="small dim">
           Ready for CAMEO 5 with 3 marks and the {s.cutMat === "electrostatic" ? "Electrostatic 12 × 12 in Mat" : "Standard 12 × 12 in mat"} — opens in Silhouette Studio Free
           Edition.
-          {s.cutMat === "electrostatic" && pageW > pageH
-            ? " Uses an 11 × 11 in custom page with a 73.5 mm bottom mark inset (Studio 5 locks the Electrostatic Mat to portrait); align your landscape sheet to the top-left of the page outline."
+          {square
+            ? ` Uses ${square.page} custom page with a ${square.bottomInset} bottom mark inset (Studio 5 locks the Electrostatic Mat to portrait); align your landscape sheet to the top-left of the page outline.`
             : ""}
+          {untried ? ` ${untried}` : ""}
         </p>
       )}
       <fieldset className="pp-cut">
@@ -927,7 +932,7 @@ function CuttingHelp({ settings: s }: { settings: PrintSettings }) {
       )}
       {s.registration === "silhouette" && (
         <p>
-          Custom layout: US Letter sheets with 10 mm mark inset export directly as ready-to-open .studio3 files (Standard 12 × 12 in or Electrostatic 12 × 12 in Mat) for
+          Custom layout: US Letter and A4 sheets with 10 mm mark inset export directly as ready-to-open .studio3 files (Standard 12 × 12 in or Electrostatic 12 × 12 in Mat) for
           Silhouette Studio Free Edition. Other paper sizes export as R12 DXF (also supported by Studio Free Edition; open As-is in Studio Preferences).
         </p>
       )}
