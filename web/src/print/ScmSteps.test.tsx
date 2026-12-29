@@ -254,6 +254,55 @@ describe("cutting with Silhouette Card Maker", () => {
     expect(s.cutForce).toBeNull();
   });
 
+  it("offers A4 sheets a Studio file on both mats, with the page Studio will show, and says to try plain paper first", async () => {
+    const a4 = (over: Partial<PrintSettings> = {}) => scmSettings({ ...DEFAULT_SETTINGS, page: "a4", pageW: PAGE_SIZES.a4.w, pageH: PAGE_SIZES.a4.h, ...over });
+    const button = (words: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === words)!;
+    await show(<LayoutPanel settings={a4()} set={() => {}} initialTab="cutter" />);
+    expect(button("Studio file (.studio3)").disabled).toBe(false);
+    expect(button("DXF (Studio Free)").disabled).toBe(false);
+    expect(host.textContent).toContain("make the first sheet plain paper");
+    expect(host.textContent).not.toContain("custom page with");
+
+    await show(<LayoutPanel settings={a4({ cutMat: "electrostatic" })} set={() => {}} initialTab="cutter" />);
+    expect(button("Studio file (.studio3)").disabled).toBe(false);
+    expect(host.textContent).toContain("Uses a 297 × 297 mm custom page with a 97 mm bottom mark inset");
+    await show(<ScmSteps s={a4({ cutMat: "electrostatic" })} />);
+    expect(host.textContent).toContain("ready-to-open .studio3 cut file");
+    expect(host.textContent).toContain("uses a 297 × 297 mm custom page with a 97 mm bottom mark inset");
+    expect(host.textContent).toContain("make the first sheet plain paper");
+
+    // Letter says what it did, with no such warning.
+    await show(<ScmSteps s={letter({ cutMat: "electrostatic" })} />);
+    expect(host.textContent).toContain("uses an 11 × 11 in custom page with a 73.5 mm bottom mark inset");
+    expect(host.textContent).not.toContain("make the first sheet plain paper");
+
+    // Four marks, borderless and other papers: why not, with the DXF still there.
+    const a3 = scmSettings({ ...DEFAULT_SETTINGS, page: "a3", pageW: PAGE_SIZES.a3.w, pageH: PAGE_SIZES.a3.h });
+    for (const [s, why] of [[a4({ scmMarks: 4 }), "3-corner registration marks"], [a4({ scmBorderless: true }), "borderless sheets use"], [a3, "US Letter and A4 paper only"]] as const) {
+      await show(<LayoutPanel settings={s} set={() => {}} initialTab="cutter" />);
+      expect(button("Studio file (.studio3)").disabled).toBe(true);
+      expect(button("DXF (Studio Free)").disabled).toBe(false);
+      expect(host.textContent).toContain(why);
+      expect(host.textContent).not.toContain("make the first sheet plain paper");
+    }
+  });
+
+  it("says to try plain paper first in the Print dialog once, with or without the cutting steps", async () => {
+    const card = { id: "c1", name: "Sol Ring", count: 8, front: { src: "mpc" as const, id: "1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1", dpi: 1200 } };
+    const project = (over: Partial<PrintSettings>): PrintProject => ({
+      v: 1, name: "A4", back: null, cards: [card],
+      settings: { ...scmSettings({ ...DEFAULT_SETTINGS, page: "a4", pageW: PAGE_SIZES.a4.w, pageH: PAGE_SIZES.a4.h }), ...over },
+    });
+    // Moved 1 mm, the sheet no longer matches Card Maker's template, so its steps are left out; the Studio file is still offered.
+    for (const [offsetX, steps] of [[0, true], [1, false]] as const) {
+      await show(<ExportDialog key={offsetX} project={project({ offsetX })} onClose={() => {}} />);
+      const said = document.body.textContent!;
+      expect([...document.body.querySelectorAll("button")].some((b) => b.textContent?.startsWith("Studio file (.studio3"))).toBe(true);
+      expect(said.includes("Cutting it with Silhouette Card Maker")).toBe(steps);
+      expect(said.split("make the first sheet plain paper")).toHaveLength(2);
+    }
+  });
+
   it("supports Electrostatic 12x12 Mat, Cut offset, force up to 50, and custom Silhouette mode steps", async () => {
     let s = letter();
     const set = vi.fn((f: (x: PrintSettings) => PrintSettings) => {
@@ -277,14 +326,14 @@ describe("cutting with Silhouette Card Maker", () => {
     expect(host.textContent).toContain("don't unload the mat yet");
     expect(host.textContent).toContain("260.4 × 196.9 mm outside edge to outside edge");
 
-    // Custom Silhouette layout renders steps with DXF As-is guidance on non-Letter paper.
-    const customA4 = cleanSettings({ ...DEFAULT_SETTINGS, page: "a4", pageW: PAGE_SIZES.a4.w, pageH: PAGE_SIZES.a4.h, registration: "silhouette", columns: 3, rows: 2, landscape: true });
-    await show(<ScmSteps s={customA4} />);
+    // Custom Silhouette layout renders steps with DXF As-is guidance on paper Studio files aren't made for.
+    const customA3 = cleanSettings({ ...DEFAULT_SETTINGS, page: "a3", pageW: PAGE_SIZES.a3.w, pageH: PAGE_SIZES.a3.h, registration: "silhouette", columns: 3, rows: 2, landscape: true });
+    await show(<ScmSteps s={customA3} />);
     expect(host.textContent).toContain("Open: As-is");
     expect(host.textContent).toContain("Center to Page");
 
-    // Partial slot selection (1 card on 3×2 A4 landscape) gives single-card Move To placement instead of Center to Page.
-    await show(<ScmSteps s={customA4} slots={[0]} />);
+    // Partial slot selection (1 card on 3×2 A3 landscape) gives single-card Move To placement instead of Center to Page.
+    await show(<ScmSteps s={customA3} slots={[0]} />);
     expect(host.textContent).toContain("63 × 88 mm");
     expect(host.textContent).toContain("Transform → Move To");
     expect(host.textContent).not.toContain("Center to Page");

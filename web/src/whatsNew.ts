@@ -15,6 +15,16 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-29-a4-studio-files",
+    date: "2026-12-29",
+    title: "Silhouette Studio cut files for A4",
+    items: [
+      "Print proxies on A4 and download a Studio file with the page, mat, marks and your cut offset already set, as Letter sheets have: 8 Magic cards to a sheet, on the standard or the Electrostatic mat. The calibration and cut test sheets have theirs too.",
+      "None has been cut yet, so make your first A4 sheet plain paper. Other paper sizes still use the DXF.",
+    ],
+    link: { to: "/print/calibrate", label: "Open Calibrate" },
+  },
+  {
     id: "2026-12-28-print-equipment",
     date: "2026-12-28",
     title: "Measure a printer, paper or cutter once",

@@ -14,7 +14,7 @@ interface Rect {
 
 /**
  * Writes a Silhouette Studio 5 document (.studio3) holding the card cut lines with the page, mat,
- * and registration marks already set up: US Letter (portrait or landscape), CAMEO 5, Standard
+ * and registration marks already set up: US Letter or A4 (portrait or landscape), CAMEO 5, Standard
  * 12 × 12 in sticky mat (`12x12`) or Cameo 5 Electrostatic Mat 12 × 12 in (`electrostatic_12x12`),
  * and 3 registration marks at 10 mm inset. Opens in Silhouette Studio Free (Basic) Edition with no
  * manual Page Setup or Print & Cut configuration.
@@ -41,6 +41,16 @@ interface Rect {
  *   `virtualH = 279.4` in each Polygon's inch coordinates and transform. That places all 3 marks,
  *   the red cut border (`259.4 × 195.9 mm`), all 8 cards, and the GPGL `TB123` job at the exact
  *   coordinates of a landscape Letter sheet aligned to the top-left of the virtual page.
+ * - A4 is `constant:a4` with a page of exactly 210 × 297 mm, a cut border of 200 × 287 mm and, on the
+ *   sticky mat, `matPos = (47.4, 3.9)`: read from the A4 documents inside Silhouette Studio 5 itself
+ *   (its A4 font template). Turned landscape it is written as landscape Letter is; Silhouette Card
+ *   Maker's a4-standard-v5.studio3, made in Studio, has the same fields and cutter job, on a page
+ *   typed as 11.69 × 8.27 in with no paper named. Landscape A4 on the Electrostatic Mat takes the
+ *   square page as Letter does: `297 × 297 mm` at `matPos = (3.90, 0.00)` with `bottom inset =
+ *   97.0076 mm`. That is the mat's whole active height, as tall as the page in Studio's own
+ *   Electrostatic Mat document (295 × 297 mm); the sheet fills only its top 210 mm, so no cut comes
+ *   near the edge. Nothing A4 on the Electrostatic Mat has been checked against a file Studio saved,
+ *   and no A4 file written here had been opened in Studio or cut (29 December 2026).
  * - Each cut shape is a fixed-size "Polygon" record (0x4d1 bytes) holding 12 rounded-rectangle
  *   Bézier nodes twice: in inches (with an inch->mm transform) and in mm from the page top-left.
  * - A group record after the shapes holds the bounding box around all cut shapes.
@@ -94,9 +104,24 @@ const ELECTROSTATIC_MAT = hex(
 
 const MEDIA_TAG = hex("050000006d65646961"); // u32(5) + "media"
 const LETTER_PAPER = hex("0f000000636f6e7374616e743a6c6574746572"); // u32(15) + "constant:letter"
+const A4_PAPER = hex("0b000000636f6e7374616e743a6134"); // u32(11) + "constant:a4"
 const CUSTOM_PAPER = hex("06000000637573746f6d"); // u32(6) + "custom"
 const ES_MAT_DELTA = ELECTROSTATIC_MAT.length - STICKY_MAT.length; // +28 bytes per PageSetup copy
-const CUSTOM_PAPER_DELTA = CUSTOM_PAPER.length - LETTER_PAPER.length; // -9 bytes when replacing constant:letter with custom
+
+/** The papers a .studio3 file can be set up for, portrait, mm. */
+export const STUDIO_PAPERS = { letter: { w: 215.9, h: 279.4 }, a4: { w: 210, h: 297 } } as const;
+export type StudioPaper = keyof typeof STUDIO_PAPERS;
+
+/**
+ * Which of them a page is, either way up, or null for any other size. A page a hair longer than A4
+ * isn't: A4 is already as tall as the Electrostatic Mat's active height.
+ */
+export function studioPaper(pageW: number, pageH: number): StudioPaper | null {
+  if (Math.max(pageW, pageH) > STUDIO_PAPERS.a4.h) return null;
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.05;
+  const is = ({ w, h }: { w: number; h: number }) => (near(pageW, w) && near(pageH, h)) || (near(pageW, h) && near(pageH, w));
+  return (Object.keys(STUDIO_PAPERS) as StudioPaper[]).find((k) => is(STUDIO_PAPERS[k])) ?? null;
+}
 
 /**
  * Corner radius used for square cards in .studio3. Every shape is written from Studio's own
@@ -395,7 +420,7 @@ interface PageSetupPatch {
 /**
  * Patches every PageSetup copy inside `part` (Copy #0 in `head`, Copies #1 and #2 in `tail`),
  * optionally replacing the 72-byte `12x12` mat descriptor with the 100-byte `electrostatic_12x12`
- * descriptor and/or replacing `constant:letter` with `custom`, updating all enclosing length fields.
+ * descriptor and/or replacing `constant:letter` with another paper, updating all enclosing length fields.
  */
 function patchPageSetups(part: Uint8Array, mat: CutMat, specs: PageSetupPatch[]): Uint8Array {
   const positions = findAllBytes(part, STICKY_MAT);
@@ -493,7 +518,8 @@ function templateSections(): (Uint8Array | null)[] {
  * The .studio3 file for one sheet's cuts. `trims` are the cards' trim boxes in mm from the page's
  * top left (already shifted by cutShiftX/cutShiftY if any); the cut follows each box with `radius`
  * mm corners, configured for either the standard sticky `12x12` mat or the Cameo 5 Electrostatic
- * 12 × 12 in mat (`electrostatic_12x12`).
+ * 12 × 12 in mat (`electrostatic_12x12`). The page is US Letter or A4 (`studioPaper`); the caller
+ * refuses any other.
  */
 export function cutTemplateStudio3(
   pageW: number,
@@ -507,11 +533,14 @@ export function cutTemplateStudio3(
   const portrait = pageH >= pageW;
   const es = mat === "electrostatic";
   // Studio 5 hardcodes `force_portrait = true` on `electrostatic_12x12` (enforcing width <= height),
-  // so landscape Letter uses a square `custom` 279.4 × 279.4 mm virtual page with a larger bottom
-  // mark inset (73.51 mm) that puts all 3 marks and all cut paths at exact landscape Letter coords.
+  // so a landscape sheet uses a square `custom` virtual page as wide as it (279.4 mm for Letter, 297 mm
+  // for A4) with a larger bottom mark inset (73.51 or 97.01 mm) that puts all 3 marks and all cut
+  // paths at exact landscape coords.
   const esLandscape = es && !portrait;
   const virtualH = esLandscape ? pageW : pageH;
   const bottomInset = esLandscape ? virtualH - pageH + STUDIO_INSET : STUDIO_INSET;
+  // The paper to name instead of the template's Letter.
+  const paperSpec = esLandscape ? CUSTOM_PAPER : studioPaper(pageW, pageH) === "a4" ? A4_PAPER : undefined;
   const sections = templateSections();
   const doc = sections[0]!;
 
@@ -542,7 +571,7 @@ export function cutTemplateStudio3(
   new DataView(rawTail.buffer).setUint32(GROUP_SERIAL, 0x076000 + 0x13 * trims.length, true);
 
   const grow = (trims.length - TEMPLATE_POLYS) * POLY_SIZE;
-  const copy0Delta = (es ? ES_MAT_DELTA : 0) + (esLandscape ? CUSTOM_PAPER_DELTA : 0);
+  const copy0Delta = (es ? ES_MAT_DELTA : 0) + (paperSpec ? paperSpec.length - LETTER_PAPER.length : 0);
   const hv = new DataView(rawHead.buffer);
   hv.setUint32(TREE_LEN, hv.getUint32(TREE_LEN, true) + grow, true);
   hv.setUint32(TREE_COUNT, trims.length + 1, true);
@@ -563,7 +592,7 @@ export function cutTemplateStudio3(
       cutBorder,
       markLen: lengthMm,
       insets23: esLandscape ? [STUDIO_INSET, bottomInset] : undefined,
-      paperSpec: esLandscape ? CUSTOM_PAPER : undefined,
+      paperSpec,
       regMarks: esLandRegMarks,
       portraitFlag: portrait || esLandscape ? 1 : 0,
     },
@@ -577,7 +606,7 @@ export function cutTemplateStudio3(
       cutBorder,
       markLen: lengthMm,
       insets23: esLandscape ? [STUDIO_INSET, bottomInset] : undefined,
-      paperSpec: esLandscape ? CUSTOM_PAPER : undefined,
+      paperSpec,
       regMarks: esLandRegMarks,
       portraitFlag: esLandscape ? 1 : undefined,
       outerDeltaAt: -4,

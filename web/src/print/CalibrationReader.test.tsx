@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { calibrationScales, cleanSettings, DEFAULT_SETTINGS, grid, scmSettings, type CalibrationRecord, type PrintSettings } from "@yama/core/print";
+import { calibrationScales, cleanSettings, DEFAULT_SETTINGS, grid, PAGE_SIZES, scmSettings, type CalibrationRecord, type PrintSettings } from "@yama/core/print";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -60,6 +60,19 @@ describe("reading the calibration sheet", () => {
     const [blob, name] = saveFile.mock.calls.at(-1)!;
     expect(name).toMatch(/^Calibration sheet cut.*\.studio3$/);
     expect(((await blob) as Blob).size).toBeGreaterThan(1000);
+  });
+
+  it("has a Studio file for A4 with the mat and Cut offset, and the DXF for paper it isn't made for", async () => {
+    const a4 = scmSettings(settings({ page: "a4", pageW: PAGE_SIZES.a4.w, pageH: PAGE_SIZES.a4.h, registration: "scm", cutMat: "electrostatic", cutShiftX: -0.1, cutShiftY: -0.2 }));
+    await show(<CalibrationReader onToggle={() => {}} settings={a4} onApply={() => {}} />);
+    const cut = () => [...host.querySelectorAll("button")].find((b) => b.textContent!.startsWith("Its cut file"))!;
+    expect(cut().textContent).toBe("Its cut file (.studio3)");
+    expect(host.textContent).toContain("make the first sheet plain paper");
+    await act(async () => cut().click());
+    expect(saveFile.mock.calls.at(-1)![1]).toBe("Calibration sheet cut (electrostatic) landed R-0.10 D-0.20.studio3");
+    await show(<CalibrationReader onToggle={() => {}} settings={scmSettings(settings({ page: "legal", pageW: PAGE_SIZES.legal.w, pageH: PAGE_SIZES.legal.h, registration: "scm" }))} onApply={() => {}} />);
+    expect(cut().textContent).toBe("Its cut file (DXF)");
+    expect(host.textContent).not.toContain("make the first sheet plain paper");
   });
 
   it("works out one move of the whole back page and changes nothing until asked", async () => {

@@ -5,8 +5,8 @@ routes:
 files:
   - web/src/print/
   - packages/core/src/print/
-looked: 2026-12-29 2660dfa34f2e laptop and phone, local copy with made-up data
-worked: never
+looked: 2026-12-29 2497a43277d5 laptop and phone, the Print dialog only, made-up answers instead of a server: A4 with and without the cutting steps; the rest was looked at earlier today, before the first-sheet warning moved
+worked: 2026-12-29 60d5c72a645d laptop and phone, a real server with made-up data and uploaded pictures: every step, on A4 with Silhouette marks and a plain Letter layout; MPC Autofill's and Scryfall's pictures not reached
 ---
 
 One project: its cards, the sheet and the layout, down to the PDF and the cut file.
@@ -33,7 +33,7 @@ One project: its cards, the sheet and the layout, down to the PDF and the cut fi
 - The buttons beside the name don't share a middle line: Print sits higher than Share, Undo lower (laptop, 27 Dec 2026).
 - Columns and Rows cut "As many as fit" short in the side pane (laptop, 27 Dec 2026).
 - The picture picker says "Filter 1 images" (27 Dec 2026).
-- The Works steps were done on 27 Dec 2026 in the real page with made-up server answers, and passed. Saving to a real server wasn't, so `worked` isn't recorded.
+- The sheet preview doesn't show Missing bleed or the colour settings (Brightness and the rest); only the PDF has them (29 Dec 2026).
 
 ## Leave alone
 

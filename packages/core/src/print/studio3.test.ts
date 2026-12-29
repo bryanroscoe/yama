@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
+  CARD_SIZES,
+  CUT_MATS,
   cutTemplateStudio3,
   cutTrims,
   DEFAULT_SETTINGS,
@@ -65,7 +68,7 @@ describe("Silhouette Studio .studio3 export", () => {
     expect(studio3Problem(scmLetter())).toBeNull();
     expect(studio3Problem(scmLetter({ scmMarks: 4 }))).toMatch(/3-corner/);
     expect(studio3Problem(scmLetter({ scmBorderless: true }))).toMatch(/borderless/i);
-    expect(studio3Problem(scmLetter({ page: "a4", pageW: PAGE_SIZES.a4.w, pageH: PAGE_SIZES.a4.h }))).toMatch(/US Letter/);
+    expect(studio3Problem(scmLetter({ page: "a3", pageW: PAGE_SIZES.a3.w, pageH: PAGE_SIZES.a3.h }))).toMatch(/US Letter and A4/);
     expect(studio3Problem({ ...DEFAULT_SETTINGS, registration: "silhouette", registrationInset: 10 })).toBeNull();
     expect(studio3Problem({ ...DEFAULT_SETTINGS, registration: "silhouette", registrationInset: 15 })).toMatch(/10 mm/);
   });
@@ -253,6 +256,45 @@ describe("Silhouette Studio .studio3 export", () => {
     const ps0Sq = findAllBytes(docSq, ES_MAT_HDR)[0]! - 0x56;
     expect(dvSq.getFloat32(ps0Sq + 0x16, true)).toBeCloseTo(10.0076, 3);
     expect(docSq[findAllBytes(docSq, mediaTag)[0]! + 0xe2]).toBe(1);
+  });
+
+  it("keeps US Letter files byte for byte what they were before A4", () => {
+    // SHA-256 of the files at f1fc0346, the last main without A4, three Cut offsets hashed in turn.
+    const before: Record<string, string> = {
+      "3 of 8 cards, landscape, electrostatic": "4a7e50eafcb996c9d87ea04ab12fa096a71041743ee579cc9f6a3141a0dacb89",
+      "3 of 8 cards, landscape, sticky": "815e19c7b228b2e08886937eb83e5cd6f2d60e40afbb7b735432131bed7b61c1",
+      "6 cards, custom landscape, square corners, electrostatic": "e5872348060e478af4a954b3b884f1f24e324fad5f68053d4ef27be5e5911d1f",
+      "6 cards, custom landscape, square corners, sticky": "5565af4d3dfd9ff7a029b493d856b603eddb734a1c7552481cf5992d9e30ab8b",
+      "6 cards, custom portrait, electrostatic": "8e9961aab8b2f1d10e8cde10aecf12e35921e7856f8d2612035818ee0975ed1f",
+      "6 cards, custom portrait, sticky": "af4636266d7df22d250748ae1fa8ec009eacdc8209aa01ca66c97fdc0c833c3b",
+      "8 Japanese cards, landscape, electrostatic": "ce4202e04898c9a01b06eedab760d01c4a3c04132932e55063528bc9bb767509",
+      "8 Japanese cards, landscape, sticky": "f71a2f197f467b8c13b6f134b08a20c69f63db21471215179263940deb854c81",
+      "8 cards, landscape, electrostatic": "0f626b0f1abf0bd85ca7fa4d7e45b15fa97f97efb6c5098a55ae3f49f4f7596d",
+      "8 cards, landscape, sticky": "1030074537f30a9286e274cf1977bab4bdac3ab8b6a36c50a1894c235f91ac5a",
+    };
+    const letter = { ...DEFAULT_SETTINGS, page: "letter" as const, pageW: PAGE_SIZES.letter.w, pageH: PAGE_SIZES.letter.h };
+    const custom = { ...letter, registration: "silhouette" as const, registrationInset: 10, columns: 3, rows: 2 };
+    const layouts: Record<string, PrintSettings> = {
+      "8 cards, landscape": scmLetter(),
+      "3 of 8 cards, landscape": scmLetter(),
+      "8 Japanese cards, landscape": scmLetter({ card: "japanese", cardW: CARD_SIZES.japanese.w, cardH: CARD_SIZES.japanese.h }),
+      "6 cards, custom portrait": custom,
+      "6 cards, custom landscape, square corners": { ...custom, landscape: true, roundCorners: false },
+    };
+    const now: Record<string, string> = {};
+    for (const [name, s] of Object.entries(layouts)) {
+      expect(studio3Problem(s)).toBeNull();
+      for (const mat of CUT_MATS) {
+        const hash = createHash("sha256");
+        for (const [cutShiftX, cutShiftY] of [[0, 0], [-0.1, -0.2], [0.5, 0.35]]) {
+          const x = { ...s, cutShiftX: cutShiftX!, cutShiftY: cutShiftY! };
+          const { pageW, pageH, trims } = sheetTrims(x, name.startsWith("3 of") ? [1, 4, 6] : undefined);
+          hash.update(cutTemplateStudio3(pageW, pageH, cutTrims(trims, x), studio3CornerRadius(x), studio3MarkLength(x), mat));
+        }
+        now[`${name}, ${mat}`] = hash.digest("hex");
+      }
+    }
+    expect(now).toEqual(before);
   });
 
   it("shifts GPGL paths when cutShiftX / cutShiftY are applied", () => {

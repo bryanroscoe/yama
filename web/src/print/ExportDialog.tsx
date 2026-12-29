@@ -42,6 +42,7 @@ import {
   slotsUnderMarks,
   stepCardReprint,
   studio3Problem,
+  studio3Untried,
   toggleCardReprint,
   alphaBandWords,
   backsTurned,
@@ -220,13 +221,12 @@ function ScmNote({ s }: { s: PrintSettings }) {
   );
 }
 
+/** Whether the cutting steps are for these sheets: not when Card Maker's template won't line up with them. */
+const hasCutSteps = (s: PrintSettings) => s.registration !== "none" && !(s.registration === "scm" && ("problem" in scmFor(s) || scmProblem(s)));
+
 /** How to print and cut the sheets with Silhouette Studio (SCM or custom Silhouette layout). */
 function SilhouetteCut({ s, slots }: { s: PrintSettings; slots: number[] }) {
-  if (s.registration === "none") return null;
-  if (s.registration === "scm") {
-    const found = scmFor(s);
-    if ("problem" in found || scmProblem(s)) return null;
-  }
+  if (!hasCutSteps(s)) return null;
   return (
     <Details
       label={s.registration === "scm" ? "Cutting it with Silhouette Card Maker" : "Cutting it with Silhouette"}
@@ -1236,6 +1236,8 @@ export function ExportDialog({
               </Button>
             )}
           </ActionBar>
+          {/* The cutting steps say it too, when they show. */}
+          {!studio3Issue && !hasCutSteps(s) && studio3Untried(s) && <p className="small dim">{studio3Untried(s)}</p>}
           {mixedCutSheets && (
             <p className="small dim">
               Selected sheets have different numbers of cards: the cut file covers all {cutSlots.length} occupied slots across them (select a partial sheet alone to cut only its
