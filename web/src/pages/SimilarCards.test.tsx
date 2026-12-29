@@ -47,6 +47,8 @@ function show(deckId?: string) {
 }
 const section = () => document.querySelector<HTMLElement>(".cp-like");
 const names = () => [...section()!.querySelectorAll<HTMLElement>(".cards-card")].map((b) => b.getAttribute("aria-label"));
+/** Wait for `check` to hold: a page that asks the server takes several turns, more on a busy machine. */
+const settled = (check: () => void) => vi.waitFor(async () => { await act(async () => {}); check(); }, { timeout: 3000 });
 const press = (label: string) => act(() => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("aria-label") === label || b.textContent === label)!.click());
 
 beforeEach(() => {
@@ -110,16 +112,16 @@ describe("cards like this one", () => {
   it("asks the server each time a card opens, and keeps focus on the way back while one loads", async () => {
     let mystic: SimilarAnswer = LIKE["Elvish Mystic"]!;
     let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
     const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       const name = decodeURIComponent(/o-([^/?]+)/.exec(url)?.[1] ?? "");
       if (url.includes("/similar")) return json(name === "Elvish Mystic" ? mystic : LIKE[name]);
-      if (url === "/api/cards/o-Elvish%20Mystic" || url === "/api/cards/o-Elvish Mystic") await new Promise<void>((r) => (release = r));
+      if (url === "/api/cards/o-Elvish%20Mystic" || url === "/api/cards/o-Elvish Mystic") await held;
       if (/\/api\/cards\/o-[^/]+$/.test(url)) return json({ card: found(name), printings: [], rulings: [] });
       return json(url.includes("/collection") ? [] : { decks: [], combos: [], more_combos: 0 });
     }));
     client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
-    const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))));
     act(() =>
       root.render(
         <QueryClientProvider client={client}>
@@ -129,23 +131,22 @@ describe("cards like this one", () => {
         </QueryClientProvider>,
       ),
     );
-    await settle();
+    await settled(() => expect(names()).toContain("Elvish Mystic"));
     press("Elvish Mystic");
-    await settle();
     // Its details are still on the way: only the way back is drawn, with focus.
-    expect(document.querySelector("h1")).toBeNull();
-    expect(document.activeElement!.getAttribute("aria-label")).toBe("Llanowar Elves");
+    await settled(() => {
+      expect(document.querySelector("h1")).toBeNull();
+      expect(document.activeElement!.getAttribute("aria-label")).toBe("Llanowar Elves");
+    });
     release();
-    await settle();
-    expect(names()).toEqual(["Fyndhorn Elves"]);
+    await settled(() => expect(names()).toEqual(["Fyndhorn Elves"]));
     expect(document.activeElement!.getAttribute("aria-label")).toBe("Llanowar Elves");
     // Back, a copy or a deck changes elsewhere, and the card is opened again.
     press("Llanowar Elves");
     mystic = { yours: [found("Boreal Druid", { free: 1, owned: 1 })], others: [] };
-    await settle();
+    await settled(() => expect(names()).toContain("Elvish Mystic"));
     press("Elvish Mystic");
-    await settle();
-    expect(names()).toEqual(["Boreal Druid"]);
+    await settled(() => expect(names()).toEqual(["Boreal Druid"]));
   });
 
   it("says in its help whether any of them is yours to use", () => {
