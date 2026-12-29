@@ -14,7 +14,7 @@ files:
   - web/public/docs/
   - web/public/site-prose-v1.css
   - web/public/site-notice.html
-looked: 2026-12-28 a868b98be0f4 the assistant guide only, laptop and phone, local copy
+looked: 2026-12-29 9b7f1e7031b9 the assistant guide only, laptop and phone, local copy with made-up data
 worked: never
 ---
 

@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/print/
   - packages/core/src/print/
-looked: 2026-12-27 b5209f5e209f 1440, 1100, 900, phone; made-up project, the cut reader and every tab
+looked: 2026-12-29 2660dfa34f2e laptop and phone, local copy with made-up data
 worked: never
 ---
 

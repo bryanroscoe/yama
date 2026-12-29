@@ -12,8 +12,8 @@ files:
   - web/src/print/FeedGuide.tsx
   - web/src/print/Fold.tsx
   - web/src/print/print.css
-looked: 2026-12-28 9f710ef716de local copy, 1440 and phone: every step, a new empty account, adding and editing a paper (a number saved elsewhere meanwhile), connection cut, a cut read after another paper's sheet
-worked: 2026-12-28 9f710ef716de local copy, 1440 and phone: every step, a new empty account, adding and editing a paper (a number saved elsewhere meanwhile), connection cut, a cut read after another paper's sheet
+looked: 2026-12-29 c94e388b2bca laptop and phone, local copy with made-up data
+worked: 2026-12-29 c94e388b2bca laptop and phone, local copy with made-up data
 ---
 
 Line the backs up with the fronts, and the cuts with the print, for one print profile, with no project open.

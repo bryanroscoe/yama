@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/pages/WhatsNew.tsx
   - web/src/whatsNew.ts
-looked: 2026-12-28 dc6206f46e45 laptop and phone, the similar cards entry
+looked: 2026-12-29 184f91181128 laptop and phone, local copy with made-up data
 worked: never
 ---
 
