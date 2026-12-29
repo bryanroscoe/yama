@@ -103,7 +103,6 @@ fn dance_with_calamity_exiles_as_many_as_you_like() {
 /// "When Ao dies, choose one — ... Put two +1/+1 counters on each permanent you control that's
 /// a creature or Vehicle."
 #[test]
-#[ignore = "phase bug: Ao, the Dawn Sky's death modes are unimplemented (put_counter_tail and the look-at-seven mode)"]
 fn ao_puts_two_counters_on_each_creature_when_it_dies() {
     big_stack(|| {
         let mut t = Board::new(2).field(0, "Ao, the Dawn Sky").field(0, "Grizzly Bears").hand(0, "Lightning Bolt").hand(0, "Lightning Bolt").lands(0, "Mountain", 2).build();
@@ -289,7 +288,6 @@ fn deification_gives_the_chosen_planeswalkers_hexproof() {
 /// "Gain control of all creatures target opponent controls until end of turn. Untap those
 /// creatures. They gain haste until end of turn. You can't attack that player this turn."
 #[test]
-#[ignore = "phase bug: Call for Aid's \"they gain haste\" goes to the targeted player, not the creatures, so they can't attack"]
 fn call_for_aid_borrows_an_opponents_creatures_with_haste() {
     big_stack(|| {
         let mut t = Board::new(3).hand(0, "Call for Aid").lands(0, "Mountain", 5).field(1, "Hill Giant").build();
@@ -304,7 +302,6 @@ fn call_for_aid_borrows_an_opponents_creatures_with_haste() {
 }
 
 #[test]
-#[ignore = "phase bug: Call for Aid's \"you can't attack that player this turn\" is unimplemented (and the creatures get no haste)"]
 fn call_for_aid_cant_attack_the_player_it_borrowed_from() {
     big_stack(|| {
         let mut t = Board::new(3).hand(0, "Call for Aid").lands(0, "Mountain", 5).field(1, "Hill Giant").build();
@@ -323,7 +320,6 @@ fn call_for_aid_cant_attack_the_player_it_borrowed_from() {
 /// pay {X}, where X is the number of cards in their hand. If they don't, they can't attack you
 /// this combat."
 #[test]
-#[ignore = "phase bug: Champions of Minas Tirith's \"they can't attack you this combat\" is unimplemented"]
 fn champions_of_minas_tirith_keep_attackers_off_the_monarch() {
     big_stack(|| {
         let mut t = Board::new(3).hand(0, "Champions of Minas Tirith").lands(0, "Plains", 6).field(1, "Grizzly Bears").hand(1, "Opt").build();
@@ -360,7 +356,6 @@ fn dearly_departed_gives_humans_a_counter_from_the_graveyard() {
 
 /// "When this Aura enters, you become the monarch. The monarch controls enchanted creature."
 #[test]
-#[ignore = "phase bug: Fealty to the Realm's \"the monarch controls enchanted creature\" is unimplemented"]
 fn fealty_to_the_realm_gives_the_creature_to_the_monarch() {
     big_stack(|| {
         let mut t = Board::new(2).hand(0, "Fealty to the Realm").lands(0, "Island", 5).field(1, "Hill Giant").build();
@@ -377,7 +372,6 @@ fn fealty_to_the_realm_gives_the_creature_to_the_monarch() {
 /// "Once during each of your turns, you may cast an artifact spell from your graveyard. If you
 /// cast a spell this way, that artifact enters tapped."
 #[test]
-#[ignore = "phase bug: Edgar, Master Machinist's graveyard casting is unimplemented"]
 fn edgar_casts_an_artifact_from_the_graveyard() {
     big_stack(|| {
         let t = Board::new(2).field(0, "Edgar, Master Machinist").grave(0, "Spellbook").lands(0, "Plains", 1).build();
@@ -390,7 +384,6 @@ fn edgar_casts_an_artifact_from_the_graveyard() {
 /// a creature card in your graveyard that hasn't been chosen. Return each card chosen this way
 /// to the battlefield under your control." Ben picks the Hill Giant; Cy mustn't be offered it.
 #[test]
-#[ignore = "phase bug: Rejoin the Fight offers the second opponent the card the first already chose, so as few as one creature comes back"]
 fn rejoin_the_fight_returns_a_different_creature_per_opponent() {
     big_stack(|| {
         let mut t = Board::new(3).hand(0, "Rejoin the Fight").lands(0, "Swamp", 6).grave(0, "Hill Giant").grave(0, "Craw Wurm").build();
@@ -477,7 +470,6 @@ fn loamcrafter_faun_trades_lands_for_permanents() {
 
 /// "Sacrifice a land: Add one mana of any type the sacrificed land could produce."
 #[test]
-#[ignore = "phase bug: Squandered Resources' mana ability is unimplemented"]
 fn squandered_resources_turns_a_land_into_its_mana() {
     big_stack(|| {
         let mut t = Board::new(2).field(0, "Squandered Resources").lands(0, "Forest", 1).build();
@@ -508,7 +500,6 @@ fn windgraces_judgment_destroys_one_per_opponent() {
 /// value less than or equal to the number of loyalty counters on Nissa, you may put that card
 /// onto the battlefield."
 #[test]
-#[ignore = "phase bug: Nissa, Steward of Elements' [0] puts nothing onto the battlefield, not even a land (\"or a creature card with mana value up to her loyalty\" is unimplemented)"]
 fn nissa_puts_a_small_creature_from_the_top_onto_the_battlefield() {
     big_stack(|| {
         let mut t = Board::new(2).field(0, "Nissa, Steward of Elements").top(0, "Grizzly Bears").build();
@@ -521,7 +512,6 @@ fn nissa_puts_a_small_creature_from_the_top_onto_the_battlefield() {
 }
 
 #[test]
-#[ignore = "phase bug: Nissa, Steward of Elements' [0] puts nothing onto the battlefield, not even a land"]
 fn nissa_puts_a_land_from_the_top_onto_the_battlefield() {
     big_stack(|| {
         let mut t = Board::new(2).field(0, "Nissa, Steward of Elements").top(0, "Forest").build();
@@ -631,7 +621,6 @@ fn negative_zone_portal_exiles_and_draws_for_a_creature() {
 /// artifact, flip a coin. If you lose the flip, sacrifice this artifact and return a card
 /// exiled with it at random to its owner's hand."
 #[test]
-#[ignore = "phase bug: Negative Zone Portal's upkeep coin flip is unimplemented; with four creatures exiled nothing happens"]
 fn negative_zone_portal_flips_a_coin_with_four_creatures_exiled() {
     big_stack(|| {
         let mut b = Board::new(2).field(0, "Negative Zone Portal").lands(0, "Wastes", 8);
@@ -674,7 +663,6 @@ fn negative_zone_portal_flips_a_coin_with_four_creatures_exiled() {
 /// permanents, choose a different opponent. Each opponent gains control of the permanent for
 /// which they were chosen."
 #[test]
-#[ignore = "phase bug: Dack Fayden's \"they're goaded\" and \"each opponent gains control\" are unimplemented"]
 fn dack_fayden_gives_each_opponent_a_goaded_creature() {
     big_stack(|| {
         let mut t = Board::new(3).hand(0, "Dack Fayden, Helping Hand").lands(0, "Plains", 6).top(0, "Hill Giant").top(0, "Craw Wurm").build();
@@ -704,7 +692,6 @@ fn darksteel_angel_stops_minus_counters_on_your_creatures() {
 
 /// "At the beginning of each upkeep, if you're the monarch, create a Gingerbrute token."
 #[test]
-#[ignore = "phase bug: Ginger, Queen of Sweets' \"create a Gingerbrute token\" is unimplemented"]
 fn ginger_makes_a_gingerbrute_each_upkeep_for_the_monarch() {
     big_stack(|| {
         let mut t = Board::new(2).hand(0, "Ginger, Queen of Sweets").lands(0, "Wastes", 6).build();
@@ -753,7 +740,6 @@ fn jaces_machinations_lets_jace_act_at_instant_speed() {
 /// "Whenever you gain life, you may pay that much life. If you do, draw that many cards. {T}:
 /// Each opponent loses 1 life and you gain 1 life."
 #[test]
-#[ignore = "phase bug: Niv-Mizzet, Ghost Counsel's \"pay that much life\" is unimplemented, so gaining life draws nothing"]
 fn niv_mizzet_ghost_counsel_turns_life_gained_into_cards() {
     big_stack(|| {
         let mut t = Board::new(2).field(0, "Niv-Mizzet, Ghost Counsel").build();
@@ -901,7 +887,6 @@ fn furygale_flocking_makes_two_flyers_per_opponent() {
 /// damage that would be dealt to you is prevented, put that many +1/+1 counters on this
 /// creature."
 #[test]
-#[ignore = "phase bug: Selfless Squire gets no counters when damage to you is prevented (the trigger mode is unsupported)"]
 fn selfless_squire_grows_from_prevented_damage() {
     big_stack(|| {
         let mut t = Board::new(2).hand(0, "Selfless Squire").lands(0, "Plains", 4).hand(1, "Lightning Bolt").lands(1, "Mountain", 1).build();

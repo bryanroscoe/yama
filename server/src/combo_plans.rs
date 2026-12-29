@@ -3,9 +3,13 @@
 //! A computer's seat is told the combos Commander Spellbook lists in its deck (`crate::combos`).
 //! Rehearsing them (`yama_play::Engine::learn_combos`) shows which it can win with: those it then
 //! looks for with its tutors, holding back the spell that finishes them; the rest it does not
-//! chase. Rehearsing takes up to a few seconds a combo, so it is done once per list and engine,
+//! chase. Rehearsing takes up to half a minute a combo, so it is done once per list and engine,
 //! in the background, one list at a time, and kept here. A game that starts before the answer is
-//! in plays as before: its seat rehearses up to four of its combos itself, in its first turns.
+//! in plays as before: its seat rehearses up to four of its combos itself, as it decides whether to
+//! keep its opening hand. Once the answer is in, no new game of the list rehearses anything: a combo
+//! whose rehearsal ran out of work, or that comes after the 40 rehearsed, is kept as one the seat
+//! can't win with, marked `undecided`, and one listed since counts as one until the list is learned
+//! again.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -16,8 +20,8 @@ use yama_play::{ComboPlan, Engine, SeatCombo, SeatDeck};
 
 use crate::decks::DeckCard;
 
-/// The combos kept for `list_hash` under the running engine, each with its plan (none for one the
-/// rehearsal could not set out); `None` when the list hasn't been rehearsed under this engine.
+/// The combos kept for `list_hash` under the running engine, each with its plan; `None` when the
+/// list hasn't been rehearsed under this engine.
 pub async fn stored(pool: &SqlitePool, list_hash: &str) -> sqlx::Result<Option<Vec<SeatCombo>>> {
     let row: Option<String> = sqlx::query_scalar("SELECT combos FROM combo_plans WHERE list_hash = ? AND engine = ?")
         .bind(list_hash)
@@ -118,7 +122,8 @@ impl Planner {
                     Ok(planned) => {
                         let wins = planned.iter().filter(|c| matches!(c.plan, Some(ComboPlan::Wins { .. }))).count();
                         let makes = planned.iter().filter(|c| matches!(c.plan, Some(ComboPlan::Makes { .. }))).count();
-                        tracing::info!(list = %list_hash, combos = count, wins, makes, secs = started.elapsed().as_secs_f32(), "rehearsed a list's combos");
+                        let undecided = planned.iter().filter(|c| matches!(c.plan, Some(ComboPlan::NoWin { undecided: true }))).count();
+                        tracing::info!(list = %list_hash, combos = count, wins, makes, undecided, secs = started.elapsed().as_secs_f32(), "rehearsed a list's combos");
                     }
                     Err(error) => {
                         tracing::warn!(list = %list_hash, error = %format!("{error:#}"), "couldn't rehearse a list's combos");
@@ -142,13 +147,17 @@ pub async fn for_analysis(st: &crate::routes::AppState, cards: &[DeckCard], save
         the seat would: the rest of its library is filled from the list. `wins` it can play: in a game \
         it fetches their missing cards with its tutors and holds back the cards the winning line casts \
         (`holds`, and `with`: the spell outside the combo that finishes it); `setup` names a permanent \
-        outside the combo that has to be out first (a drain on deaths, a repeatable mana sink), and \
-        `makes` what the loop made without bound, in the engine's terms. `makes` lists combos whose \
+        outside the combo that has to be out first (a drain on deaths, a repeatable mana sink), \
+        `finish` a card that a line milling its own library casts once it has (Thassa's Oracle from \
+        the graveyard), and `makes` what the loop made without bound, in the engine's terms. `makes` lists combos whose \
         loop ran but made something no payoff the rehearsal tried turned into a win (an X spell, a \
-        permanent of the list set out first): the list may lack a payoff the engine can play. Neither \
-        those nor `no_win` it chases (it still plays one if it happens to hold all of it). A miss can be \
-        the engine's: a card it can't yet run, a choice it can't make, a win that comes from attacking. \
-        Worked out once per list and engine version, in the background.";
+        permanent of the list set out first): the list may lack a payoff the engine can play. \
+        `undecided` lists combos it can't speak for: it gave up before it had tried every line, or the \
+        combo comes after the 40 it rehearses for a list. \
+        It chases neither those nor `makes` nor `no_win` (it still plays one if it happens to hold all \
+        of it). A miss can be the engine's: a card it can't yet run, a choice it can't make, a win that \
+        comes from attacking. `not_rehearsed` counts the combos still waiting for an answer. Worked out \
+        once per list and engine version, in the background.";
     if !st.cfg.ai_combos {
         return json!({"status": "off", "note": note});
     }
@@ -180,37 +189,68 @@ pub async fn for_analysis(st: &crate::routes::AppState, cards: &[DeckCard], save
         let (deck, _) = crate::play::resolve(&engine, cards);
         st.play.plans.request(st.pool.clone(), engine.clone(), hash.clone(), deck, found.iter().map(|c| SeatCombo { plan: None, ..c.clone() }).collect());
     }
-    let link = |id: &str| format!("https://commanderspellbook.com/combo/{id}/");
-    let wins: Vec<Value> = found
-        .iter()
-        .filter_map(|c| match &c.plan {
-            Some(ComboPlan::Wins { with, cast, setup, makes }) => {
-                Some(json!({"id": c.id, "cards": c.cards, "with": with, "holds": cast, "setup": setup, "makes": makes, "link": link(&c.id)}))
-            }
-            _ => None,
-        })
-        .collect();
-    let makes: Vec<Value> = found
-        .iter()
-        .filter_map(|c| match &c.plan {
-            Some(ComboPlan::Makes { makes }) => Some(json!({"id": c.id, "cards": c.cards, "makes": makes, "link": link(&c.id)})),
-            _ => None,
-        })
-        .collect();
-    let no_win: Vec<Value> = found
-        .iter()
-        .filter(|c| matches!(c.plan, Some(ComboPlan::NoWin)))
-        .map(|c| json!({"id": c.id, "cards": c.cards, "link": link(&c.id)}))
-        .collect();
-    let not_rehearsed = found.iter().filter(|c| c.plan.is_none()).count();
+    let answers = Answers::of(&found);
     json!({
         "status": if covered { "ready" } else if saved { "working" } else { "not_learned" },
         "engine": yama_play::ENGINE_VERSION,
         "combos": found.len(),
-        "wins": wins,
-        "makes": makes,
-        "no_win": no_win,
-        "not_rehearsed": not_rehearsed,
+        "wins": answers.wins,
+        "makes": answers.makes,
+        "no_win": answers.no_win,
+        "undecided": answers.undecided,
+        "not_rehearsed": answers.not_rehearsed,
         "note": note,
     })
+}
+
+/// A list's combos by what rehearsing them showed, as the deck analysis lists them.
+#[derive(Default)]
+struct Answers {
+    wins: Vec<Value>,
+    makes: Vec<Value>,
+    no_win: Vec<Value>,
+    undecided: Vec<Value>,
+    not_rehearsed: usize,
+}
+
+impl Answers {
+    fn of(combos: &[SeatCombo]) -> Self {
+        let mut out = Self::default();
+        for c in combos {
+            let link = format!("https://commanderspellbook.com/combo/{}/", c.id);
+            match &c.plan {
+                Some(ComboPlan::Wins { with, cast, setup, makes, finish }) => out.wins.push(json!({
+                    "id": c.id, "cards": c.cards, "with": with, "holds": cast, "setup": setup, "finish": finish, "makes": makes, "link": link
+                })),
+                Some(ComboPlan::Makes { makes }) => out.makes.push(json!({"id": c.id, "cards": c.cards, "makes": makes, "link": link})),
+                Some(ComboPlan::NoWin { undecided: false }) => out.no_win.push(json!({"id": c.id, "cards": c.cards, "link": link})),
+                Some(ComboPlan::NoWin { undecided: true }) => out.undecided.push(json!({"id": c.id, "cards": c.cards, "link": link})),
+                None => out.not_rehearsed += 1,
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_analysis_names_every_rehearsed_combo_once() {
+        let combo = |id: &str, plan: Option<ComboPlan>| SeatCombo { id: id.into(), cards: vec!["Opt".into(), "Preordain".into()], plan };
+        let wins = ComboPlan::Wins { with: vec!["Fireball".into()], cast: vec![], setup: vec![], makes: vec![], finish: vec!["Thassa's Oracle".into()] };
+        let answers = Answers::of(&[
+            combo("w", Some(wins)),
+            combo("m", Some(ComboPlan::Makes { makes: vec![] })),
+            combo("n", Some(ComboPlan::NoWin { undecided: false })),
+            combo("u", Some(ComboPlan::NoWin { undecided: true })),
+            combo("p", None),
+        ]);
+        let ids = |list: &[Value]| list.iter().map(|c| c["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!([ids(&answers.wins), ids(&answers.makes), ids(&answers.no_win), ids(&answers.undecided)], [["w"], ["m"], ["n"], ["u"]]);
+        assert_eq!(answers.not_rehearsed, 1);
+        assert_eq!((&answers.wins[0]["with"][0], &answers.wins[0]["finish"][0]), (&json!("Fireball"), &json!("Thassa's Oracle")));
+        assert_eq!(answers.undecided[0]["link"], "https://commanderspellbook.com/combo/u/");
+    }
 }

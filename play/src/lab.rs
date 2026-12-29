@@ -63,7 +63,7 @@ use crate::{DeckLine, Engine, SeatDeck};
 /// The engine label every result line carries. Through 28 Oct 2026 the fork was phase v0.113.0
 /// plus Yama's fixes ("phase-rs v0.113.0+aifix+tempo+endgame+stallfix+cardfix+recovery1": AI,
 /// stall, card and recovery fixes; docs/engine-recovery-2026-10-25.md). Since 29 Oct 2026 it is
-/// upstream phase v0.119.0, updated to v0.122.0 on 11 Nov and v0.141.0 on 6 Dec, with Yama's commits rebased on top (bryanroscoe/yama-phase at
+/// upstream phase v0.119.0, updated to v0.122.0 on 11 Nov, v0.141.0 on 6 Dec and v0.143.0 on 28 Dec, with Yama's commits rebased on top (bryanroscoe/yama-phase at
 /// deploy/phase-rev). Use the full source revision verified by build.rs, so every pin
 /// gets a distinct label. Earlier labels remain on their original results and must
 /// not be pooled with these.
@@ -71,9 +71,9 @@ use crate::{DeckLine, Engine, SeatDeck};
 /// Since 13 Nov 2026 lab games play with the engine's loop detection ([`GameOptions::loops`]),
 /// and this label ends in [`LOOPS_SUFFIX`]. A game played without it carries
 /// [`ENGINE_WITHOUT_LOOPS`], as every result of this pin did before, so the two are never pooled.
-pub const ENGINE: &str = concat!("phase-rs v0.141.0+yama-", env!("YAMA_PLAY_PHASE_REV"), "+loops");
+pub const ENGINE: &str = concat!("phase-rs v0.143.0+yama-", env!("YAMA_PLAY_PHASE_REV"), "+loops");
 /// The label of games played with loop detection off ([`GameOptions::loops`] false).
-pub const ENGINE_WITHOUT_LOOPS: &str = concat!("phase-rs v0.141.0+yama-", env!("YAMA_PLAY_PHASE_REV"));
+pub const ENGINE_WITHOUT_LOOPS: &str = concat!("phase-rs v0.143.0+yama-", env!("YAMA_PLAY_PHASE_REV"));
 /// What [`ENGINE`] adds to [`ENGINE_WITHOUT_LOOPS`].
 pub const LOOPS_SUFFIX: &str = "+loops";
 
@@ -425,7 +425,8 @@ fn deck_file_lines(file: &DeckFile) -> Vec<DeckLine<'_>> {
 pub struct LabCombo {
     pub id: String,
     pub cards: Vec<String>,
-    /// Without it the seat rehearses the combo in the game, in its first turns.
+    /// Without one for any of its combos, the seat rehearses up to four in the game, as it decides
+    /// whether to keep its hand.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<crate::ComboPlan>,
 }
@@ -1667,7 +1668,7 @@ mod tests {
         // The independently versioned release pin must identify both CLI results
         // and server experiment builds, including pins changed after this test.
         let pinned = include_str!("../../deploy/phase-rev").trim();
-        assert_eq!(ENGINE_WITHOUT_LOOPS.strip_prefix("phase-rs v0.141.0+yama-"), Some(pinned));
+        assert_eq!(ENGINE_WITHOUT_LOOPS.strip_prefix("phase-rs v0.143.0+yama-"), Some(pinned));
         assert_eq!(ENGINE, format!("{ENGINE_WITHOUT_LOOPS}{LOOPS_SUFFIX}"));
         assert_eq!(engine_label(true), ENGINE);
         assert_eq!(engine_label(false), ENGINE_WITHOUT_LOOPS);

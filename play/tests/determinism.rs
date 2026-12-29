@@ -16,7 +16,7 @@
 //! games must also handle the same way every time.
 //!
 //! These play whole games on phase's full card data (YAMA_ENGINE_CARD_DATA, else
-//! data/engine/card-data-6a00b5b62e6c206e.json at the repo root), so they're ignored by default.
+//! data/engine/card-data-7d6f7bdc1ae02a2c.json at the repo root), so they're ignored by default.
 //! Missing card data fails an explicitly requested run. Run them in release:
 //!   YAMA_ENGINE_CARD_DATA=... cargo test --release -p yama-play --test integration -- --ignored --nocapture determinism::
 
@@ -32,7 +32,7 @@ const MAX_TURNS: u32 = 60;
 fn card_data() -> PathBuf {
     let path = std::env::var("YAMA_ENGINE_CARD_DATA")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/engine/card-data-6a00b5b62e6c206e.json"));
+        .unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/engine/card-data-7d6f7bdc1ae02a2c.json"));
     assert!(path.is_file(), "no card data at {} (set YAMA_ENGINE_CARD_DATA)", path.display());
     path
 }
@@ -192,7 +192,9 @@ fn full_ai_games_play_the_same_twice() {
 fn a_resumed_game_goes_on_as_the_uninterrupted_one() {
     let path = card_data();
     let engine = Engine::load(&path).expect("card data");
-    let g = Game { seed: 21, decks: [RIDERS, PRISMARI, LOREHOLD, WORLD], level: Difficulty::Easy };
+    // Any seed whose game ends does. Seed 21, used until the 28 December 2026 engine, then ran into
+    // World Shaper's Scute Swarm turn, which doesn't end in an hour (docs/play-performance.md).
+    let g = Game { seed: 26, decks: [RIDERS, PRISMARI, LOREHOLD, WORLD], level: Difficulty::Easy };
     let save_at = [150, 600, 1_100];
     let mut whole = new_match(&engine, &g);
     let mut a = Record::default();

@@ -18,14 +18,16 @@
 
 use engine::game::merge::MergeSide;
 use engine::types::ability::{CopyTargetPurpose, CounterCostSelection, TargetRef};
+use engine::game::visibility::HIDDEN_CARD_NAME;
 use engine::types::actions::{AlternativeCastDecision, CastChoice, GameAction};
 use engine::types::card_type::CoreType;
 use engine::types::counter::{CounterMatch, CounterType};
 use engine::types::game_state::{
-    AlternativeCastKeyword, CastOfferKind, CastingVariant, CastingVariantFace, CostResume, GameState, PayCostKind, WaitingFor,
+    AlternativeCastKeyword, CastOfferKind, CastingVariant, CastingVariantChoiceOption, CastingVariantFace, CostResume, GameState, PayCostKind, WaitingFor,
 };
 use engine::types::identifiers::ObjectId;
 use engine::types::player::PlayerId;
+use engine::types::statics::CastFrequency;
 use phase_llm::render::action::humanize_identifier;
 use phase_llm::render::text::mana_cost_text;
 use serde_json::Value;
@@ -96,6 +98,31 @@ fn player_counters(vs: &GameState, p: PlayerId) -> Vec<(String, u32)> {
     rest.sort();
     out.extend(rest);
     out
+}
+
+/// The card that lets the player cast this one this way, when the option rests on one: "Future
+/// Sight", "Assemble the Players (once each turn)". Two cards can offer the same variant at the same
+/// cost and differ in what the spell gets or whose use is spent (CR 601.2a). Two copies of one card
+/// read the same.
+fn permission_words(vs: &GameState, o: &CastingVariantChoiceOption) -> Option<String> {
+    let (source, frequency, slot) = match (&o.authority, &o.library_permission) {
+        (Some(graveyard), _) => (graveyard.announcement.permission.source, graveyard.frequency, graveyard.announcement.slot_type),
+        (None, Some(library)) => (library.source, library.frequency, None),
+        // A permission an effect left on the card. The engine names the source of some (it may be
+        // gone by now); for the rest (Emry, Havengul Lich) it gives the object.
+        (None, None) => {
+            let known = |id| vs.objects.get(&id).filter(|s| !s.face_down && !s.name.is_empty() && s.name != HIDDEN_CARD_NAME);
+            return o.casting_permission_source_name.clone().or_else(|| o.casting_permission_source.and_then(known).map(|s| s.name.clone()));
+        }
+    };
+    let name = Match::name_in(vs, &source);
+    Some(match (frequency, slot) {
+        (CastFrequency::Unlimited, _) => name,
+        (CastFrequency::OncePerTurn, _) => format!("{name} (once each turn)"),
+        // Muldrotha: an artifact creature can take either type's turn.
+        (CastFrequency::OncePerTurnPerPermanentType, Some(slot)) => format!("{name} (once each turn for {}s)", format!("{slot:?}").to_lowercase()),
+        (CastFrequency::OncePerTurnPerPermanentType, None) => format!("{name} (once each turn for each permanent type)"),
+    })
 }
 
 /// Whether the engine offers this answer now.
@@ -183,10 +210,12 @@ pub(crate) fn of(vs: &GameState, me: PlayerId, candidates: &[GameAction], names:
                 .iter()
                 .enumerate()
                 .map(|(i, o)| {
-                    let mut label = match &o.variant {
-                        CastingVariant::Normal => "Cast it normally".to_string(),
-                        CastingVariant::GraveyardPermission { source, .. } => format!("With {}", Match::name_in(vs, source)),
-                        v => sentence(&variant_name(v)),
+                    let mut label = match (&o.variant, permission_words(vs, o)) {
+                        (CastingVariant::Normal | CastingVariant::GraveyardPermission { .. }, Some(permission)) => format!("With {permission}"),
+                        (CastingVariant::Normal, None) => "Cast it normally".to_string(),
+                        (CastingVariant::GraveyardPermission { source, .. }, None) => format!("With {}", Match::name_in(vs, source)),
+                        (v, Some(permission)) => format!("{} with {permission}", sentence(&variant_name(v))),
+                        (v, None) => sentence(&variant_name(v)),
                     };
                     if o.face == CastingVariantFace::Right
                         && let Some(b) = &back

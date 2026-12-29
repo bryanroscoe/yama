@@ -767,6 +767,10 @@ fn casting_variants_and_faces_check_their_answers() {
         mana_cost: engine::types::mana::ManaCost::Cost { shards: vec![engine::types::mana::ManaCostShard::Blue], generic: 2 },
         additional_cost: None,
         authority: None,
+        library_permission: None,
+        casting_permission_index: None,
+        casting_permission_source: None,
+        casting_permission_source_name: None,
         alternative_cost_keyword: None,
     };
     m.state.waiting_for = WaitingFor::CastingVariantChoice {
@@ -789,6 +793,96 @@ fn casting_variants_and_faces_check_their_answers() {
     assert_eq!(
         Act::ChooseCastingVariant { index: 0 }.to_action(),
         Some(engine::types::actions::GameAction::ChooseCastingVariant { index: 0 })
+    );
+}
+
+/// CR 601.2a: two cards can let you cast the same card the same way at the same cost (Thundermane
+/// Dragon gives haste where Future Sight doesn't), so every such option names the card it rests on.
+#[test]
+fn a_casting_option_names_the_permission_it_uses() {
+    use engine::types::game_state::{
+        AnnouncedGraveyardPermission, CastAuthorityChoice, CastingVariant, CastingVariantChoiceOption, CastingVariantFace, GrantDigest,
+        GraveyardPermissionId, PermissionGrant, TopOfLibraryCastLatch,
+    };
+    use engine::types::card_type::CoreType;
+    use engine::types::statics::CastFrequency;
+    let e = engine();
+    let (mut m, ids) = table(&e, &[("Grizzly Bears", At::Top), ("Clone", At::Field), ("Emeria Angel", At::Field)]);
+    let (bears, clone, angel) = (ids[0], ids[1], ids[2]);
+    let plain = |variant| CastingVariantChoiceOption {
+        variant,
+        face: CastingVariantFace::Current,
+        mana_cost: Default::default(),
+        additional_cost: None,
+        authority: None,
+        library_permission: None,
+        casting_permission_index: None,
+        casting_permission_source: None,
+        casting_permission_source_name: None,
+        alternative_cost_keyword: None,
+    };
+    let from_library = |variant, source, frequency| CastingVariantChoiceOption {
+        library_permission: Some(TopOfLibraryCastLatch {
+            spell_id: bears,
+            source,
+            frequency,
+            alt_cost: None,
+            mana_spend_permission: None,
+            enters_modifications: Default::default(),
+        }),
+        ..plain(variant)
+    };
+    let from_graveyard = |source, frequency, slot_type| CastingVariantChoiceOption {
+        authority: Some(CastAuthorityChoice {
+            announcement: AnnouncedGraveyardPermission {
+                permission: GraveyardPermissionId { source, grant: PermissionGrant::Static { index: 0 } },
+                grant_digest: GrantDigest(String::new()),
+                slot_type,
+            },
+            extra_cost: None,
+            enters_with_counter: None,
+            frequency,
+            graveyard_destination_replacement: None,
+        }),
+        ..plain(CastingVariant::Normal)
+    };
+    // Emry leaves a permission the engine doesn't name, only the object it came from; that one may
+    // have gone where this player can't see it.
+    let left_by = |source| CastingVariantChoiceOption { casting_permission_source: Some(source), ..plain(CastingVariant::Normal) };
+    let (theirs, gone) = (m.state.players[1].library[0], ObjectId(9_999));
+    m.state.waiting_for = WaitingFor::CastingVariantChoice {
+        player: PlayerId(0),
+        object_id: bears,
+        card_id: m.state.objects[&bears].card_id,
+        payment_mode: Default::default(),
+        options: vec![
+            from_library(CastingVariant::Normal, clone, CastFrequency::Unlimited),
+            from_library(CastingVariant::Normal, angel, CastFrequency::OncePerTurn),
+            from_library(CastingVariant::Flashback, angel, CastFrequency::Unlimited),
+            // An effect's permission stays on the card after its source has gone.
+            CastingVariantChoiceOption { casting_permission_source_name: Some("Light Up the Stage".into()), ..plain(CastingVariant::Normal) },
+            left_by(angel),
+            left_by(theirs),
+            left_by(gone),
+            from_graveyard(clone, CastFrequency::OncePerTurnPerPermanentType, Some(CoreType::Creature)),
+            from_graveyard(angel, CastFrequency::Unlimited, None),
+        ],
+    };
+    let vs = filter_state_for_viewer(&m.state, PlayerId(0));
+    let p = Pending::of(&vs, PlayerId(0), &[], &[]).unwrap();
+    assert_eq!(
+        p.options.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(),
+        [
+            "With Clone",
+            "With Emeria Angel (once each turn)",
+            "Flashback with Emeria Angel",
+            "With Light Up the Stage",
+            "With Emeria Angel",
+            "Cast it normally",
+            "Cast it normally",
+            "With Clone (once each turn for creatures)",
+            "With Emeria Angel",
+        ]
     );
 }
 

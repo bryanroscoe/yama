@@ -1,5 +1,5 @@
 //! Engine support for deck cards, on an eight-card slice of phase's card data
-//! (tests/fixtures/support-cards.json, taken from card-data-6a00b5b62e6c206e.json with the
+//! (tests/fixtures/support-cards.json, taken from card-data-7d6f7bdc1ae02a2c.json with the
 //! printing lists, legalities and metadata removed; parse warnings kept).
 
 use std::path::Path;

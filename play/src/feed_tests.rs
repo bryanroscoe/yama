@@ -7,7 +7,7 @@ use engine::game::filter_state_for_viewer;
 use engine::game::sba::check_state_based_actions;
 use engine::types::ability::TargetRef;
 use engine::types::actions::{DebugAction, GameAction};
-use engine::types::events::{GameEvent, LifeTotalReading};
+use engine::types::events::{GameEvent, LifeTotalReading, ReportedLife};
 use engine::types::game_state::CommanderDamageEntry;
 use engine::types::identifiers::{CardId, ObjectId};
 use engine::types::player::PlayerId;
@@ -250,7 +250,12 @@ fn damage_reads_with_the_life_it_cost_and_runs_fold_into_one_line() {
     let events = vec![
         GameEvent::SpellCast { card_id: CardId(0), controller: PlayerId(0), object_id: bears, cast_mana_value: None, cast_mana_spent: None, cast_incarnation: None, linked_exile: vec![] },
         // The engine reports the life lost just before the damage that caused it.
-        GameEvent::LifeChanged { player_id: PlayerId(1), amount: -2, new_total: LifeTotalReading(Some(38)) },
+        GameEvent::LifeChanged {
+            player_id: PlayerId(1),
+            amount: -2,
+            new_total: LifeTotalReading(Some(ReportedLife { total: 38, projection: None })),
+            damage_source: Default::default(),
+        },
         GameEvent::DamageDealt { source_id: bears, target: TargetRef::Player(PlayerId(1)), amount: 2, is_combat: true, excess: 0, source_incarnation: None, target_incarnation: None },
         GameEvent::DamageDealt { source_id: rats, target: TargetRef::Object(bears), amount: 1, is_combat: true, excess: 0, source_incarnation: None, target_incarnation: None },
         GameEvent::CounterAdded { object_id: bears, counter_type: engine::types::counter::CounterType::Plus1Plus1, count: 1, actor: PlayerId(0), instruction_lead: None },

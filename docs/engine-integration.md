@@ -2,6 +2,90 @@
 
 The original research spike below describes phase **v0.113.0** (tag commit `0571ee32f08c`, released 2026-10-18). Its file references are into that tag of <https://github.com/phase-rs/phase>. Current source composition is recorded first; dated evidence below remains historical.
 
+## Engine v0.143.0 sync, and an AI that plays from its own view, 28 December 2026
+
+`deploy/phase-rev` moves to `43aa8948cfaf97ebb4af763d9f8be233094898e2`: the fork's main rebased
+onto upstream phase-rs `79f0411376` (13 commits after v0.143.0) on 14 December
+(bryanroscoe/yama-phase#34), with the pull requests merged there since. The 10 December pin (`a23b78eb`) stays releasable under the tag
+`archive/pre-sync-20261214`, which also holds the 6 to 9 December pins.
+
+- **Hidden information (bryanroscoe/yama-phase#49).** Until now the computer opponents decided on
+  the real game: search, rollouts, combat and the combo search read other players' hands, every
+  library's order, face-down cards and the next random result. Each decision now starts from the
+  game as that seat may see it. Cards it can't see are blank there, and its own library is filled
+  from its deck list in an order of its own. A card it was shown stays known until it could have
+  moved: one revealed, looked at, or put back by an effect. This was measured on 32 matchups with
+  the same decks and seeds, one seat seeing everything and the other only its own view. The seat
+  that saw everything scored 0.502 (95% 0.490 to 0.514, 640 pairs of games at Medium) and 0.512
+  (0.487 to 0.536, 192 pairs at VeryHard), where 0.5 means seeing is worth nothing: no measurable
+  loss. Those decks hold no rehearsed combos, so combo play was not measured. A seat still reads its
+  opponents' registered deck lists for how likely an answer is, as upstream does.
+  Making the seat's view adds about half a millisecond to each decision: in four-player `playbench`
+  games on an idle Ryzen 9950X the typical Easy decision went from 0.37 to 0.86 ms. The same work
+  made a person's view of the game quicker to build: 1.3 to 0.6 ms early in a game, 0.9 to 0.6 later.
+- **Rules fixes (#50):** attackers tap before the mana for an attack tax is made (CR 508.1f and
+  508.1i), and one that stops being a creature on the way doesn't attack; a Two-Headed Giant team
+  makes one combined block; auto-pay covers what a Signet's own cost took; Myth Unbound, Opal Palace
+  and Study Hall count the casts of the commander being cast, not its partner's; a player leaving at
+  a combat prompt leaves the others their combat.
+- **AI play (#52):** blocks count double strike, infect, toxic and commander damage; -X/-X on a
+  combo creature is a threat to protect it from; a loop that recasts a creature tries payoffs such
+  as Impact Tremors; no Dark Ritual for a spell with nothing to target; an attacker's own mana is
+  not counted for its attack tax.
+- **Fork work since 10 December, first in Yama with this pin:** casts that can do nothing are
+  refused (#31); opening hands are kept for the combos the seat rehearsed, and combos are rehearsed
+  before the first turn (#32, #40); lines through Tainted Pact, and through Underworld Breach with
+  Brain Freeze, are searched (#36, #38, #44); combo pieces are kept from pitch and sacrifice costs,
+  and tutors from a surveil (#43, #48); rituals need something to spend their mana on (#42); auto-pay
+  avoids Ancient Tomb when painless lands pay, and leaves mana for a Signet (#39, #47); a paid
+  blocking tax can't void the block (#37); exile costs offer their exact number (#35); the check
+  that a cast can be paid no longer runs out of work on ordinary boards (#45).
+- **Yama's code:** a winning plan also names its `finish`, the cards a line that mills its own
+  library casts at the end (`ComboPlan::Wins`, optional, so a plan kept earlier reads as before),
+  and the deck analysis lists it. The engine now says when a rehearsal ran out of work before it had
+  an answer, where it used to call that no win. Yama keeps that as `NoWin` with `undecided` set (an
+  older engine reads a plain `no_win`), and the combos after a list's first 40, which are never
+  rehearsed, the same way: once a list has its plans, no game of it rehearses. A lab run or a saved
+  game from before this has plans for only some of its combos; the seat counts the others as finding
+  no win too. Left without a plan, a combo was tried at every game's keep decision and again on the
+  seat's turns. That cost 1.7 to 2 seconds each time for Terror of the Peaks with Rite of
+  Replication on an idle Ryzen 9950X, and 44 and 130 seconds at the keep decision of two games of a
+  made-up deck of 54 known combos, while the machine was busy with builds. The analysis lists these
+  combos as `undecided`. When two permissions allow the same cast (Conspicuous Snoop beside Future
+  Sight), each button names its own ("With Future Sight"). Otherwise only new fields of the engine's
+  types are filled in or passed over: no prompt, action or event was added or removed.
+- **Rehearsals before the first turn.** Until a list's plans are in (its first games on this engine),
+  a computer's seat now rehearses up to four combos as it decides whether to keep its hand, instead
+  of one a turn. Yama runs the AI off the clock, so that decision takes as long as those rehearsals do
+  together: 1.7 seconds for `prismari-artistry-3` on the idle machine, 0.2 for the made-up deck. Of
+  that deck's first 40, 25 were rehearsed in under a tenth of a second each, and the slowest five
+  (loops with Basalt Monolith, Ashnod's Altar or Mystic Forge) took 9 to 24, so the first game of a
+  list that leads with those starts slowly.
+- **Card data:** a new export, `card-data-7d6f7bdc1ae02a2c.json` (103,287,856 bytes, SHA-256
+  `7d6f7bdc1ae02a2cf982fdfc205800f25bc09b84bf934e09d06e0feb756c3668`), generated by the pinned parser from
+  fresh MTGJSON 5.3.0+20261228 inputs (466 set files) with the recipe in "Yama's own build" below; a
+  second run gave the same bytes. Inputs, hashes and the archive bundle are in
+  [export provenance](engine-data-2026-12-28.json); the `.json.zst` and the inputs bundle are kept
+  on saget in `data/engine/`. 35,609 cards, 32,492 fully implemented (91.2%; the 6 December
+  export had 35,606 and 32,485). `deploy/engine-data.json`, `CARD_DATA_SHA256` and the default paths
+  name it, and the play crate's card fixtures are re-cut from it, same cards and same fields.
+- **Card tests:** 16 tests kept as known engine bugs pass now and run with the others, 19 are still
+  ignored; [card-coverage.md](card-coverage.md) names the cards.
+- **Runtime identity** becomes `phase-v0.143.0+43aa8948…-yama/cards-7d6f7bdc`, and the lab's label
+  `phase-rs v0.143.0+yama-43aa8948…`, so lab results are not pooled across the pins. Results before
+  this pin come from computer players that could see hidden cards: don't compare them with later
+  ones.
+- **Plans kept under older engines.** Yama's store (`combo_plans`) is keyed by list hash and
+  `ENGINE_VERSION`, which carries the pin, so every list is rehearsed again on this engine in the
+  background.
+- **Saved games:** a live game saved at the `a23b78eb` identity is replayed on this engine at
+  startup and moves over if its actions and log check out; one that doesn't is closed without a
+  winner, its original record kept. Rules code changed here, so that can happen. The final board of a
+  game finished at an older identity can no longer be rebuilt, as with every re-pin.
+- The fork's CI passed on #49, #50, #51 and #52. As since 13 November, Yama's `candidate_v0122_*`
+  seeded scenarios were not rerun; `candidate-v0122.json` still names `273ad56c`, so they refuse to
+  run at this pin.
+
 ## Re-pin for combo protection and when to go off, 10 December 2026
 
 `deploy/phase-rev` moves to `a23b78eb8b49c72cb862577ac0cbce6763b71875`: the second 9 December

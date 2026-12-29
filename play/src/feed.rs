@@ -685,7 +685,7 @@ fn convert(shown: &[GameEvent], all: &[GameEvent], state: &GameState, lens: &mut
     let mut folded: HashSet<usize> = HashSet::new();
     let mut totals: HashMap<usize, [i32; 2]> = HashMap::new();
     for (i, e) in shown.iter().enumerate() {
-        let GameEvent::LifeChanged { player_id, amount, new_total } = e else { continue };
+        let GameEvent::LifeChanged { player_id, amount, new_total, .. } = e else { continue };
         if *amount >= 0 {
             continue;
         }
@@ -696,7 +696,7 @@ fn convert(shown: &[GameEvent], all: &[GameEvent], state: &GameState, lens: &mut
         });
         if let Some(Some(j)) = next {
             folded.insert(i);
-            if let Some(after) = new_total.0 {
+            if let Some(after) = new_total.total() {
                 totals.insert(j, [after - amount, after]);
             }
         }
@@ -761,7 +761,9 @@ fn convert(shown: &[GameEvent], all: &[GameEvent], state: &GameState, lens: &mut
                 })
             }
             GameEvent::LifeChanged { .. } if folded.contains(&i) => None,
-            GameEvent::LifeChanged { player_id, amount, new_total } if *amount != 0 => Some(What::Life { seat: player_id.0, delta: *amount, total: new_total.0 }),
+            GameEvent::LifeChanged { player_id, amount, new_total, .. } if *amount != 0 => {
+                Some(What::Life { seat: player_id.0, delta: *amount, total: new_total.total() })
+            }
             GameEvent::DamageDealt { source_id, target, amount, is_combat, .. } if *amount > 0 => {
                 let to = match target {
                     TargetRef::Player(p) => Hit::Player { seat: p.0 },
@@ -797,7 +799,7 @@ fn convert(shown: &[GameEvent], all: &[GameEvent], state: &GameState, lens: &mut
                     .collect();
                 (!attacks.is_empty()).then(|| What::Attack { seat: active, attacks })
             }
-            GameEvent::BlockersDeclared { assignments } => {
+            GameEvent::BlockersDeclared { assignments, .. } => {
                 // One line per player blocking.
                 let mut by_seat: BTreeMap<u8, Vec<[Seen; 2]>> = BTreeMap::new();
                 for (blocker, attacker) in assignments {

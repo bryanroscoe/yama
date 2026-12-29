@@ -76,10 +76,10 @@ pub use together::TogetherView;
 pub use turns::{Controls, PassMode, ResolveAllView, TurnsView};
 
 /// Full identity of the data bytes parsed by the online runtime.
-pub const CARD_DATA_SHA256: &str = "6a00b5b62e6c206e753f678c003124688923c57eba24a5f1ebe102248861ef16";
+pub const CARD_DATA_SHA256: &str = "7d6f7bdc1ae02a2cf982fdfc205800f25bc09b84bf934e09d06e0feb756c3668";
 
 /// Engine/data identity stored with every game; a replay requires this exact runtime.
-pub const ENGINE_VERSION: &str = concat!("phase-v0.141.0+", env!("YAMA_PLAY_PHASE_REV"), "-yama/cards-6a00b5b6");
+pub const ENGINE_VERSION: &str = concat!("phase-v0.143.0+", env!("YAMA_PLAY_PHASE_REV"), "-yama/cards-7d6f7bdc");
 
 /// The combo table the engine's Commander bracket estimate reads as a game is set up
 /// (`reconstruct_initial_state`, `ReplayPlayer::load`). The estimate becomes each seat's bracket
@@ -143,9 +143,9 @@ pub struct SeatCombo {
     /// The source's id for it (Spellbook's variant id), kept for reports.
     pub id: String,
     pub cards: Vec<String>,
-    /// What rehearsing it before the game showed ([`Engine::learn_combos`]). A seat told this
-    /// does not rehearse the combo in the game; one told nothing rehearses up to four of its
-    /// combos itself, in its first turns.
+    /// What rehearsing it before the game showed ([`Engine::learn_combos`]). A seat told this of
+    /// any of its combos rehearses none in the game (`known_before`); one told nothing rehearses up
+    /// to four itself, as it decides whether to keep its opening hand.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<ComboPlan>,
 }
@@ -180,6 +180,11 @@ pub enum ComboPlan {
         /// certificates name it.
         #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "known_axes")]
         makes: Vec<AxisKey>,
+        /// Cards outside the combo that a winning line which mills the seat's own library cast
+        /// once it began to (Thassa's Oracle from the graveyard). The line mills them up, so the
+        /// seat neither looks for them nor holds them; it may cast one once its library is empty.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        finish: Vec<String>,
     },
     /// The combo's loop ran and made `makes` without bound, but no payoff the rehearsal tried (an
     /// X spell, a permanent of the deck's set out on the battlefield) turned that into a win.
@@ -190,7 +195,16 @@ pub enum ComboPlan {
     },
     /// It found no win, and the combo made nothing without bound: the seat does not look for
     /// this combo, though it still plays it if it happens to hold every card.
-    NoWin,
+    NoWin {
+        /// Nothing is known of the combo: its rehearsal spent all the work it may before it had
+        /// tried every line, or it comes after the [`MAX_LEARNED_COMBOS`] that were rehearsed. The
+        /// seat treats it like any other without a win. Left without a plan, every game of the list
+        /// would rehearse up to four of these at the keep decision, 44 to 130 seconds for a list
+        /// full of loops. Written only when it is so; an engine older than this field reads a plain
+        /// `no_win`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        undecided: bool,
+    },
 }
 
 /// Read a plan's `makes`, leaving out any axis this engine doesn't name. A plan is kept with a
@@ -205,9 +219,9 @@ fn known_axes<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<A
 impl From<Rehearsal> for ComboPlan {
     fn from(rehearsal: Rehearsal) -> Self {
         match rehearsal {
-            Rehearsal::Wins { with, cast, setup, makes } => ComboPlan::Wins { with, cast, setup, makes },
+            Rehearsal::Wins { with, cast, setup, makes, finish } => ComboPlan::Wins { with, cast, setup, makes, finish },
             Rehearsal::Makes { makes } => ComboPlan::Makes { makes },
-            Rehearsal::NoWin => ComboPlan::NoWin,
+            Rehearsal::NoWin => ComboPlan::NoWin { undecided: false },
         }
     }
 }
@@ -215,17 +229,28 @@ impl From<Rehearsal> for ComboPlan {
 impl From<&ComboPlan> for Rehearsal {
     fn from(plan: &ComboPlan) -> Self {
         match plan {
-            ComboPlan::Wins { with, cast, setup, makes } => {
-                Rehearsal::Wins { with: with.clone(), cast: cast.clone(), setup: setup.clone(), makes: makes.clone() }
+            ComboPlan::Wins { with, cast, setup, makes, finish } => {
+                Rehearsal::Wins { with: with.clone(), cast: cast.clone(), setup: setup.clone(), makes: makes.clone(), finish: finish.clone() }
             }
             ComboPlan::Makes { makes } => Rehearsal::Makes { makes: makes.clone() },
-            ComboPlan::NoWin => Rehearsal::NoWin,
+            ComboPlan::NoWin { .. } => Rehearsal::NoWin,
         }
     }
 }
 
-/// The most combos [`Engine::learn_combos`] rehearses for one deck; the rest are rehearsed in
-/// games as before. Yama lists a deck's two-card combos first, then the more popular.
+/// What to keep of rehearsing `combo` before a game of `deck`, in the seat's own open main phase:
+/// there, with every card in the deck, no answer means the rehearsal ran out of work, or that there
+/// was none. Nothing for a combo the deck doesn't hold.
+fn plan_to_keep(rehearsal: Option<Rehearsal>, combo: &SeatCombo, deck: &SeatDeck) -> Option<ComboPlan> {
+    let held = |card: &String| deck.commander.contains(card) || deck.main.contains(card);
+    match rehearsal {
+        Some(rehearsal) => Some(rehearsal.into()),
+        None => combo.cards.iter().all(held).then_some(ComboPlan::NoWin { undecided: true }),
+    }
+}
+
+/// The most combos [`Engine::learn_combos`] rehearses for one deck; the rest are kept as
+/// `undecided`. Yama lists a deck's two-card combos first, then the more popular.
 pub const MAX_LEARNED_COMBOS: usize = 40;
 
 /// AI decisions a practice game may take to reach its first main phase (mulligans and the like).
@@ -497,8 +522,10 @@ impl Engine {
     /// against itself is played by the AI, with loop shortcuts on, to the first seat's first main
     /// phase; there each combo is set out on copies of the game and the AI looks for a win
     /// (phase-ai's `combo::rehearse`). The same deck, combos and seed give the same answer. A
-    /// combo with a card the deck doesn't hold gets no plan. Takes up to a few seconds a combo:
-    /// call it off the request path, on a thread with the engine's stack.
+    /// combo with a card the deck doesn't hold gets no plan; one whose rehearsal ran out of work
+    /// before it had an answer, or that wasn't rehearsed, is kept as having no win, marked
+    /// `undecided`, so no game rehearses it. Takes from a few hundredths of a second to half a
+    /// minute a combo: call it off the request path, on a thread with the engine's stack.
     pub fn learn_combos(&self, deck: &SeatDeck, combos: &[SeatCombo], seed: u64) -> anyhow::Result<Vec<(String, ComboPlan)>> {
         let ai = [(0, AiDifficulty::Medium), (1, AiDifficulty::Medium)];
         let mut m = self.new_match_with(seed, vec![deck.clone(), deck.clone()], &ai, Setup { first: Some(0), loops: PLAY_LOOPS })?;
@@ -515,10 +542,11 @@ impl Engine {
         }
         Ok(combos
             .iter()
-            .take(MAX_LEARNED_COMBOS)
-            .filter_map(|c| {
+            .enumerate()
+            .filter_map(|(n, c)| {
                 let entry = CatalogCombo { id: c.id.clone(), cards: c.cards.clone() };
-                phase_ai::combo::rehearse(&m.state, me, &entry).map(|r| (c.id.clone(), ComboPlan::from(r)))
+                let rehearsal = if n < MAX_LEARNED_COMBOS { phase_ai::combo::rehearse(&m.state, me, &entry) } else { None };
+                Some((c.id.clone(), plan_to_keep(rehearsal, c, deck)?))
             })
             .collect())
     }
@@ -2999,15 +3027,24 @@ pub fn ai_search_state<'a>(state: &'a GameState, session: &AiSession, seat: Play
     std::borrow::Cow::Owned(copy)
 }
 
+/// What a seat given `combos` starts the game knowing of them, and so does not rehearse: what
+/// rehearsals before the game showed ([`SeatCombo::plan`]). Where some have a plan, one without (a
+/// list learned before plans covered every combo, or a combo listed since) counts as finding no win,
+/// so no seat of a rehearsed list rehearses.
+fn known_before(combos: &[SeatCombo]) -> Vec<(String, Rehearsal)> {
+    if combos.iter().all(|c| c.plan.is_none()) {
+        return Vec::new();
+    }
+    combos.iter().map(|c| (c.id.clone(), c.plan.as_ref().map_or(Rehearsal::NoWin, Rehearsal::from))).collect()
+}
+
 /// The AI's memory for one game ([`AiSession`]), with the combos each seat was given.
 fn ai_session(state: &GameState, combos: &BTreeMap<u8, Vec<SeatCombo>>) -> Arc<AiSession> {
     let mut session = AiSession::from_game(state);
     for (seat, found) in combos {
         let player = PlayerId(*seat);
         let catalog = found.iter().map(|c| CatalogCombo { id: c.id.clone(), cards: c.cards.clone() }).collect();
-        // What rehearsals before the game showed: the seat does not rehearse these again.
-        let known: Vec<(String, Rehearsal)> = found.iter().filter_map(|c| c.plan.as_ref().map(|plan| (c.id.clone(), Rehearsal::from(plan)))).collect();
-        session = session.with_combos(player, catalog).with_rehearsals(player, known);
+        session = session.with_combos(player, catalog).with_rehearsals(player, known_before(found));
     }
     Arc::new(session)
 }

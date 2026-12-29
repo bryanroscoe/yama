@@ -2531,7 +2531,7 @@ async fn a_computers_seat_is_given_the_combos_kept_for_the_list_it_plays() {
     }
     let planned = seat_combos(&st, &e, &computer, &cards).await;
     // A plan kept before rehearsals named payoffs set out ahead or what a loop makes still reads.
-    assert_eq!(planned[0].plan, Some(yama_play::ComboPlan::Wins { with: vec!["Fireball".into()], cast: vec![], setup: vec![], makes: vec![] }));
+    assert_eq!(planned[0].plan, Some(yama_play::ComboPlan::Wins { with: vec!["Fireball".into()], cast: vec![], setup: vec![], makes: vec![], finish: vec![] }));
 }
 
 /// Bryan, 17 Nov 2026: on Slow a computer's attack still flashed by. With a pace asked for, the
