@@ -24,6 +24,7 @@ Line the backs up with the fronts, and the cuts with the print, for one print pr
 - Cut: the same for where the cut landed, starting from the sheet you just made.
 - Type a number by hand: nothing is saved until Save, and the page says so.
 - Add a paper: name it, and it opens with the last one's settings and no sheets in its logs. Its numbers and the last one's then change apart.
+- Type a number without saving, switch paper and back: it's still there, unsaved, and the other paper never had it.
 - Edit details: change the paper's name. The list shows it; the numbers and logs stay.
 - With no profile, Make a profile makes one and carries on.
 

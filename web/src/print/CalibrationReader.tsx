@@ -122,7 +122,7 @@ export function CalibrationReader({
   onToggle: (corrected: boolean) => void;
   onApply: (next: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">) => void;
   /** The calibration log of the profile this project uses; null when it uses none, so there's nowhere to keep one. */
-  log?: { profile: string; paper?: string; records: CalibrationRecord[] } | null;
+  log?: { id?: string; profile: string; paper?: string; records: CalibrationRecord[] } | null;
   /** The profile's log hasn't loaded (still loading, or failed): a sheet waits for it rather than going unlogged. */
   logPending?: boolean;
   /** A change to the log is being saved: the average waits for it, so it is never taken from the old log. */
@@ -183,7 +183,7 @@ export function CalibrationReader({
   const [sheetId, setSheetId] = useState(newId);
   const [unlogged, setUnlogged] = useState(false);
   // As in CutReader: the settings or profile can change while a sheet is being saved, and then its numbers aren't for them.
-  const target = `${layout} ${s.landscape} ${s.profileId ?? ""} ${log?.profile ?? ""}`;
+  const target = `${layout} ${s.landscape} ${s.profileId ?? ""} ${log?.id ?? log?.profile ?? ""}`;
   const latest = useRef(target);
   latest.current = target;
   const [moved, setMoved] = useState(false);

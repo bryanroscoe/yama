@@ -19,7 +19,7 @@ import {
   type CutMat,
   type PrintSettings,
 } from "@yama/core/print";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { HelpPopover } from "../components/HelpPopover";
@@ -44,6 +44,9 @@ export function Calibrate() {
   const [search, setSearch] = useSearchParams();
   const profiles = q.data?.profiles ?? [];
   const profile = profiles.find((p) => p.id === search.get("profile")) ?? profiles.find((p) => p.default) ?? profiles[0];
+  // Every profile opened this visit, by id: what's typed for one stays with it while another is shown.
+  const [opened, setOpened] = useState<string[]>([]);
+  if (profile && !opened.includes(profile.id)) setOpened([...opened, profile.id]);
   return (
     <main className="page pp-calibrate">
       <PageHeader
@@ -67,8 +70,13 @@ export function Calibrate() {
       ) : (
         <>
           <Papers profile={profile} profiles={profiles} open={(id) => setSearch({ profile: id }, { replace: true })} />
-          {/* Readings and unsaved numbers are one profile's: another starts clean. */}
-          <Bench key={profile.id} profile={profile} profiles={profiles} />
+          {profiles
+            .filter((p) => opened.includes(p.id))
+            .map((p) => (
+              <div key={p.id} hidden={p.id !== profile.id}>
+                <Bench profile={p} profiles={profiles} />
+              </div>
+            ))}
         </>
       )}
     </main>
@@ -81,6 +89,8 @@ const paperName = (p: Profile) => {
   return paper && !p.name.toLowerCase().includes(paper.toLowerCase()) ? `${p.name}: ${paper}` : p.name;
 };
 
+type Words = Pick<Profile, "name" | "printer" | "paper" | "notes" | "default">;
+
 /**
  * Which paper this is: choose one, add one, or change what it's called. Each paper lands its backs
  * differently (28 Dec 2026: 1.1 mm between two of Bryan's), so each has a profile of its own.
@@ -89,7 +99,7 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
   const qc = useQueryClient();
   // One id per form: sent again after a lost answer, it's the same profile.
   const [adding, setAdding] = useState<{ id: string; paper: string } | null>(null);
-  const [editing, setEditing] = useState<Draft | null>(null);
+  const [editing, setEditing] = useState<{ was: Profile; draft: Draft } | null>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   const back = useRef<typeof addButton | null>(null);
@@ -99,34 +109,55 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
     back.current.current?.focus();
     back.current = null;
   }, [adding, editing]);
+  // Any profile being saved, here or in the numbers below: a paper is copied once it has landed.
+  const saving = useIsMutating({ mutationKey: PROFILE_SAVE_KEY }) > 0;
   const save = useMutation({
     mutationKey: PROFILE_SAVE_KEY,
     scope: { id: "print-profile-save" },
-    mutationFn: async (d: Pick<Draft, "id" | "name" | "printer" | "paper" | "notes" | "default"> & { from: string }) => {
-      // The settings as they are now: another tab, another device or Claude may have changed them.
-      const from = (await listProfiles()).profiles.find((p) => p.id === d.from);
-      if (!from) throw new Error("That profile was deleted.");
-      return putProfile(d.id, { name: d.name.trim(), printer: d.printer.trim(), paper: d.paper.trim(), notes: d.notes, default: d.default, settings: from.settings });
+    // `words` makes the profile to send from the one it's based on, as the server has it now: another tab, another device or Claude may have changed it.
+    mutationFn: async ({ id, from, words }: { id: string; from: string; words: (now: Profile) => Words }) => {
+      const now = (await listProfiles()).profiles.find((p) => p.id === from);
+      if (!now) throw new Error("That profile was deleted.");
+      return putProfile(id, { ...words(now), settings: now.settings });
     },
-    onSuccess: (saved) => {
-      keepProfile(qc, saved);
+    onSuccess: (saved) => keepProfile(qc, saved),
+    // It may have been saved and only the answer lost: the list says.
+    onError: () => void qc.invalidateQueries({ queryKey: profilesKey }),
+  });
+  // Given to mutate, not the mutation: it mustn't run once this page has been left.
+  const done = {
+    onSuccess: (saved: Profile) => {
       setAdding(null);
       setEditing(null);
       open(saved.id);
     },
-  });
+  };
   const paper = adding?.paper.trim() ?? "";
+  const same = paper && profiles.find((p) => p.id !== adding?.id && p.printer.trim() === profile.printer.trim() && p.paper.trim().toLowerCase() === paper.toLowerCase());
   const close = () => (save.reset(), setAdding(null), setEditing(null));
   if (editing)
     return (
       <div className="pp-cal-profile">
         <ProfileForm
           title="Edit profile"
-          draft={editing}
-          saving={save.isPending}
+          draft={editing.draft}
+          saving={saving}
           error={save.error}
-          onChange={setEditing}
-          onSave={() => save.mutate({ ...editing, from: editing.id })}
+          onChange={(draft) => setEditing({ ...editing, draft })}
+          onSave={() => {
+            const { id } = editing.draft;
+            const [was, d]: [Words, Words] = [editing.was, editing.draft];
+            // Only what was changed here.
+            const pick = <K extends keyof Words>(k: K, now: Profile): Words[K] => (d[k] === was[k] ? now[k] : d[k]);
+            save.mutate(
+              {
+                id,
+                from: id,
+                words: (now) => ({ name: pick("name", now).trim(), printer: pick("printer", now).trim(), paper: pick("paper", now).trim(), notes: pick("notes", now), default: pick("default", now) }),
+              },
+              done,
+            );
+          }}
           onCancel={close}
         />
       </div>
@@ -138,17 +169,24 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
         aria-label="Add a paper"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!paper || save.isPending) return;
-          const name = [profile.printer.trim(), paper].filter(Boolean).join(" · ");
-          save.mutate({ id: adding.id, from: profile.id, name: [...name].slice(0, 80).join(""), printer: profile.printer, paper, notes: "", default: false });
+          if (!paper || saving) return;
+          save.mutate(
+            {
+              id: adding.id,
+              from: profile.id,
+              words: (now) => ({ name: [...[now.printer.trim(), paper].filter(Boolean).join(" · ")].slice(0, 80).join(""), printer: now.printer, paper, notes: "", default: false }),
+            },
+            done,
+          );
         }}
       >
         <Field label="Paper or card stock">
           <input autoFocus value={adding.paper} maxLength={120} disabled={save.isPending} onChange={(e) => setAdding({ ...adding, paper: e.target.value })} />
         </Field>
-        <p className="small dim">Starts with the settings and numbers of "{profile.name}", and keeps its own from then on.</p>
+        <p className="small dim">Starts with the settings and numbers saved in "{profile.name}", and keeps its own from then on.</p>
+        {same && <p className="small">You already have this paper: "{same.name}".</p>}
         <ActionBar>
-          <Button type="submit" size="small" variant="primary" disabled={!paper || save.isPending}>
+          <Button type="submit" size="small" variant="primary" disabled={!paper || saving}>
             {save.isPending ? "Adding…" : "Add paper"}
           </Button>
           <Button size="small" variant="quiet" disabled={save.isPending} onClick={close}>
@@ -187,7 +225,8 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
           variant="quiet"
           onClick={() => {
             back.current = editButton;
-            setEditing({ nonce: Date.now(), id: profile.id, name: profile.name, printer: profile.printer, paper: profile.paper, notes: profile.notes, default: profile.default, settings: profile.settings });
+            const { id, name, printer, paper, notes, settings } = profile;
+            setEditing({ was: profile, draft: { nonce: Date.now(), id, name, printer, paper, notes, default: profile.default, settings } });
           }}
         >
           Edit details

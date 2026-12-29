@@ -29,7 +29,7 @@ export function ProfileCutCheck(props: Omit<Parameters<typeof CutReader>[0], "lo
     <>
       <CutReader
         {...props}
-        log={q.data ? (profile ? { profile: profile.name, paper: profile.paper, records: cleanCutLog(profile.cut_log) } : null) : undefined}
+        log={q.data ? (profile ? { id: profile.id, profile: profile.name, paper: profile.paper, records: cleanCutLog(profile.cut_log) } : null) : undefined}
         // Loading, or failed to load (its error shows below): a sheet waits rather than going unlogged.
         logPending={!q.data}
         logBusy={add.isPending || skip.isPending || remove.isPending}
@@ -65,7 +65,7 @@ export function ProfileCalibration({ settings: s, ...rest }: Omit<Parameters<typ
         settings={s}
         {...rest}
         profile={profileWords(s, q.data?.profiles)}
-        log={q.data ? (profile ? { profile: profile.name, paper: profile.paper, records: cleanCalibrationLog(profile.calibration_log) } : null) : undefined}
+        log={q.data ? (profile ? { id: profile.id, profile: profile.name, paper: profile.paper, records: cleanCalibrationLog(profile.calibration_log) } : null) : undefined}
         // Loading, or failed to load (its error shows below): a sheet waits rather than going unlogged.
         logPending={!q.data}
         logBusy={add.isPending || skip.isPending || remove.isPending}

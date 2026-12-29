@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), api: mock.api }));
 import { Calibrate } from "./Calibrate";
+import { rememberSheet } from "./sheetMade";
 
 const at = { created_at: "2026-12-28T10:00:00Z", updated_at: "2026-12-28T10:00:00Z" };
 const SCM = scmSettings({ ...DEFAULT_SETTINGS, registration: "scm", landscape: true, flip: "hand-same", cutMat: "electrostatic" });
@@ -23,6 +24,8 @@ let profiles: Row[];
 let writes: { path: string; method: string; json: Record<string, unknown> }[];
 let fail: boolean;
 let hold: Promise<void> | null;
+let router: ReturnType<typeof createMemoryRouter>;
+let lost: boolean;
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -34,6 +37,7 @@ beforeEach(() => {
   writes = [];
   fail = false;
   hold = null;
+  lost = false;
   profiles = [matte, glossy];
   mock.api.mockReset();
   mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: Record<string, unknown> }) => {
@@ -50,6 +54,7 @@ beforeEach(() => {
     const patched = init.method === "PATCH" ? { ...old!, settings: { ...(old!.settings as object), ...(init.json!.settings as object) } } : null;
     const saved = (patched ? patched : log ? { ...old!, [log]: [...((old![log] as unknown[]) ?? []), init.json!.record] } : { ...at, ...old, ...init.json, id }) as Row;
     profiles = old ? profiles.map((p) => (p.id === id ? saved : p)) : [...profiles, saved];
+    if (lost) throw new Error("No connection");
     return saved;
   });
 });
@@ -62,7 +67,7 @@ afterEach(async () => {
 
 const tick = () => act(async () => new Promise((r) => setTimeout(r, 0)));
 const show = async (path = "/print/calibrate") => {
-  const router = createMemoryRouter([{ path: "/print/calibrate", element: <Calibrate /> }], { initialEntries: [path] });
+  router = createMemoryRouter([{ path: "/print/calibrate", element: <Calibrate /> }, { path: "/decks", element: <p>Decks</p> }], { initialEntries: [path] });
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
@@ -82,8 +87,19 @@ const type = (input: HTMLInputElement, value: string) =>
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-const step = (name: string) => host.querySelector<HTMLElement>(`section[aria-label="${name}"]`)!;
-const numbers = () => host.querySelector<HTMLFormElement>(".pp-cal-numbers")!;
+// Profiles opened before stay on the page, hidden: the one shown is the one meant.
+const bench = () => [...host.querySelectorAll<HTMLElement>(".pp-cal-page")].find((x) => !x.closest("div[hidden]"))!;
+const step = (name: string) => bench().querySelector<HTMLElement>(`section[aria-label="${name}"]`)!;
+const numbers = () => bench().querySelector<HTMLFormElement>(".pp-cal-numbers")!;
+const choose = async (id: string) => {
+  await act(async () => {
+    const select = host.querySelector("select")!;
+    select.value = id;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await tick();
+};
+const addPaper = () => host.querySelector<HTMLFormElement>("form[aria-label='Add a paper']")!;
 const number = (label: string) => [...numbers().querySelectorAll("label")].find((l) => l.textContent?.startsWith(label))!.querySelector("input")!;
 const BACKS = "Read the backs against a light";
 const CUT = "Read where the cut landed";
@@ -131,11 +147,12 @@ describe("calibrating without a project", () => {
     await show();
     await press("Add a paper");
     await type(host.querySelector<HTMLInputElement>("form[aria-label='Add a paper'] input")!, "Crown");
-    fail = true;
+    // Saved, but the answer never came.
+    lost = true;
     await press("Add paper");
-    expect(host.querySelector("form[aria-label='Add a paper']")!.textContent).toContain("No connection");
-    expect(host.querySelector<HTMLInputElement>("form[aria-label='Add a paper'] input")!.value).toBe("Crown");
-    fail = false;
+    expect(addPaper().textContent).toContain("No connection");
+    expect(addPaper().querySelector("input")!.value).toBe("Crown");
+    lost = false;
     await press("Add paper");
     expect(profiles).toHaveLength(3);
     expect(document.activeElement?.textContent).toBe("Add a paper");
@@ -148,6 +165,84 @@ describe("calibrating without a project", () => {
     await type(paper, "Koala matte");
     await press("Save profile");
     expect(writes).toEqual([{ path: "/api/print/profiles/matte001", method: "PUT", json: { name: "Matte", printer: "ET-8550", paper: "Koala matte", notes: "Rear slot", default: true, settings: SCM } }]);
+  });
+
+  it("changes only the words edited, on the profile as the server has it now", async () => {
+    await show();
+    await press("Edit details");
+    // Elsewhere, meanwhile: another default, new notes, a new number.
+    profiles = [{ ...matte, default: false, notes: "Front tray", settings: { ...SCM, backOffsetY: 0.5 } }, { ...glossy, default: true }];
+    await type([...host.querySelectorAll("label")].find((l) => l.textContent === "Paper or card stock")!.querySelector("input")!, "Koala matte");
+    await press("Save profile");
+    expect(writes[0]!.json).toMatchObject({ paper: "Koala matte", default: false, notes: "Front tray", settings: { backOffsetY: 0.5 } });
+  });
+
+  it("keeps what's typed for one paper while another is added or shown", async () => {
+    await show();
+    await type(number("Backs down"), "-0.6");
+    await press("Add a paper");
+    await type(addPaper().querySelector("input")!, "Crown");
+    await press("Add paper");
+    expect(number("Backs down").value).toBe("0");
+    expect(numbers().textContent).not.toContain("Not saved yet");
+    await choose("matte001");
+    expect(number("Backs down").value).toBe("-0.6");
+    expect(numbers().textContent).toContain("Not saved yet");
+  });
+
+  it("copies a paper only once numbers on their way are saved", async () => {
+    await show();
+    let free = () => {};
+    hold = new Promise((r) => (free = r));
+    await type(number("Backs down"), "-0.6");
+    await press("Save", numbers());
+    await press("Add a paper");
+    await type(addPaper().querySelector("input")!, "Crown");
+    expect([...addPaper().querySelectorAll("button")][0]!.disabled).toBe(true);
+    await act(async () => free());
+    await tick();
+    hold = null;
+    await press("Add paper");
+    expect((writes[1]!.json.settings as typeof SCM).backOffsetY).toBe(-0.6);
+  });
+
+  it("doesn't come back to a page left while a paper was being added", async () => {
+    await show();
+    await press("Add a paper");
+    await type(addPaper().querySelector("input")!, "Crown");
+    let free = () => {};
+    hold = new Promise((r) => (free = r));
+    await press("Add paper");
+    await act(async () => router.navigate("/decks"));
+    await act(async () => free());
+    await tick();
+    expect(writes).toHaveLength(1);
+    expect(router.state.location.pathname).toBe("/decks");
+  });
+
+  it("reads a cut from this paper's own last sheet, never another's", async () => {
+    rememberSheet({ ...SCM, profileId: "matte001", cutShiftX: 0.2 });
+    rememberSheet({ ...SCM, profileId: "glossy01", cutShiftX: 1 });
+    await show();
+    await press("3. Cut", bench());
+    for (const box of step(CUT).querySelectorAll<HTMLInputElement>("input[aria-label$='where the cut crosses it in mm']")) if (!box.getAttribute("aria-label")!.startsWith("Back of")) await type(box, "0");
+    await press("Use these numbers", step(CUT));
+    expect(writes.find((w) => w.path.endsWith("/cuts"))!.json.record).toMatchObject({ says: { cutShiftX: 0.2 } });
+  });
+
+  it("counts a sheet once when its profile is renamed while it's read", async () => {
+    await show();
+    await press("3. Cut", bench());
+    const boxes = [...step(CUT).querySelectorAll<HTMLInputElement>("input[aria-label$='where the cut crosses it in mm']")].filter((b) => !b.getAttribute("aria-label")!.startsWith("Back of"));
+    for (const box of boxes) await type(box, "0");
+    await press("Use these numbers", step(CUT));
+    const first = (writes.find((w) => w.path.endsWith("/cuts"))!.json.record as Row).id;
+    await press("Edit details");
+    await type([...host.querySelectorAll("label")].find((l) => l.textContent === "Profile name")!.querySelector("input")!, "Koala");
+    await press("Save profile");
+    await type(boxes[0]!, "0.1");
+    await press("Use these numbers", step(CUT));
+    expect(writes.some((w) => w.method === "DELETE" && w.path.endsWith(`/cuts/${first}`))).toBe(true);
   });
 
   it("opens the profile the address names", async () => {
