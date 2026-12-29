@@ -40,7 +40,7 @@ import { CalibrationSheet } from "./CalibrationReader";
 import { profileWords } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
 import { picksOf, SizeFields, sizeOf, sizeSent, sizeTyped, type SizeDraft } from "./GearFields";
-import { placeOf, reloadMoved, saveNumbers, useGear } from "./gearNumbers";
+import { named, placeOf, reloadMoved, saveNumbers, useGear } from "./gearNumbers";
 import { NeedsTest, Question, SizeNote, StudioChanges } from "./GearParts";
 import { Num, ProfileForm, profileFacts, saveDraft, type Draft } from "./LayoutPanel";
 import { PresetFacts } from "./Presets";
@@ -124,11 +124,12 @@ function planPaper(a: Adding, profile: Profile, papers: Paper[], offered: boolea
   const typed = !offered || a.pick === NEW;
   const name = typed ? a.name.trim() : "";
   // One typed that's there already is that one.
-  const found = typed ? papers.find((p) => !!name && p.name.toLowerCase() === name.toLowerCase()) : papers.find((p) => p.id === a.pick);
+  const found = typed ? named(papers, name) : papers.find((p) => p.id === a.pick);
   const saved = paperSize(found);
   const from = asProfile(cleanSettings(profile.settings));
   // A new paper starts at the open profile's page; one there without a size stays so until he says.
-  const size = a.size ?? sizeOf(found ? undefined : { page: from.page, page_w: from.page === "custom" ? from.pageW : null, page_h: from.page === "custom" ? from.pageH : null });
+  // "Not noted" is a choice only for one that's there.
+  const size = (found || a.size?.page ? a.size : null) ?? sizeOf(found ? undefined : { page: from.page, page_w: from.page === "custom" ? from.pageW : null, page_h: from.page === "custom" ? from.pageH : null });
   const ok = !!saved || sizeTyped(size);
   const said: SheetSize | null = saved ?? (ok && size.page ? sheetSize(size.page, Number(size.w), Number(size.h)) : null);
   const layout = layoutForPaper(from, said);
@@ -208,18 +209,23 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
       if (!typed && !latest.found) throw new Error("That paper was deleted.");
       // It's made as this form said it would be, or not at all.
       if (latest.layout.problem || latest.words !== plan.words) throw new Error("This paper or profile was just changed somewhere else. Look at the layout here again, then press Add paper.");
+      // An earlier try may have landed, all of it or only the paper, before another was named here:
+      // that one stays as it is, and this is a new one from now on.
+      const made = list.profiles.find((p) => p.id === adding.id);
+      const taken = made ? made.paper_id !== latest.found?.id : !latest.found && now.papers.some((p) => p.id === adding.id);
+      const own = taken ? newProfileId() : adding.id;
+      if (taken) setAdding((a) => a && { ...a, id: own });
       let all: Gear = now;
       let id = latest.found?.id;
       if (!id) {
-        // An earlier try may have made one under this id by another name.
-        id = now.papers.some((p) => p.id === adding.id) ? newProfileId() : adding.id;
+        id = own;
         all = await putGear(id, { kind: "paper", name: latest.name, ...sizeSent(latest.size) });
       } else if (!latest.saved && latest.said) all = await putGear(id, sizeSent(latest.size));
       qc.setQueryData(gearKey, all);
       const name = [base.printer.trim(), latest.name].filter(Boolean).join(", ");
       const { printer, cutter } = picksOf(base);
       // What was measured on the other paper stays with it.
-      return putProfile(adding.id, { name: [...name].slice(0, 80).join(""), printer_id: printer.id, paper_id: id, cutter_id: cutter.id, notes: "", default: false, settings: layoutOnly(latest.layout.settings) });
+      return putProfile(own, { name: [...name].slice(0, 80).join(""), printer_id: printer.id, paper_id: id, cutter_id: cutter.id, notes: "", default: false, settings: layoutOnly(latest.layout.settings) });
     };
     const ready = !!plan.name && plan.ok && !layout.problem;
     return (

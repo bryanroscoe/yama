@@ -85,7 +85,7 @@ import { defaultsKey, deleteProfile, listProfiles, patchProfile, patchProfileWor
 import { matchingProfile, profileWords } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
 import { GearFields, noPicks, picksOf, unnamed } from "./GearFields";
-import { groupNumbers, noteCutFile, numbersNow, reloadMoved, saveNumbers, settlePicks, useGear, type Picks } from "./gearNumbers";
+import { groupNumbers, named, noteCutFile, numbersNow, reloadMoved, saveNumbers, settlePicks, useGear, type Picks } from "./gearNumbers";
 import { SizeNote } from "./GearParts";
 import { keepProfile, newProfileId, PROFILE_SAVE_KEY } from "./profileCache";
 import { ProfileCalibration, ProfileCutCheck } from "./ProfileReaders";
@@ -260,8 +260,8 @@ export function ProfileForm({
   useEffect(() => form.current?.focus(), []);
   const gear = useGear();
   const { id, add } = d.gear.paper;
-  // A name typed for one there already is that one (settlePicks).
-  const paper = gear.data?.papers.find((p) => (add === undefined ? p.id === id : p.name.toLowerCase() === add.trim().toLowerCase()));
+  // A name typed for one there already is that one, as when it's saved (settlePicks).
+  const paper = add === undefined ? gear.data?.papers.find((p) => p.id === id) : named(gear.data?.papers ?? [], add);
   return (
     <form
       ref={form}

@@ -315,6 +315,52 @@ describe("calibrating without a project", () => {
       expect(made().paper_id).toBe(gear.papers.at(-1)!.id);
     });
 
+    it("leaves a paper that was added after all alone when another is named instead", async () => {
+      await show();
+      await press("Add a paper");
+      await type(addPaper().querySelector("input")!, "Koala");
+      await pickIn("Paper size", "a4");
+      // Saved, but the answer never came.
+      lost = true;
+      await press("Add paper");
+      const koala = profiles[2];
+      await type(addPaper().querySelector("input")!, "Thick");
+      // And again.
+      await press("Add paper");
+      lost = false;
+      await press("Add paper");
+      expect(profiles.map((p) => p.name)).toEqual(["Matte", "Thin glossy", "ET-8550, Koala", "ET-8550, Thick"]);
+      expect(profiles[2]).toEqual(koala);
+      expect(gear.papers.slice(2).map((p) => p.name)).toEqual(["Koala", "Thick"]);
+      expect(made().paper_id).toBe(gear.papers.at(-1)!.id);
+    });
+
+    it("takes a typed name for the paper spelled just so before one in another case", async () => {
+      sized("papera41", "Koala", "a4");
+      sized("paperlt1", "koala", "letter");
+      await show();
+      await press("Add a paper");
+      await pickIn("Paper or card stock", "new");
+      await type(field("New paper's name"), "koala");
+      expect(addPaper().textContent).toContain("saved as Letter");
+      await press("Add paper");
+      expect(made()).toMatchObject({ paper_id: "paperlt1", settings: { page: "letter" } });
+    });
+
+    it("never saves a new paper with the size left out for another", async () => {
+      sized("papernone", "Plain", null);
+      await show();
+      await press("Add a paper");
+      await pickIn("Paper or card stock", "new");
+      await type(field("New paper's name"), "Plain");
+      await pickIn("Paper size", "a4");
+      await pickIn("Paper size", "");
+      await type(field("New paper's name"), "Plain thick");
+      expect(size()!.value).toBe("letter");
+      await press("Add paper");
+      expect(writes[0]!.json).toEqual({ kind: "paper", name: "Plain thick", page: "letter" });
+    });
+
     it("says when a profile isn't laid out for its paper's size, and only then", async () => {
       const set = (page: PageSize | null, w: number | null = null, h: number | null = null) => (gear.papers = gear.papers.map((p) => (p.id === "paperm01" ? { ...p, page, page_w: w, page_h: h } : p)));
       const seen = async () => {

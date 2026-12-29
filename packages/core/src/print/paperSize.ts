@@ -16,10 +16,13 @@ export function sameSize(a: Pick<SheetSize, "pageW" | "pageH">, b: Pick<SheetSiz
   return Math.abs(x.w - y.w) <= SIZE_TOLERANCE_MM + 1e-9 && Math.abs(x.h - y.h) <= SIZE_TOLERANCE_MM + 1e-9;
 }
 
-/** A named page's size, or one in mm: Yama's own page when it is one, so its layouts and templates apply. */
-export function sheetSize(page: PageSize, w = 0, h = 0): SheetSize {
-  const known = page === "custom" ? (Object.keys(PAGE_SIZES) as (keyof typeof PAGE_SIZES)[]).find((k) => sameSize({ pageW: PAGE_SIZES[k].w, pageH: PAGE_SIZES[k].h }, { pageW: w, pageH: h })) : page;
-  return known ? { page: known, pageW: PAGE_SIZES[known].w, pageH: PAGE_SIZES[known].h } : { page, pageW: w, pageH: h };
+/** A named page's size, or one in mm as it was given: sizes are compared as they are, so two near one page aren't taken for each other. */
+export const sheetSize = (page: PageSize, w = 0, h = 0): SheetSize => (page === "custom" ? { page, pageW: w, pageH: h } : { page, pageW: PAGE_SIZES[page].w, pageH: PAGE_SIZES[page].h });
+
+/** The page to lay out for a size: Yama's own when it is one, so its layouts and templates apply. */
+export function pageFor(size: SheetSize): SheetSize {
+  const known = (Object.keys(PAGE_SIZES) as (keyof typeof PAGE_SIZES)[]).find((k) => sameSize(sheetSize(k), size));
+  return size.page === "custom" && known ? sheetSize(known) : size;
 }
 
 /** The size saved on a paper (server gear.rs), or null when it has none. */
@@ -62,7 +65,7 @@ export function layoutForPaper(s: PrintSettings, size: SheetSize | null): PaperL
   if (!size || sameSize(s, size)) return { settings: s, changed: false, problem: null, dropped: [] };
   const scm = s.registration === "scm";
   const linedUp = scm && scmProblem(s) === null;
-  let next = onPage(scm ? { ...s, scmBorderless: false } : s, size);
+  let next = onPage(scm ? { ...s, scmBorderless: false } : s, pageFor(size));
   if (linedUp) next = { ...next, ...Object.fromEntries(ANY_PAPER.map((k) => [k, s[k]])) };
   const dropped = scm && s.scmBorderless ? ["Borderless is off: this is the standard layout."] : [];
   const noTemplate = scm ? scmFor(next) : null;
@@ -70,7 +73,7 @@ export function layoutForPaper(s: PrintSettings, size: SheetSize | null): PaperL
   const all = (x: PrintSettings) => Array.from({ length: grid(x).perPage }, (_, i) => i);
   if (slotsInAlphaBands(grid(next), next, all(next)).length) {
     next = { ...next, scmMarks: 3 };
-    dropped.push(`It has 3 marks, not 4: on ${sizeWords(size)} the cards sit where a Cameo 5 Alpha scans for 4.`);
+    dropped.push(`It has 3 marks, not 4: on ${sizeWords(next)} the cards sit where a Cameo 5 Alpha scans for 4.`);
   }
   const g = grid(next);
   return { settings: next, changed: true, problem: g.problem ?? layoutWarnings(g, next)[0] ?? null, dropped };

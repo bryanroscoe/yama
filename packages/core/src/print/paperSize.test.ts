@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { grid, layoutForPaper, layoutWarnings, layoutWords, onPage, paperSize, sameSize, scmProblem, scmSettings, sheetSize, sheetSizes, sizeClash, studio3MarkLength, studio3Problem, studio3SquarePage, studioPaper } from "./index";
+import { grid, layoutForPaper, layoutWarnings, layoutWords, onPage, paperSize, sameSize, scmProblem, scmSettings, pageFor, sheetSize, sheetSizes, sizeClash, studio3MarkLength, studio3Problem, studio3SquarePage, studioPaper } from "./index";
 import { cleanSettings, DEFAULT_SETTINGS, PAGE_SIZES, type PageSize, type PrintSettings } from "./types";
 
 const LETTER = scmSettings({ ...DEFAULT_SETTINGS, registration: "scm", flip: "hand-same", cutMat: "electrostatic" });
@@ -7,13 +7,14 @@ const paper = (page: PageSize | null, page_w: number | null = null, page_h: numb
 const A4 = paperSize(paper("a4"))!;
 
 describe("a paper's size", () => {
-  it("is Yama's own page when it's one to the millimetre, either way up", () => {
+  it("is as it was saved, and laid out as Yama's own page when it's one to the millimetre, either way up", () => {
     expect(paperSize(paper(null))).toBeNull();
     expect(paperSize(undefined)).toBeNull();
     expect(paperSize(paper("custom"))).toBeNull();
-    expect(paperSize(paper("custom", 216, 279))).toMatchObject({ page: "letter", pageW: 215.9 });
-    expect(paperSize(paper("custom", 297, 210))).toMatchObject({ page: "a4", pageW: 210 });
-    expect(paperSize(paper("custom", 210, 299))).toEqual({ page: "custom", pageW: 210, pageH: 299 });
+    expect(paperSize(paper("custom", 216, 279))).toEqual({ page: "custom", pageW: 216, pageH: 279 });
+    expect(pageFor(paperSize(paper("custom", 216, 279))!)).toMatchObject({ page: "letter", pageW: 215.9 });
+    expect(pageFor(paperSize(paper("custom", 297, 210))!)).toMatchObject({ page: "a4", pageW: 210 });
+    expect(pageFor(paperSize(paper("custom", 210, 299))!)).toEqual({ page: "custom", pageW: 210, pageH: 299 });
     // No two of Yama's own are close enough to be taken for each other.
     for (const a of Object.values(PAGE_SIZES)) expect(Object.values(PAGE_SIZES).filter((b) => sameSize({ pageW: a.w, pageH: a.h }, { pageW: b.w, pageH: b.h }))).toHaveLength(1);
   });
@@ -23,6 +24,12 @@ describe("a paper's size", () => {
     expect(sizeClash(paper("custom", 100, 150), LETTER)).toEqual({ paper: "100 × 150 mm", page: "Letter" });
     for (const p of [undefined, paper(null), paper("letter"), paper("custom", 215, 279), paper("custom", 279.4, 215.9)]) expect(sizeClash(p, LETTER)).toBeNull();
     expect(sizeClash(paper("a4"), { page: "custom", pageW: 297, pageH: 210 })).toBeNull();
+    // Each within 1 mm of A4, and 2 mm from each other.
+    const narrow = { page: "custom", pageW: 209, pageH: 297 } as const;
+    expect(sizeClash(paper("custom", 211, 297), narrow)).toEqual({ paper: "211 × 297 mm", page: "209 × 297 mm" });
+    const next = layoutForPaper({ ...DEFAULT_SETTINGS, ...narrow }, paperSize(paper("custom", 211, 297)));
+    expect(next).toMatchObject({ changed: true, settings: { page: "a4", pageW: 210 } });
+    expect(sizeClash(paper("custom", 211, 297), next.settings)).toBeNull();
   });
 });
 
@@ -41,6 +48,8 @@ describe("a profile's layout for another paper", () => {
     expect(studio3Problem(s)).toBeNull();
     expect(studio3SquarePage(s)).toEqual({ page: "a 297 × 297 mm", bottomInset: "97 mm" });
     expect(layoutWords(s)).toBe("A4, landscape, 4 × 2 (8 cards a sheet), Silhouette Card Maker's 3 marks 10 mm from the edges");
+    // Typed in millimetres, it's the same.
+    expect(layoutForPaper(LETTER, paperSize(paper("custom", 297, 210))).settings).toEqual(s);
     // What's saved is what was shown.
     expect(cleanSettings(s)).toEqual(s);
   });
