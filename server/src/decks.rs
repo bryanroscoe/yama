@@ -1914,15 +1914,16 @@ pub(crate) enum ConfigurationStart<'a> {
     /// A version of the deck it is made from (its current one, or the one an assistant's staged
     /// change named), with its Considering list; none for a deck with no list yet.
     Version(Option<&'a str>),
-    /// A list of its own (an assistant's complete list), with no Considering list.
+    /// A list of its own (an assistant's or the command line's complete list), with no Considering list.
     List(&'a [DeckCard]),
 }
 
 /// A new configuration of `from`'s main deck, inside the caller's transaction: named
 /// "<main deck> (<label>)", in the main deck's folder, starting from `start` and the printings
-/// `from` names. The web route (`POST /api/decks/{id}/configurations`) and the assistant's
-/// `new_configuration` both make one here. The caller checks `from` is the owner's, records its
-/// op, commits and then calls `deck_checks::wake()`. Returns the new deck's id.
+/// `from` names. The web route (`POST /api/decks/{id}/configurations`), the assistant's
+/// `new_configuration` and `yama-server deck configure` all make one here. The caller checks
+/// `from` is the owner's, records its op if it has one, commits and then calls
+/// `deck_checks::wake()`. Returns the new deck's id.
 pub(crate) async fn create_configuration_in(
     conn: &mut SqliteConnection,
     owner: &str,

@@ -122,6 +122,14 @@ USAGE:
                                              Archive a deck (any case; its games stay)
   yama-server deck rename --owner EMAIL --deck NAME --to NEW
                                              Rename a deck
+  yama-server deck configure --owner EMAIL --deck NAME --name LABEL --list FILE [--dry-run]
+                                             Add a configuration called LABEL to a deck, with
+                                             the one list in FILE and the printings and proxies
+                                             it names; the deck itself doesn't change. Refuses
+                                             a list with an unknown card or that isn't a legal
+                                             100, and a label the deck's lists already have.
+                                             Prints the cards in and out against the main
+                                             deck; --dry-run prints them and writes nothing
   yama-server collection add-deck --owner EMAIL --deck NAME [--move-same-printing |
                               --skip-same-printing] [--dry-run] [--json]
                                              Put the deck's cards in its deck box (made and
@@ -294,6 +302,10 @@ async fn main() -> anyhow::Result<()> {
             let update = args.iter().any(|a| a == "--update");
             decks::cli::import_dir(&pool, std::path::Path::new(dir), &owner, update).await.map(|_| ())
         }
+        Some("deck") if args.get(1).is_some_and(|a| a == "configure") => {
+            println!("{}", decks::cli::configure(&pool, &decks::cli::Configure::parse(&args[2..])?).await?);
+            Ok(())
+        }
         Some("deck") => {
             let owner = flag_value(&args, "--owner").context("--owner EMAIL is required")?;
             let deck = flag_value(&args, "--deck").context("--deck NAME is required")?;
@@ -303,7 +315,7 @@ async fn main() -> anyhow::Result<()> {
                     let to = flag_value(&args, "--to").context("--to NEW is required")?;
                     decks::cli::rename(&pool, &owner, &deck, &to).await?
                 }
-                _ => anyhow::bail!("usage: yama-server deck archive|rename --owner EMAIL --deck NAME [--to NEW]"),
+                _ => anyhow::bail!("usage: yama-server deck archive|rename|configure --owner EMAIL --deck NAME [--to NEW | --name LABEL --list FILE [--dry-run]]"),
             };
             println!("{done}");
             Ok(())

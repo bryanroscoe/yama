@@ -70,6 +70,8 @@ one-off commands against the same database:
 ./target/debug/yama-server import-mythic export.csv --owner you@example.com --dry-run   # [--remove-missing]
 ./target/debug/yama-server collection add-deck --owner you@example.com --deck "Riders of Rohan" --dry-run
 ./target/debug/yama-server deck rename --owner you@example.com --deck "riders of rohan" --to "Rohan"   # or: deck archive
+./target/debug/yama-server deck configure --owner you@example.com --deck "riders of rohan" --name "Bracket 3" --list bracket-3.txt --dry-run
+                                        # a new configuration of the deck with the file's list; drop --dry-run to make it
 ./target/debug/yama-server import-calendar  # upcoming sets and Commander precon lists, once (daily with YAMA_AUTO_IMPORT=1)
 ./target/debug/yama-server import-plan ../commander-decks/data/planner/yama-plan.json --owner you@example.com --dry-run
                                         # prints the import report; drop --dry-run to import
@@ -78,6 +80,13 @@ one-off commands against the same database:
 ./target/debug/yama-server import-deck-prices  # sealed market prices; cached for 24 hours
 ./target/debug/yama-server import-lab ../commander-decks/data/sim/runs/pilot-2/summary.json  # a global rating run
 ```
+
+`deck configure` reads its file as the web import does: a line can name a printing
+(`1 Sol Ring (C21) 263 *F*`) and mark a proxy with a tag at its end (`1 Sol Ring (C21) 263 [Proxy]`, or
+`1 Sol Ring [Proxy]`); a CSV uses a Proxy column. A line that names neither keeps the printing and
+proxy mark the deck already has for that card. A deck keeps one printing and one proxy mark per card, the
+first the list names; the command says which lines' it leaves out. It writes nothing when a card is unknown, the list isn't a legal
+100, or the deck already has a list with that label.
 
 `commander-decks` is a separate, private repository of deck lists and scripts; the paths above
 show the shapes these commands read. Other commands (`import-dataset`, `commander-evidence`,
