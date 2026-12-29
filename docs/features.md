@@ -659,6 +659,15 @@ included. Marking changes no setting.
 - **Print profiles.** Save the settings as a named profile with the printer, paper and the
   printer's own settings in your words; use one on a project, update it, or make it the default
   new projects start with.
+- **Printers, papers and cutters** (28 Dec 2026). A profile names a printer, a paper and a cutter, and
+  the measured numbers are theirs: Cut offset is the cutter's, for each mat; back alignment and colour
+  are the printer and paper's, the alignment for each way of turning the sheet; the cutting machine's
+  settings are the paper and cutter's. Correct one and every profile with it has it. A new paper
+  starts with the cutter's offset and no back alignment, never another paper's. Where profiles made
+  before this had different numbers for one cutter or paper, each keeps its own until you say which
+  is right. A sheet logged on two profiles counts once, one printed from the wrong paper's profile
+  counts for its own paper, and cut tests from before you calibrated the cutter in Silhouette Studio
+  leave the average once you note the day.
 - **Print.** The PDF is made in the browser: fronts only, each sheet's fronts then its mirrored
   backs (duplex), or the backs alone, all sheets or a range. Under `Backs only` (since 16 Dec 2026),
   **One-time back adjustment (crooked front)** lets you drop a flatbed scan (PNG or JPEG, 200 dpi
@@ -786,7 +795,10 @@ profiles with their back alignment and calibration log, create/clone or update a
 the back alignment to the log's average when asked (`get_print_profiles`, `save_print_profile`,
 `record_print_calibration`). Since 27 Dec 2026 it reads a profile's cut log too, and adds a cut
 test sheet to it, setting Cut offset to the average of the sheets cut on the profile's mat when
-asked (`record_cut_check`). A profile's colour (brightness, contrast, saturation, gamma) shows in
+asked (`record_cut_check`). Since 28 Dec 2026 it reads and keeps printers, papers and cutters with
+their numbers, notes and print dialog settings, says which number is right where profiles differ,
+merges two that are one, and notes a calibration done in Silhouette Studio (`get_print_gear`,
+`save_print_gear`, `save_print_numbers`, `save_printer_preset`, `record_studio_calibration`). A profile's colour (brightness, contrast, saturation, gamma) shows in
 both print reads when it isn't "no change", and `save_print_profile` sets it (`colour`).
 
 Since 16 Dec 2026 a project marked done offers **Add to collection**: whole sets of its cards as
