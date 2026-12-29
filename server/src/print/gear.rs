@@ -1066,7 +1066,9 @@ impl Account {
             log.1 = paper_id.clone();
             elsewhere = Some(name);
         }
-        let seq = self.readings.iter().map(|r| r.seq).max().unwrap_or(0) + 1;
+        // Past every reading a Studio calibration has counted, though the newest may be deleted since
+        // (the table never reuses one either: AUTOINCREMENT).
+        let seq = self.readings.iter().map(|r| r.seq).chain(self.studio.iter().map(|s| s.upto)).max().unwrap_or(0) + 1;
         self.readings.push(Reading {
             seq, kind: kind.into(), printer_id: log.0.clone(), paper_id: if kind == "back" && log.0.is_empty() { String::new() } else { paper_id }, cutter_id: log.2.clone(), profile_id: id.into(), record: record.to_string(),
         });

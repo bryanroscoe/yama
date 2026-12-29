@@ -44,7 +44,7 @@ CREATE TABLE print_numbers (
 -- Every calibration sheet ('back') and cut sheet ('cut') read, as profiles.rs checks them. A sheet
 -- of a profile that names no gear for it has empty ids and stays that profile's (`profile_id`).
 CREATE TABLE print_readings (
-    seq         INTEGER PRIMARY KEY,
+    seq         INTEGER PRIMARY KEY AUTOINCREMENT,
     owner_id    TEXT NOT NULL REFERENCES users(id),
     kind        TEXT NOT NULL CHECK (kind IN ('back', 'cut')),
     printer_id  TEXT NOT NULL DEFAULT '',

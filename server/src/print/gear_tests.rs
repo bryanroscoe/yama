@@ -412,6 +412,21 @@ async fn cuts_from_before_a_studio_calibration_leave_the_average() {
 }
 
 #[tokio::test]
+async fn a_cut_logged_after_a_studio_calibration_counts_though_the_newest_before_it_was_deleted() {
+    let (api, ..) = api("gear-studio-deleted@example.com").await;
+    bench(&api).await;
+    api.put("profiles/profile-matte", named("Matte", "paper-matte", layout(json!({})))).await;
+    let add = |v: Value| api.ok(Method::POST, "profiles/profile-matte/cuts", json!({"record": v}));
+    add(cut("first", "2026-12-28", ES, (0.0, -0.6))).await;
+    add(cut("newest", "2026-12-28", ES, (0.0, -0.6))).await;
+    api.ok(Method::POST, "gear/cutter-1/studio", json!({"id": "studio-0001", "date": "2026-12-28"})).await;
+    api.ok(Method::DELETE, "profiles/profile-matte/cuts/newest", Value::Null).await;
+    let p = add(cut("after", "2026-12-28", ES, (0.0, -0.2))).await;
+    assert_eq!(used(&p["cut_log"]), ["after"], "as it is logged");
+    assert_eq!(used(&api.profile("profile-matte").await["cut_log"]), ["after"], "and as it is kept");
+}
+
+#[tokio::test]
 async fn a_sheet_logged_on_two_profiles_counts_once() {
     let (_dir, pool) = old_db().await;
     let (a, _) = testutil::user(&pool, "gear-copies@example.com").await;
