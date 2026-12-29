@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanSettings, newProject, type ImageRef, type PrintProject, type PrintSettings } from "@yama/core/print";
+import { cleanSettings, newProject, ownWhatChanged, upToDate, type ImageRef, type PrintProject, type PrintSettings } from "@yama/core/print";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +9,7 @@ const mock = vi.hoisted(() => ({ api: vi.fn(), pdf: vi.fn(), save: vi.fn() }));
 vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), api: mock.api }));
 vi.mock("./render", async (orig) => ({ ...(await orig<typeof import("./render")>()), colourTestPdf: mock.pdf }));
 vi.mock("../download", async (orig) => ({ ...(await orig<typeof import("../download")>()), saveFile: mock.save }));
-import type { Gear } from "./api";
+import { profilesKey, type Gear, type Profile } from "./api";
 import { ColourTest } from "./ColourTest";
 import { answerGear, fakeGear } from "./fakeGear";
 
@@ -56,7 +56,8 @@ afterEach(async () => {
   client.clear();
 });
 
-const set = (f: (x: PrintSettings) => PrintSettings) => (s = f(s));
+// As the builder takes an edit.
+const set = (f: (x: PrintSettings) => PrintSettings) => (s = ownWhatChanged(s, f(s)));
 const show = async () => {
   await act(async () =>
     root.render(
@@ -129,6 +130,27 @@ describe("the colour test in the layout", () => {
     expect(writes).toEqual([{ path: "/api/print/profiles/foil0001", json: { settings: { brightness: 20, contrast: 0, saturation: 0, gamma: 1 } } }]);
     expect(s.brightness).toBe(0);
     expect(host.textContent).toContain("It's used when you pick that profile.");
+  });
+
+  it("leaves a project that follows its profile's colour following it", async () => {
+    s = cleanSettings({ ...FOIL.settings, profileId: "foil0001", liveColour: true });
+    await show();
+    await pick("Best on this paper", "C");
+    await pick("Or keep it in a print profile", "foil0001");
+    await press("Save C in ET-8550 foil");
+    expect(s.liveColour).toBe(true);
+    // What the builder does when the profile it follows has changed.
+    const kept = client.getQueryData<{ profiles: Profile[] }>(profilesKey)!.profiles.find((x) => x.id === "foil0001")!;
+    expect(upToDate(s, kept, cleanSettings(kept.settings))).toMatchObject({ liveColour: true, brightness: 20 });
+  });
+
+  it("puts a project with its own colour on that profile's once it's saved there", async () => {
+    s = cleanSettings({ ...FOIL.settings, profileId: "foil0001", brightness: 5 });
+    await show();
+    await pick("Best on this paper", "C");
+    await pick("Or keep it in a print profile", "foil0001");
+    await press("Save C in ET-8550 foil");
+    expect(s).toMatchObject({ liveColour: true, brightness: 20 });
   });
 
   it("saves one new profile when the answer to the first save is lost", async () => {

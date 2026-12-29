@@ -79,7 +79,9 @@ export function ColourTest({ settings: s, set, project }: { settings: PrintSetti
       const colour = COLOUR_TRIES.find((t) => t.letter === job.letter)!.colour;
       // A project already on that profile stays on it; any other keeps its own colour.
       const here = job.id !== null && s.profileId === p.id;
-      if (here) set((x) => (x.profileId === p.id ? { ...withColour(x, colour), liveColour: true } : x), "colour");
+      // One that follows its colour takes it from the profile kept above; set here it would read as a
+      // colour of the project's own (core `ownWhatChanged`).
+      if (here && !s.liveColour) set((x) => (x.profileId === p.id && !x.liveColour ? { ...withColour(x, colour), liveColour: true } : x), "colour");
       setInto(p.id);
       setSaved(`Saved ${job.letter} (${colourWords(colour)}) in "${p.name}".${here ? "" : ` It's used when you pick that profile.`}`);
     },

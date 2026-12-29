@@ -52,8 +52,8 @@ export const rememberSheet = (s: PrintSettings, gear?: string): void => store(ow
 
 /** The calibration sheet's own cut file was downloaded: its Cut offset is the one that sheet is cut with, whatever the page's label says. */
 export function rememberCutFile(s: Pick<PrintSettings, "cutShiftX" | "cutShiftY"> & For, gear?: string): void {
-  // Printed before the other mat was chosen: the same sheet, cut on this one.
-  const last = lastSheet(s, gear) ?? newest(Object.entries(kept()).filter(([k]) => k.startsWith(printed(s, gear))).map(([, v]) => read(v)));
+  // The newest one printed is the one being cut, whichever mat was chosen when it was.
+  const last = newest(Object.entries(kept()).filter(([k]) => k.startsWith(printed(s, gear))).map(([, v]) => read(v)));
   if (last) store(owner(s, gear), { ...last.made, cutShiftX: s.cutShiftX, cutShiftY: s.cutShiftY }, last.at);
 }
 type Last = { made: SheetMade; at: string };
