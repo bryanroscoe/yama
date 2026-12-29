@@ -3,7 +3,7 @@
 //! they match deck names the way people type them (any case) and refuse a name that fits two decks.
 
 use super::{Board, ConfigurationStart, DeckCard, create_deck_with_cards, find_by_name, insert_version, load_version_cards};
-use crate::deck_import::{ReadList, read_list, save_prints, save_prints_in};
+use crate::deck_import::{DeckPrint, ReadList, read_list, save_prints, save_prints_in};
 use anyhow::{Context, bail};
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, HashMap};
@@ -245,33 +245,43 @@ pub async fn configure(pool: &SqlitePool, asked: &Configure) -> anyhow::Result<S
     }
 
     // Immediate, as the deck page's: the label check, the main deck's list and the new deck are
-    // one write. The name is checked again too, in case the deck was renamed meanwhile.
+    // one write. The name is checked again too, in case a deck was renamed or added meanwhile.
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let called: Vec<String> = sqlx::query_scalar("SELECT id FROM decks WHERE owner_id = ? AND archived = 0 AND lower(trim(name)) = lower(trim(?))")
+        .bind(&owner)
+        .bind(deck)
+        .fetch_all(&mut *tx)
+        .await?;
+    if called != [from.clone()] {
+        bail!("the decks called {deck:?} changed just now; run it again");
+    }
     let family: Option<(String, String, Option<String>)> = sqlx::query_as(
         "SELECT p.id, p.name, v.cards FROM decks d JOIN decks p ON p.id = COALESCE(d.parent_id, d.id)
            LEFT JOIN deck_versions v ON v.id = p.current_version_id
-          WHERE d.id = ? AND d.owner_id = ? AND d.archived = 0 AND p.archived = 0 AND lower(trim(d.name)) = lower(trim(?))",
+          WHERE d.id = ? AND d.owner_id = ? AND d.archived = 0 AND p.archived = 0",
     )
     .bind(&from)
     .bind(&owner)
-    .bind(deck)
     .fetch_optional(&mut *tx)
     .await?;
     let Some((root, root_name, current)) = family else { bail!("no deck called {deck:?} any more") };
     let old: Vec<DeckCard> = current.as_deref().map(serde_json::from_str).transpose()?.unwrap_or_default();
-    // The main deck's own label counts. Compared here, as SQLite's lower() only knows A to Z.
+    // The main deck's own label counts. Compared here, as SQLite's lower() only knows A to Z;
+    // through upper case first, so "Straße" and "STRASSE" are one label.
+    let any_case = |l: &str| l.trim().to_uppercase().to_lowercase();
     let lists: Vec<(String, String, String)> =
         sqlx::query_as("SELECT id, name, configuration FROM decks WHERE owner_id = ?1 AND (parent_id = ?2 OR id = ?2) AND archived = 0 AND configuration IS NOT NULL")
             .bind(&owner)
             .bind(&root)
             .fetch_all(&mut *tx)
             .await?;
-    if let Some((id, name, _)) = lists.iter().find(|(_, _, l)| l.trim().to_lowercase() == label.to_lowercase()) {
+    if let Some((id, name, _)) = lists.iter().find(|(_, _, l)| any_case(l) == any_case(&label)) {
         bail!("{root_name} already has a list called {label:?}: {name} ({id})");
     }
     let note = format!("new configuration from {file_name}");
     let new = super::create_configuration_in(&mut tx, &owner, &from, &label, ConfigurationStart::List(&list.cards), &note).await.map_err(|e| anyhow::anyhow!("{e}"))?;
     save_prints_in(&mut tx, &new, &list.prints).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+    let kept: Vec<DeckPrint> = sqlx::query_as("SELECT oracle_id, set_code, collector_number, finish, proxy FROM deck_prints WHERE deck_id = ?").bind(&new).fetch_all(&mut *tx).await?;
     let name: String = sqlx::query_scalar("SELECT name FROM decks WHERE id = ?").bind(&new).fetch_one(&mut *tx).await?;
     if dry_run {
         tx.rollback().await?;
@@ -291,9 +301,9 @@ pub async fn configure(pool: &SqlitePool, asked: &Configure) -> anyhow::Result<S
     if !missing.is_empty() {
         let _ = writeln!(out, "  Yama has no such printing, so it isn't kept: {}", missing.join(", "));
     }
-    let dropped = dropped(&list);
+    let dropped = dropped(&list, &kept);
     if !dropped.is_empty() {
-        let _ = writeln!(out, "  not kept (a deck has one printing and one proxy mark per card, and a finish needs a printing): {}", dropped.join(", "));
+        let _ = writeln!(out, "  not kept (a deck has one printing and one proxy mark per card, and a new finish needs a printing): {}", dropped.join(", "));
     }
     for p in &v.prerelease {
         let _ = writeln!(out, "  prerelease: {p}");
@@ -302,26 +312,31 @@ pub async fn configure(pool: &SqlitePool, asked: &Configure) -> anyhow::Result<S
     Ok(out)
 }
 
-/// The lines whose printing, finish or proxy mark the deck won't have, as a deck keeps one of each
-/// per card (the first the list names). Printings Yama doesn't have are named separately.
-fn dropped(list: &ReadList) -> Vec<String> {
+/// The lines whose printing, finish or proxy mark isn't what the new deck has (`saved`), as a deck
+/// keeps one of each per card, the first the list names. A line that says none of the three agrees
+/// with whatever the card has from the main deck. Printings Yama doesn't have are named separately.
+fn dropped(list: &ReadList, saved: &[DeckPrint]) -> Vec<String> {
     let mut out = Vec::new();
-    for c in list.copies.iter().filter(|c| !c.maybe && !c.print_missing) {
-        let kept = list.prints.iter().find(|p| p.oracle_id == c.oracle_id);
-        let proxy = kept.is_some_and(|k| k.proxy);
-        let same_printing = c.set_code.is_none() || kept.is_some_and(|k| Some(&k.set_code) == c.set_code.as_ref() && k.collector_number == c.collector_number);
-        let finish = c.finish.as_deref().unwrap_or("nonfoil");
-        let same_finish = c.set_code.is_none() && c.finish.is_none() || kept.is_some_and(|k| !k.set_code.is_empty() && k.finish == finish);
-        if same_printing && same_finish && c.proxy == proxy {
+    for c in list.copies.iter().filter(|c| !c.maybe) {
+        let from_file = list.prints.iter().any(|p| p.oracle_id == c.oracle_id);
+        if !from_file && c.set_code.is_none() && c.finish.is_none() {
+            continue;
+        }
+        let has = saved.iter().find(|p| p.oracle_id == c.oracle_id);
+        let proxy = has.is_some_and(|h| h.proxy);
+        let printing = c.print_missing
+            || match &c.set_code {
+                Some(set) => has.is_some_and(|h| h.set_code == *set && h.collector_number == c.collector_number && h.finish == c.finish.as_deref().unwrap_or("nonfoil")),
+                None => c.finish.as_ref().is_none_or(|f| has.is_some_and(|h| h.finish == *f)),
+            };
+        if printing && c.proxy == proxy {
             continue;
         }
         let mut said: Vec<String> = c.printing().into_iter().chain(c.finish.clone()).collect();
-        if c.proxy {
-            said.push("proxy".into());
-        } else if proxy {
-            said.push("not a proxy".into());
+        if c.proxy != proxy {
+            said.push(if c.proxy { "proxy" } else { "not a proxy" }.into());
         }
-        out.push(format!("{} {} ({})", c.qty, c.name, if said.is_empty() { "nonfoil".into() } else { said.join(", ") }));
+        out.push(format!("{} {} ({})", c.qty, c.name, said.join(", ")));
     }
     out
 }
@@ -523,11 +538,25 @@ mod tests {
         for num in ["1", "2"] {
             sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, finishes, updated_at) VALUES (?,'o-for','Forest','fdn','S',?,'en','[\"nonfoil\"]','now')").bind(format!("f-{num}")).bind(num).execute(&pool).await.unwrap();
         }
-        let text = "Commander\n1 Omo, Queen of Vesuva\n\nDeck\n1 Sol Ring *F*\n1 Arcane Signet (ZZZ) 9\n40 Forest (FDN) 1\n50 Forest (FDN) 2 [Proxy]\n7 Forest\n";
+        let text = |deck: &str| format!("Commander\n1 Omo, Queen of Vesuva\n\nDeck\n{deck}");
+        // The main deck's Sol Ring is foil already, so that line loses nothing; the Signet's does.
+        let several = text("1 Sol Ring *F*\n1 Arcane Signet *F*\n40 Forest (FDN) 1\n50 Forest (FDN) 2 [Proxy]\n7 Forest\n");
+        // A printing Yama lacks doesn't hide the proxy mark that goes with it.
+        let missing = text("1 Sol Ring\n40 Forest (FDN) 1\n58 Forest (ZZZ) 9 [Proxy]\n");
+        // One proxy mark covers the card, whichever line has it first.
+        let mixed = text("1 Sol Ring\n40 Forest [Proxy]\n58 Forest\n");
         for dry_run in [true, false] {
-            let said = configure_with(&pool, "Tricky Terrain", "Bracket 3", text, dry_run).await.unwrap();
-            assert!(said.contains("Yama has no such printing, so it isn't kept: Arcane Signet (ZZZ #9)\n"), "{said}");
-            assert!(said.contains("needs a printing): 1 Sol Ring (foil), 50 Forest (FDN #2, proxy)\n"), "{said}");
+            for (label, list, said) in [
+                ("Several", &several, "needs a printing): 1 Arcane Signet (foil), 50 Forest (FDN #2, proxy)\n"),
+                ("Missing", &missing, "it isn't kept: Forest (ZZZ #9)\n  not kept (a deck has one printing and one proxy mark per card, and a new finish needs a printing): 58 Forest (ZZZ #9, proxy)\n"),
+                ("Mixed", &mixed, "needs a printing): 58 Forest (not a proxy)\n"),
+            ] {
+                let out = configure_with(&pool, "Tricky Terrain", label, list, dry_run).await.unwrap();
+                assert!(out.contains(said), "{out}");
+            }
+            // Nothing dropped, nothing said.
+            let out = configure_with(&pool, "Tricky Terrain", "Plain", MAIN_LIST, dry_run).await.unwrap();
+            assert!(!out.contains("not kept"), "{out}");
         }
     }
 
@@ -584,6 +613,7 @@ mod tests {
         sqlx::query("UPDATE decks SET configuration = 'Bracket 2' WHERE id = ?").bind(&main).execute(&pool).await.unwrap();
         configure_with(&pool, "Tricky Terrain", "Bracket 3", B3_LIST, false).await.unwrap();
         configure_with(&pool, "Tricky Terrain", "Élite", B3_LIST, false).await.unwrap();
+        configure_with(&pool, "Tricky Terrain", "Straße", B3_LIST, false).await.unwrap();
         let before = written(&pool).await;
         let long = "x".repeat(61);
         let two = "Container Type,Container Name,Quantity,Name\ndeck,A,1,Sol Ring\ndeck,B,1,Sol Ring\n";
@@ -603,6 +633,7 @@ mod tests {
             // Adds up to 100, with one card counted below zero.
             ("Tricky Terrain", "New", r#"[{"name":"Omo, Queen of Vesuva","board":"commander"},{"name":"Forest","quantity":100},{"name":"Sol Ring","quantity":-1}]"#, "copies"),
             ("Tricky Terrain", "éLITE", B3_LIST, "already has a list called"),
+            ("Tricky Terrain", "STRASSE", B3_LIST, "already has a list called"),
         ] {
             for dry_run in [true, false] {
                 let err = configure_with(&pool, deck, label, text, dry_run).await.unwrap_err().to_string();
