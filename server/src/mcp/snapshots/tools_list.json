@@ -1344,6 +1344,11 @@
             },
             "type": "object"
           },
+          "cutter": {
+            "description": "Their cutter's name (get_print_gear); \"\" for none.",
+            "maxLength": 120,
+            "type": "string"
+          },
           "default": {
             "description": "Make this their default print profile (false clears default on it).",
             "type": "boolean"
@@ -1380,7 +1385,7 @@
             "type": "string"
           },
           "paper": {
-            "description": "Paper stock name.",
+            "description": "Paper stock name. Its back alignment is that printer and paper's; another paper starts uncalibrated.",
             "maxLength": 120,
             "type": "string"
           },
@@ -1710,6 +1715,12 @@
                 "minimum": -3,
                 "type": "number"
               },
+              "time": {
+                "description": "Optional: when, 24 hour.",
+                "maxLength": 300,
+                "pattern": "^\\d{2}:\\d{2}$",
+                "type": "string"
+              },
               "turn": {
                 "description": "Optional: the cut's turn against the print, degrees clockwise.",
                 "maximum": 2,
@@ -1735,6 +1746,420 @@
       },
       "name": "record_cut_check",
       "title": "Add a cut test sheet to a print profile"
+    },
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Their printers, papers and cutters: the Cut offset per mat, back alignment and colour per printer and paper, what to choose in the print dialog, notes, and any number they still have to choose between.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "chunk": {
+            "description": "Continues an answer that was cut for length: the chunk it gave, with the same other arguments.",
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_print_gear",
+      "title": "Their printers, papers and cutters"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Add a printer, paper or cutter, or change one (gear): name, notes, a paper's page. Can merge two that are the same thing, or delete one no profile uses. Saves directly.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "delete": {
+            "description": "true: delete it with its numbers and sheets, only when they ask.",
+            "type": "boolean"
+          },
+          "gear": {
+            "description": "Id or name of the one to change, merge or delete. Omit to add one (a name they already have is changed, not doubled).",
+            "maxLength": 120,
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "printer",
+              "paper",
+              "cutter"
+            ],
+            "type": "string"
+          },
+          "merge_into": {
+            "description": "Id or name of the one to keep: it takes gear's sheets, presets and the numbers it lacks. Only when they say both are the same.",
+            "maxLength": 120,
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name, or its new one.",
+            "maxLength": 120,
+            "type": "string"
+          },
+          "notes": {
+            "description": "Their notes; \"\" clears them.",
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "page": {
+            "description": "Papers only: its size.",
+            "enum": [
+              "letter",
+              "legal",
+              "tabloid",
+              "superb",
+              "a4",
+              "a3",
+              "archb",
+              "custom"
+            ],
+            "type": "string"
+          },
+          "page_h": {
+            "description": "mm, with page custom.",
+            "maximum": 1500,
+            "minimum": 50,
+            "type": "number"
+          },
+          "page_w": {
+            "description": "mm, with page custom.",
+            "maximum": 1500,
+            "minimum": 50,
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "name": "save_print_gear",
+      "title": "Save a printer, paper or cutter"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Set a cutter's Cut offset for a mat, a printer and paper's back alignment or colour, or a paper's cutter settings. Every profile with that gear uses them; everyone true also settles which of several numbers is right. Saves directly.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "clear": {
+            "description": "true instead of value: not set.",
+            "type": "boolean"
+          },
+          "cutter": {
+            "description": "Id or name.",
+            "maxLength": 120,
+            "type": "string"
+          },
+          "everyone": {
+            "description": "true: profiles keeping their own number use this one too. Only when they say it's right.",
+            "type": "boolean"
+          },
+          "flip": {
+            "description": "How the sheet is turned for its backs.",
+            "enum": [
+              "long",
+              "short",
+              "hand",
+              "hand-same"
+            ],
+            "type": "string"
+          },
+          "landscape": {
+            "description": "With flip: a landscape page (default false).",
+            "type": "boolean"
+          },
+          "mat": {
+            "enum": [
+              "sticky",
+              "electrostatic"
+            ],
+            "type": "string"
+          },
+          "own": {
+            "description": "The profile keeps its own number, or follows its gear's.",
+            "enum": [
+              "keep",
+              "follow"
+            ],
+            "type": "string"
+          },
+          "paper": {
+            "description": "Id or name.",
+            "maxLength": 120,
+            "type": "string"
+          },
+          "printer": {
+            "description": "Id or name.",
+            "maxLength": 120,
+            "type": "string"
+          },
+          "profile": {
+            "description": "With own, instead of the rest: a profile's id or name.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "value": {
+            "additionalProperties": false,
+            "description": "All of them; one left out is 0 or none.",
+            "properties": {
+              "backOffsetX": {
+                "description": "mm, plus is right.",
+                "maximum": 50,
+                "minimum": -50,
+                "type": "number"
+              },
+              "backOffsetY": {
+                "description": "mm, plus is down.",
+                "maximum": 50,
+                "minimum": -50,
+                "type": "number"
+              },
+              "backRotate": {
+                "description": "Degrees clockwise as the back reads.",
+                "maximum": 3,
+                "minimum": -3,
+                "type": "number"
+              },
+              "brightness": {
+                "maximum": 40,
+                "minimum": -40,
+                "type": "integer"
+              },
+              "contrast": {
+                "maximum": 40,
+                "minimum": -40,
+                "type": "integer"
+              },
+              "cutDepth": {
+                "maximum": 10,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "cutForce": {
+                "maximum": 50,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "cutMaterial": {
+                "maxLength": 32,
+                "type": "string"
+              },
+              "cutPasses": {
+                "maximum": 10,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "cutShiftX": {
+                "description": "mm, plus is the cut landed right.",
+                "maximum": 3,
+                "minimum": -3,
+                "type": "number"
+              },
+              "cutShiftY": {
+                "description": "mm, plus is the cut landed down.",
+                "maximum": 3,
+                "minimum": -3,
+                "type": "number"
+              },
+              "cutSpeed": {
+                "maximum": 30,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "gamma": {
+                "maximum": 2,
+                "minimum": 0.5,
+                "type": "number"
+              },
+              "saturation": {
+                "maximum": 60,
+                "minimum": -60,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "what": {
+            "description": "cut_offset needs cutter and mat; backs printer, paper and flip; colour printer and paper; cut_settings paper and cutter.",
+            "enum": [
+              "cut_offset",
+              "backs",
+              "colour",
+              "cut_settings"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "what"
+        ],
+        "type": "object"
+      },
+      "name": "save_print_numbers",
+      "title": "Set a cutter's, printer's or paper's numbers"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Keep what to choose in the computer's print dialog for a printer and paper, as they say it; several are fine, one is the one to use. Yama shows it when they print and changes nothing on the computer. Saves directly.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "chosen": {
+            "description": "true: the one to use. The first is unless you say false.",
+            "type": "boolean"
+          },
+          "colour_management": {
+            "description": "Who manages colour, like ColorSync.",
+            "maxLength": 160,
+            "type": "string"
+          },
+          "computer": {
+            "description": "Which computer it is on.",
+            "maxLength": 160,
+            "type": "string"
+          },
+          "delete": {
+            "type": "boolean"
+          },
+          "drying": {
+            "description": "Drying time.",
+            "maxLength": 160,
+            "type": "string"
+          },
+          "feed": {
+            "description": "Paper feed, like rear slot.",
+            "maxLength": 160,
+            "type": "string"
+          },
+          "icc": {
+            "description": "ICC colour profile.",
+            "maxLength": 160,
+            "type": "string"
+          },
+          "media": {
+            "description": "Media type.",
+            "maxLength": 160,
+            "type": "string"
+          },
+          "name": {
+            "description": "The preset's name in the print dialog.",
+            "maxLength": 160,
+            "type": "string"
+          },
+          "notes": {
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "paper": {
+            "description": "Id or name.",
+            "maxLength": 120,
+            "type": "string"
+          },
+          "preset": {
+            "description": "Id or name of the one to change or delete. Omit to add one.",
+            "maxLength": 120,
+            "type": "string"
+          },
+          "printer": {
+            "description": "Id or name.",
+            "maxLength": 120,
+            "type": "string"
+          },
+          "quality": {
+            "description": "Print quality.",
+            "maxLength": 160,
+            "type": "string"
+          },
+          "scale": {
+            "description": "Scale, like 100%.",
+            "maxLength": 160,
+            "type": "string"
+          },
+          "thick": {
+            "description": "Thick paper on or off.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "printer",
+          "paper"
+        ],
+        "type": "object"
+      },
+      "name": "save_printer_preset",
+      "title": "Save what to choose in the print dialog"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Record that they changed their cutter's own Print & Cut calibration in Silhouette Studio: cuts from before it leave the average and a new cut test is due. Its Cut offset stays. Saves directly.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cut_after": {
+            "description": "Ids of that day's sheets already logged that were cut after it (get_print_gear lists them); that day's others count as before.",
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "cutter": {
+            "description": "Id or name. Default: their only one.",
+            "maxLength": 120,
+            "type": "string"
+          },
+          "date": {
+            "description": "The day they changed it.",
+            "maxLength": 300,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "note": {
+            "maxLength": 500,
+            "type": "string"
+          },
+          "remove": {
+            "description": "Instead: the id of one recorded by mistake.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "time": {
+            "description": "Optional: when, 24 hour.",
+            "maxLength": 300,
+            "pattern": "^\\d{2}:\\d{2}$",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "record_studio_calibration",
+      "title": "Note that the cutter was calibrated in Studio"
     },
     {
       "annotations": {

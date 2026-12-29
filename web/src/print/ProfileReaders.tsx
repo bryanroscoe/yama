@@ -7,7 +7,7 @@ import { addCalibration, addCut, listProfiles, profilesKey, removeCalibration, r
 import { CalibrationReader } from "./CalibrationReader";
 import { CutReader } from "./CutReader";
 import { profileWords } from "./ExportDialog";
-import { newProfileId } from "./profileCache";
+import { keepProfile, newProfileId } from "./profileCache";
 
 /**
  * The cut test sheet's reader with the cut log of the profile the settings name (the one a
@@ -19,7 +19,8 @@ export function ProfileCutCheck(props: Omit<Parameters<typeof CutReader>[0], "lo
   const q = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
   const profiles = q.data?.profiles ?? [];
   const profile = profiles.find((p) => p.id === props.settings.profileId) ?? profiles.find((p) => p.default) ?? null;
-  const saved = (p: Profile) => qc.setQueryData<{ profiles: Profile[]; max: number }>(profilesKey, (old) => old && { ...old, profiles: old.profiles.map((x) => (x.id === p.id ? p : x)) });
+  // The list is read again too: another profile with the same cutter, or printer and paper, has this log.
+  const saved = (p: Profile) => keepProfile(qc, p);
   // Each change is to one sheet, by id, so none overwrites a sheet added meanwhile.
   const add = useMutation({ mutationFn: (r: CutRecord) => addCut(profile!.id, r), onSuccess: saved });
   const skip = useMutation({ mutationFn: ({ id, on }: { id: string; on: boolean }) => skipCut(profile!.id, id, on), onSuccess: saved });
@@ -53,7 +54,8 @@ export function ProfileCalibration({ settings: s, ...rest }: Omit<Parameters<typ
   const q = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
   const profiles = q.data?.profiles ?? [];
   const profile = profiles.find((p) => p.id === s.profileId) ?? profiles.find((p) => p.default) ?? null;
-  const saved = (p: Profile) => qc.setQueryData<{ profiles: Profile[]; max: number }>(profilesKey, (old) => old && { ...old, profiles: old.profiles.map((x) => (x.id === p.id ? p : x)) });
+  // The list is read again too: another profile with the same cutter, or printer and paper, has this log.
+  const saved = (p: Profile) => keepProfile(qc, p);
   // Each change is to one sheet, by id, so none overwrites a sheet added meanwhile.
   const add = useMutation({ mutationFn: (r: CalibrationRecord) => addCalibration(profile!.id, r), onSuccess: saved });
   const skip = useMutation({ mutationFn: ({ id, on }: { id: string; on: boolean }) => skipCalibration(profile!.id, id, on), onSuccess: saved });

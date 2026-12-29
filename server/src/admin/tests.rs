@@ -569,6 +569,14 @@ async fn deleting_an_account_leaves_nothing_of_it() {
     let b_print = fill(&pool, "print_projects", &[("owner_id", t(&b)), ("doc", t("{}"))]).await;
     let v_profile = fill(&pool, "print_profiles", &[("owner_id", t(&v)), ("settings", t("{}"))]).await;
     let b_profile = fill(&pool, "print_profiles", &[("owner_id", t(&b)), ("settings", t("{}"))]).await;
+    // Printers, papers and cutters, their numbers, sheets and presets.
+    for owner in [&v, &b] {
+        let g = fill(&pool, "print_gear", &[("owner_id", t(owner)), ("kind", t("cutter"))]).await;
+        fill(&pool, "print_numbers", &[("owner_id", t(owner)), ("cutter_id", t(&g)), ("value", t("{}"))]).await;
+        fill(&pool, "print_readings", &[("owner_id", t(owner)), ("cutter_id", t(&g)), ("record", t("{}"))]).await;
+        fill(&pool, "print_studio_changes", &[("owner_id", t(owner)), ("cutter_id", t(&g))]).await;
+        fill(&pool, "print_presets", &[("owner_id", t(owner)), ("doc", t("{}"))]).await;
+    }
     let v_log = fill(&pool, "print_log", &[("owner_id", t(&v)), ("project_id", t(&v_print)), ("mode", t("fronts"))]).await;
     let v_batch = fill(&pool, "print_batches", &[("owner_id", t(&v)), ("project_id", t(&v_print)), ("lines", t("[]"))]).await;
     let b_batch = fill(&pool, "print_batches", &[("owner_id", t(&b)), ("project_id", t(&b_print)), ("lines", t("[]"))]).await;

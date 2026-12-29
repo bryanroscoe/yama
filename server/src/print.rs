@@ -23,6 +23,9 @@
 
 pub mod batch;
 pub mod custom;
+pub mod gear;
+#[cfg(test)]
+mod gear_tests;
 pub mod log;
 pub mod profiles;
 #[cfg(test)]
@@ -72,6 +75,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/public/print/{token}", get(shared_route))
         .merge(custom::router())
         .merge(profiles::router())
+        .merge(gear::router())
         .merge(log::router())
         .layer(DefaultBodyLimit::max(MAX_BODY))
 }
