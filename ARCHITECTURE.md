@@ -5233,6 +5233,19 @@ follow the paper).
 - **A whole save is not a measurement.** An app that knows no gear, or a save sent again late, sends
   every number as it last read it. When the gear already has another, that one stays and the sent one
   becomes the profile's own, asked about, even with no other profile on the gear.
+- **A measured number says where it was measured.** A change to a profile's numbers, and a sheet added
+  to a log, may carry `at`: the printer, paper or cutter, and the mat or turn, the page showed
+  (`Account::still_at`). It is compared, in the same transaction, with where the profile was before the
+  change; if it has other gear, mat or turn by then, the answer is a 409 that says what it has now,
+  nothing is saved, and the page reads the profile again with what was typed or read still there. A
+  sheet kept that way is still worked out from what it was printed and cut with, and its numbers are
+  for the mat, turn and paper it was read on; one read for another printer or cutter goes to the one
+  the profile has now, once the owner presses again.
+  Yama's pages always send it; without it a change saves as before. A sheet that names its mat or turn
+  never sets the number of another. An answer to a question names the gear itself.
+- **A 0 somebody typed is a number.** The page sends only what was typed, a 0 too. An app that saves a
+  whole new profile can't say which of its 0s it meant, so all 0 there is as if not said; the MCP can
+  (`Profile.given`), and its 0 is treated as any other number.
 - **Stored twice on purpose.** A profile's `settings` always hold the numbers it uses, rewritten with
   every change, so new projects, the MCP and an installed app that knows nothing of gear read them as
   before. An account's gear is small, so each change loads all of it, changes it in memory and writes
@@ -5253,9 +5266,10 @@ follow the paper).
   another paper.
 - **Studio's own calibration.** Yama can't read or change it. The owner notes the day, and the time
   if they like, on the cutter; cut sheets from before stay in the log, marked `beforeStudio`, and
-  leave the average, and each mat in use needs a new cut test. The same day, a sheet with a time is
-  placed by it, and one without counts as before when it was logged before the change was noted,
-  unless the owner says it was after.
+  leave the average, and each mat in use needs a new cut test. On the same day each calibration is
+  decided alone, by all copies of the sheet together: the owner's word that it was after, then the
+  clock when both have a time, then whether it was logged before the change was noted. A sheet before
+  any calibration is before.
 - **Presets are notes.** For a printer and paper: the preset's name and computer, media, ICC profile,
   quality, feed, thick paper, drying time, colour management, scale and free notes, every one
   optional, with one marked as the one to use. Yama shows them and changes nothing on the computer.

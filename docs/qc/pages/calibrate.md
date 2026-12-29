@@ -12,7 +12,7 @@ files:
   - web/src/print/FeedGuide.tsx
   - web/src/print/Fold.tsx
   - web/src/print/print.css
-looked: 2026-12-29 d466c067cab1 laptop and phone, local server with made-up data
+looked: 2026-12-29 b7d3fc911001 laptop and phone, local server with made-up data: a number and a sheet refused after a change elsewhere
 worked: 2026-12-29 c94e388b2bca laptop and phone, local copy with made-up data
 ---
 
@@ -31,6 +31,7 @@ Line the backs up with the fronts, and the cuts with the print, for one print pr
 - Read a sheet with another of your papers named on it: that paper gets the numbers, and this one's stay.
 - Note a Studio calibration: a new cut test is asked for, and cuts from before it leave the average.
 - Type a number without saving, switch paper and back: it's still there, unsaved, and the other paper never had it.
+- Type a number, and switch the profile's mat, paper or cutter on another device before pressing Save: it says what the profile has now, saves nothing, and the number stays to save again. The same with a sheet's readings.
 - Edit details: choose another paper, or name a new one. The list shows it, with that paper's numbers and log.
 - With no profile, Make a profile makes one and carries on.
 

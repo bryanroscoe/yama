@@ -88,6 +88,15 @@ impl Group {
         GROUPS.into_iter().find(|g| g.name() == name)
     }
 
+    /// What its numbers belong to.
+    fn gear(self) -> &'static [&'static str] {
+        match self {
+            Self::Backs | Self::Colour => &["printer", "paper"],
+            Self::CutOffset => &["cutter"],
+            Self::CutSettings => &["paper", "cutter"],
+        }
+    }
+
     /// Its settings (packages/core types.ts `PrintSettings`).
     pub fn keys(self) -> &'static [&'static str] {
         match self {
@@ -183,6 +192,16 @@ pub struct Ids {
     pub cutter: String,
 }
 
+impl Ids {
+    fn of(&self, kind: &str) -> &str {
+        match kind {
+            "printer" => &self.printer,
+            "paper" => &self.paper,
+            _ => &self.cutter,
+        }
+    }
+}
+
 /// What one set of numbers belongs to.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Target {
@@ -191,17 +210,21 @@ pub struct Target {
     pub key: String,
 }
 
+/// The gear a group's numbers belong to, of what a profile names ("" for one it doesn't), and their key.
+fn place(group: Group, ids: &Ids, settings: &Value) -> Target {
+    let ids = match group {
+        Group::CutOffset => Ids { cutter: ids.cutter.clone(), ..Ids::default() },
+        Group::Backs | Group::Colour => Ids { cutter: String::new(), ..ids.clone() },
+        Group::CutSettings => Ids { printer: String::new(), ..ids.clone() },
+    };
+    Target { what: group.name().into(), ids, key: key(group, settings) }
+}
+
 /// Where a profile's numbers live, or None when it doesn't name the gear they belong to: then they
 /// are the profile's alone.
 fn target(group: Group, ids: &Ids, settings: &Value) -> Option<Target> {
-    let none = String::new;
-    let ids = match group {
-        Group::CutOffset if !ids.cutter.is_empty() => Ids { cutter: ids.cutter.clone(), ..Ids::default() },
-        Group::Backs | Group::Colour if !ids.printer.is_empty() && !ids.paper.is_empty() => Ids { cutter: none(), ..ids.clone() },
-        Group::CutSettings if !ids.paper.is_empty() && !ids.cutter.is_empty() => Ids { printer: none(), ..ids.clone() },
-        _ => return None,
-    };
-    Some(Target { what: group.name().into(), ids, key: key(group, settings) })
+    let t = place(group, ids, settings);
+    group.gear().iter().all(|kind| !t.ids.of(kind).is_empty()).then_some(t)
 }
 
 /// Whether settings are for a cutting machine, so the profile has a cutter.
@@ -815,6 +838,34 @@ impl Account {
         self.profiles.iter().position(|p| p.id == id).ok_or(AppError::NotFound("print profile"))
     }
 
+    /// Refuses a change meant for gear, a mat or a turn that isn't the profile's any more: it was read or
+    /// typed on a page showing the profile as it was. `at` says where, for each group ("cut_offset":
+    /// {"cutter_id", "key"}); what it leaves out isn't compared, so an app that sends none saves as before.
+    fn still_at(&self, n: usize, at: &Map<String, Value>) -> AppResult<()> {
+        let p = &self.profiles[n];
+        for (what, said) in at {
+            let group = Group::from_name(what).ok_or_else(|| bad(format!("at.{what}: backs, colour, cut_offset or cut_settings")))?;
+            let said = said.as_object().ok_or_else(|| bad(format!("at.{what}: the ids and key the numbers are for")))?;
+            let word = |k: &str| said.get(k).map(|v| v.as_str().ok_or_else(|| bad(format!("at.{what}.{k}: text")))).transpose();
+            let now = place(group, &p.ids(), &parse(&p.settings));
+            for kind in group.gear() {
+                // One merged into another since is that one.
+                let id = word(&format!("{kind}_id"))?.map(|id| self.item(kind, id).map_or(id, |i| &i.id));
+                if id.is_some_and(|id| id != now.ids.of(kind)) {
+                    let name = self.name_of(kind, now.ids.of(kind));
+                    return Err(moved(&if name.is_empty() { format!("it names no {} now", kind_words(kind)) } else { format!("its {} is \"{name}\" now", kind_words(kind)) }));
+                }
+            }
+            if word("key")?.is_some_and(|k| k != now.key) {
+                return Err(moved(&match group {
+                    Group::CutOffset => format!("it cuts on the {} mat now", if now.key == "sticky" { "standard" } else { "electrostatic" }),
+                    _ => "it turns the sheet another way now".into(),
+                }));
+            }
+        }
+        Ok(())
+    }
+
     /// The gear a profile's words name. A new name renames the gear when no other profile uses it
     /// and the name is free (a paper's name corrected keeps its numbers and sheets), else it's another.
     fn link(&mut self, kind: &str, n: Option<usize>, name: &str) -> AppResult<String> {
@@ -952,7 +1003,7 @@ impl Account {
                 continue;
             }
             let gear = self.number(&t);
-            if gear.as_ref().is_some_and(|v| same_numbers(g, v, &sent_numbers)) || (fresh && is_unset(g, &sent_numbers)) {
+            if gear.as_ref().is_some_and(|v| same_numbers(g, v, &sent_numbers)) || (fresh && is_unset(g, &sent_numbers) && !p.given.contains(&g)) {
                 self.profiles[n].set_own(g, None);
             } else if let Some(how) = how {
                 self.keep_own(n, g, &sent_numbers, &how);
@@ -984,6 +1035,7 @@ impl Account {
     /// Changes only what's given: words, gear, settings by name, and which numbers it keeps as its own.
     pub fn patch_profile(&mut self, id: &str, p: &super::profiles::ProfilePatch) -> AppResult<()> {
         let n = self.profile(id)?;
+        self.still_at(n, &p.at)?;
         let row = &self.profiles[n];
         let mut settings = self.settings(row);
         for (k, v) in &p.settings {
@@ -1119,16 +1171,11 @@ impl Account {
                 (0..found.len()).any(|m| m != n && same_sheet(m, n) && if left_out(m) == left_out(n) { m < n } else { left_out(n) })
             })
             .collect();
-        // Cut before a Studio calibration: said of a sheet, so a copy of one named as cut after it counts
-        // as after too. Where one of its records is placed by its time, that decides.
-        let studio = |r: &Reading| self.studio.iter().filter(|s| kind == "cut" && s.cutter_id == r.cutter_id).collect::<Vec<_>>();
-        let early: Vec<bool> = found.iter().map(|(r, v)| studio(r).iter().any(|s| before_studio(s, r, v))).collect();
-        let timed: Vec<bool> = found.iter().map(|(r, v)| studio(r).iter().any(|s| by_time(s, v).is_some())).collect();
+        // Cut before a Studio calibration: said of a sheet, by all its records together.
         let before: Vec<bool> = (0..found.len())
             .map(|n| {
-                let of: Vec<usize> = (0..found.len()).filter(|m| same_sheet(*m, n)).collect();
-                let decide = |m: &&usize| timed[**m] || !of.iter().any(|m| timed[*m]);
-                of.iter().filter(decide).all(|m| early[*m])
+                let of: Vec<&(&Reading, Value)> = (0..found.len()).filter(|m| same_sheet(*m, n)).map(|m| &found[m]).collect();
+                kind == "cut" && self.studio.iter().any(|s| s.cutter_id == found[n].0.cutter_id && before_studio(s, &of))
             })
             .collect();
         let mut out: Vec<Value> = found
@@ -1158,8 +1205,9 @@ impl Account {
 
     /// Adds a sheet to its log (once: a record already there changes nothing). `choose` picks the
     /// numbers to set from the log with the sheet in it. A calibration sheet of another paper goes
-    /// in that paper's log, and what it sets is that paper's.
-    pub fn add_reading(&mut self, id: &str, kind: &str, record: &Value, choose: impl FnOnce(&[Value], &Value) -> AppResult<Option<Value>>) -> AppResult<Added> {
+    /// in that paper's log, and what it sets is that paper's. `at` is where the profile was when the
+    /// sheet was read (`still_at`).
+    pub fn add_reading(&mut self, id: &str, kind: &str, record: &Value, at: &Map<String, Value>, choose: impl FnOnce(&[Value], &Value) -> AppResult<Option<Value>>) -> AppResult<Added> {
         let n = self.profile(id)?;
         let p = self.profiles[n].clone();
         let mut log = Self::log_of(&p, kind);
@@ -1167,6 +1215,7 @@ impl Account {
             // A retry: whatever it set the first time may have been changed since, so nothing is set again.
             return Ok(Added { new: false, set: None, elsewhere: None });
         }
+        self.still_at(n, at)?;
         if kind == "cut" && log.2.is_empty() {
             let cutter = self.only_cutter()?;
             if !cutter.is_empty() {
@@ -1490,6 +1539,10 @@ impl Account {
     }
 }
 
+fn moved(how: &str) -> AppError {
+    AppError::Conflict(format!("This profile was changed somewhere else: {how}, so this wasn't saved. Check it, then try again."))
+}
+
 /// What a preset may say, in the owner's words, and how much of it.
 const PRESET_WORDS: [(&str, usize); 10] = [("name", 120), ("computer", 80), ("media", 120), ("icc", 160), ("quality", 80), ("feed", 80), ("drying", 80), ("colour_management", 160), ("scale", 40), ("notes", NOTES_MAX)];
 
@@ -1552,27 +1605,23 @@ fn by_sheet<'a>(records: impl Iterator<Item = &'a Value>) -> Vec<usize> {
         .collect()
 }
 
-/// Whether a cut sheet was cut before a Studio calibration of the same day, by the clock: only when
-/// both say a time, and the owner hasn't said it was after.
-fn by_time(s: &Studio, record: &Value) -> Option<bool> {
-    if record["date"].as_str() != Some(&s.date) || parse(&s.after).as_array().is_some_and(|a| a.contains(&record["id"])) {
-        return None;
-    }
-    Some(record["time"].as_str()? < s.time.as_deref()?)
-}
-
-/// Whether a cut sheet was cut before a Studio calibration. By the day; on the same day by the
-/// time when both say one, else a sheet logged before the change was noted came before it unless
-/// the owner said otherwise.
-fn before_studio(s: &Studio, r: &Reading, record: &Value) -> bool {
-    let date = record["date"].as_str().unwrap_or("");
+/// Whether a cut sheet was cut before one Studio calibration, going by all of its records (they are of
+/// one day). On another day, by the day. On the same day the owner's word that it was after comes
+/// first, on any of them; then the clock, when both say a time; then, logged before the change was
+/// noted, it came before it.
+fn before_studio(s: &Studio, sheet: &[&(&Reading, Value)]) -> bool {
+    let date = sheet.iter().find_map(|(_, v)| v["date"].as_str()).unwrap_or("");
     if date != s.date {
         return date < s.date.as_str();
     }
-    if parse(&s.after).as_array().is_some_and(|a| a.contains(&record["id"])) {
+    let after = parse(&s.after);
+    if sheet.iter().any(|(_, v)| after.as_array().is_some_and(|a| a.contains(&v["id"]))) {
         return false;
     }
-    by_time(s, record).unwrap_or(r.seq <= s.upto)
+    match (sheet.iter().find_map(|(_, v)| v["time"].as_str()), s.time.as_deref()) {
+        (Some(cut), Some(changed)) => cut < changed,
+        _ => sheet.iter().any(|(r, _)| r.seq <= s.upto),
+    }
 }
 
 // ── reading and writing it ──────────────────────────────────────────────────

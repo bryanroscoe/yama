@@ -40,7 +40,7 @@ import { HelpPopover } from "../components/HelpPopover";
 import { SITE_FOOT } from "../components/siteFrame";
 import { ActionBar, BackLink, Button, EmptyState, ErrorText, Loading, PageHeader, Pager, Segmented, StatusPill } from "../components/ui";
 import { UnsavedPrompt } from "../unsaved";
-import { defaultsKey, getDefaults, listLog, listProfiles, logKey, profilesKey, projectKey, projectsKey, putDefaults, searchMpc, setStatus, type ProjectFull, type Status } from "./api";
+import { defaultsKey, getDefaults, listLog, listProfiles, logKey, patchProfile, profilesKey, projectKey, projectsKey, putDefaults, searchMpc, setStatus, type ProjectFull, type Status } from "./api";
 import { ArtPicker, mpcKey, seedMpc, type Target } from "./ArtPicker";
 import { BatchDialog } from "./BatchDialog";
 import { addCards, CardsPanel, deckLines } from "./CardsPanel";
@@ -420,7 +420,10 @@ function Builder({ id }: { id: string }) {
       // With no profile yet this makes one: the double-faced settings are named, as leaving them
       // out means a saved profile's older ones.
       const { dfcBacks, dfcOwnSheet } = DEFAULT_SETTINGS;
-      await putDefaults({ ...((d.settings as object | null) ?? { dfcBacks, dfcOwnSheet }), cardBack });
+      const profileId = (d.settings as Partial<PrintSettings> | null)?.profileId;
+      // Only the back: its other settings, and its numbers, are the server's.
+      if (profileId) await patchProfile(profileId, { cardBack });
+      else await putDefaults({ ...((d.settings as object | null) ?? { dfcBacks, dfcOwnSheet }), cardBack });
       void qc.invalidateQueries({ queryKey: profilesKey });
       void qc.invalidateQueries({ queryKey: defaultsKey });
       setBackNote(cardBack ? "New projects will start with this card back." : "New projects will start with MPC Autofill's first card back.");

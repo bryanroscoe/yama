@@ -127,7 +127,7 @@ describe("the colour test in the layout", () => {
     await pick("Or keep it in a print profile", "foil0001");
     await press("Save C in ET-8550 foil");
     // Only the colour is sent, so a change made elsewhere since this page read it stays.
-    expect(writes).toEqual([{ path: "/api/print/profiles/foil0001", json: { settings: { brightness: 20, contrast: 0, saturation: 0, gamma: 1 } } }]);
+    expect(writes).toEqual([{ path: "/api/print/profiles/foil0001", json: { settings: { brightness: 20, contrast: 0, saturation: 0, gamma: 1 }, at: { colour: { printer_id: "printer1", paper_id: "paperh01", key: "" } } } }]);
     expect(s.brightness).toBe(0);
     expect(host.textContent).toContain("It's used when you pick that profile.");
   });

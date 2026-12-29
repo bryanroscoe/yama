@@ -59,12 +59,13 @@ export function Question({ question: q, gear }: { question: GearQuestion; gear: 
             </Button>
           </li>
         ))}
+        {/* The profiles go back to it, as it is now: it may have been measured again since this was read. */}
         {q.current && (
           <li>
             <span>
               {numberWords(q.what, q.current)} <span className="small dim">Saved for it now</span>
             </span>
-            <Button size="small" disabled={busy} aria-label={`Use ${numberWords(q.what, q.current)}`} onClick={() => use.mutate(q.current)}>
+            <Button size="small" disabled={busy} aria-label={`Use ${numberWords(q.what, q.current)}`} onClick={() => each.mutate("follow")}>
               Use this
             </Button>
           </li>

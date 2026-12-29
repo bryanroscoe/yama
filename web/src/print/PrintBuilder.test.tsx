@@ -9,7 +9,7 @@ const mock = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), api: mock.api }));
 // Holo stamps are looked at on MPC Autofill's image service: here every picture has none.
 vi.mock("./stamps", () => ({ checkStamp: vi.fn(async () => false), knownStamp: () => undefined, useStamp: () => undefined }));
-import { cleanSettings } from "@yama/core/print";
+import { cleanSettings, DEFAULT_SETTINGS } from "@yama/core/print";
 import { PrintBuilder } from "./PrintBuilder";
 import { PrintProjects } from "./PrintProjects";
 import { SharedPrint } from "./SharedPrint";
@@ -281,6 +281,24 @@ describe("the print builder", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("changes only the card back of the default profile, not the numbers it was read with", async () => {
+    client.setQueryData(["print-mpc-backs"], [{ id: "k".repeat(25), name: "Proxy The Gathering.png", source: "JuxT Cardbacks", dpi: 1210, size: null, ext: "png" }]);
+    const base = mock.api.getMockImplementation()!;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string }) => {
+      if (path === "/api/print/defaults") return { settings: { ...DEFAULT_SETTINGS, profileId: "matte001", cutShiftY: -0.6 } };
+      if (path === "/api/print/profiles/matte001") return { id: "matte001", settings: {} };
+      return base(path, init);
+    });
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+    await act(async () => (host.querySelector(".pp-back .pp-line-pic") as HTMLButtonElement).click());
+    await settled(() => expect(document.body.textContent).toContain("New projects start with the back I pick"));
+    await act(async () => (document.querySelector('[role=dialog] input[type=checkbox]') as HTMLInputElement).click());
+    await act(async () => (document.querySelector("[role=dialog] .pp-choice") as HTMLButtonElement).click());
+    await settled(() => expect(document.body.textContent).toContain("New projects will start with this card back."));
+    expect(mock.api.mock.calls.filter(([p, i]) => i?.method && p.startsWith("/api/print/") && !p.startsWith("/api/print/projects")).map(([p, i]) => [p, i.method, i.json])).toEqual([["/api/print/profiles/matte001", "PATCH", { settings: { cardBack: "magic" } }]]);
   });
 
   it("makes a card back the one new projects start with", async () => {

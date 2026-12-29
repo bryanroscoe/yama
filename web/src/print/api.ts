@@ -141,15 +141,21 @@ export type ProfileBody = { name: string; notes: string; default: boolean; setti
 );
 export const putProfile = (id: string, p: ProfileBody) =>
   api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}`, { method: "PUT", json: p });
-/** Changes only these settings of a profile, on the server's own copy: an edit made elsewhere meanwhile is kept. */
-export const patchProfile = (id: string, settings: Partial<PrintSettings>) =>
-  api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}`, { method: "PATCH", json: { settings } });
+/**
+ * Where a profile was when its numbers were read or typed: whose they are, and the mat or turn. The
+ * server refuses them (409) if it has other gear, another mat or another turn by then.
+ */
+export type At = Partial<Record<NumberGroup, { printer_id?: string; paper_id?: string; cutter_id?: string; key?: string }>>;
+const given = (at?: At) => (at && Object.keys(at).length ? { at } : {});
+/** Changes only these settings of a profile, on the server's own copy: an edit made elsewhere meanwhile is kept. Give `at` with measured numbers. */
+export const patchProfile = (id: string, settings: Partial<PrintSettings>, at?: At) =>
+  api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}`, { method: "PATCH", json: { settings, ...given(at) } });
 /** Changes only these words of a profile (or whether it's the default), likewise: its settings and logs stay as the server has them. */
 export const patchProfileWords = (id: string, words: Partial<Pick<Profile, "name" | "printer_id" | "paper_id" | "cutter_id" | "notes" | "default">> & { settings?: Partial<PrintSettings>; own?: Partial<Record<NumberGroup, "keep" | "follow">> }) =>
   api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}`, { method: "PATCH", json: words });
 /** Adds a calibration sheet to a profile's log (once per record id). */
-export const addCalibration = (id: string, record: CalibrationRecord) =>
-  api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}/calibration`, { method: "POST", json: { record } });
+export const addCalibration = (id: string, record: CalibrationRecord, at?: At) =>
+  api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}/calibration`, { method: "POST", json: { record, ...given(at) } });
 const sheetAt = (id: string, record: string) => `/api/print/profiles/${encodeURIComponent(id)}/calibration/${encodeURIComponent(record)}`;
 /** Leaves one sheet out of the average, or puts it back. */
 export const skipCalibration = (id: string, record: string, skip: boolean) => api<Profile>(sheetAt(id, record), { method: "PUT", json: { skip } });
@@ -157,7 +163,7 @@ export const skipCalibration = (id: string, record: string, skip: boolean) => ap
 export const removeCalibration = (id: string, record: string) => api<Profile>(sheetAt(id, record), { method: "DELETE" });
 
 /** Adds a cut test sheet to a profile's cut log (once per record id). */
-export const addCut = (id: string, record: CutRecord) => api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}/cuts`, { method: "POST", json: { record } });
+export const addCut = (id: string, record: CutRecord, at?: At) => api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}/cuts`, { method: "POST", json: { record, ...given(at) } });
 const cutAt = (id: string, record: string) => `/api/print/profiles/${encodeURIComponent(id)}/cuts/${encodeURIComponent(record)}`;
 /** Leaves a cut sheet out of the average, or puts it back. */
 export const skipCut = (id: string, record: string, skip: boolean) => api<Profile>(cutAt(id, record), { method: "PUT", json: { skip } });

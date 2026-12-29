@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), api: mock.api }));
+import { ApiError } from "../api";
 import type { Gear } from "./api";
 import { Calibrate } from "./Calibrate";
 import { answerGear, fakeGear, withNames } from "./fakeGear";
@@ -17,6 +18,8 @@ const at = { created_at: "2026-12-28T10:00:00Z", updated_at: "2026-12-28T10:00:0
 const SCM = scmSettings({ ...DEFAULT_SETTINGS, registration: "scm", landscape: true, flip: "hand-same", cutMat: "electrostatic" });
 const own = { printer_id: "printer1", cutter_id: "cutter01", printer: "ET-8550", cutter: "CAMEO 5 Alpha" };
 const states = { backs: "gear", colour: "unset", cut_offset: "gear", cut_settings: "unset" };
+const BACKS_AT = { backs: { printer_id: "printer1", paper_id: "paperm01", key: "hand-same/landscape" } };
+const cutAt = (key: string, cutter_id = "cutter01") => ({ cut_offset: { cutter_id, key } });
 const offsets = { sticky: { cutShiftX: 0.7, cutShiftY: 0 }, electrostatic: { cutShiftX: 0, cutShiftY: 0 } };
 const matte = { ...at, ...own, id: "matte001", name: "Matte", paper_id: "paperm01", paper: "Matte 250g", numbers: states, gear_numbers: { cut_offset: offsets, backs: { "hand-same/landscape": {} } }, notes: "Rear slot", default: true, settings: SCM };
 const glossy = { ...at, ...own, id: "glossy01", name: "Thin glossy", paper_id: "paperg01", paper: "Glossy", numbers: states, gear_numbers: { cut_offset: offsets, backs: { "hand/landscape": { backOffsetX: 0.4 } } }, notes: "", default: false, settings: { ...SCM, flip: "hand", backOffsetX: 0.4 } };
@@ -27,7 +30,7 @@ let root: ReturnType<typeof createRoot>;
 let client: QueryClient;
 let profiles: Row[];
 let gear: Gear;
-let writes: { path: string; method: string; json: Record<string, unknown> }[];
+let writes: { path: string; method: string; json: Record<string, unknown>; refused?: boolean }[];
 let fail: boolean;
 let hold: Promise<void> | null;
 let router: ReturnType<typeof createMemoryRouter>;
@@ -60,6 +63,15 @@ beforeEach(() => {
     if (made) return made;
     const id = path.split("/")[4]!;
     const old = profiles.find((p) => p.id === id);
+    // Refused when the profile isn't where the page saw it (server gear.rs `still_at`).
+    for (const [g, said] of Object.entries((init.json!.at ?? {}) as Record<string, Record<string, string>>)) {
+      const s = old!.settings as typeof SCM;
+      const now: Record<string, unknown> = { ...old, key: g === "cut_offset" ? s.cutMat : `${s.flip}/${s.landscape ? "landscape" : "portrait"}` };
+      if (Object.entries(said).some(([k, v]) => now[k] !== v)) {
+        writes.at(-1)!.refused = true;
+        throw new ApiError(409, "This profile was changed somewhere else.");
+      }
+    }
     const log = path.endsWith("/cuts") ? "cut_log" : path.endsWith("/calibration") ? "calibration_log" : null;
     const patched = init.method === "PATCH" ? { ...old!, ...init.json, settings: { ...(old!.settings as object), ...(init.json!.settings as object) } } : null;
     const next = (patched ? patched : log ? { ...old!, [log]: [...((old![log] as unknown[]) ?? []), init.json!.record] } : { ...at, ...old, ...init.json, id }) as Row;
@@ -166,8 +178,8 @@ describe("calibrating without a project", () => {
     await type(number("Backs down"), "-0.6");
     await press("Save", numbers());
     expect(writes[2]!.path).toBe(writes[1]!.path);
-    // Nobody had measured any of them: said in full, the ones left at 0 too.
-    expect(writes[2]!.json).toEqual({ settings: { backRotate: 0, backOffsetX: 0, backOffsetY: -0.6 } });
+    // Only what was typed: another device may have measured the rest since.
+    expect(writes[2]!.json).toEqual({ settings: { backOffsetY: -0.6 }, at: { backs: { printer_id: "printer1", paper_id: id, key: "hand-same/landscape" } } });
   });
 
   it("keeps what was typed when a paper couldn't be added, and sends the same one again", async () => {
@@ -303,7 +315,7 @@ describe("calibrating without a project", () => {
     for (const box of step(BACKS).querySelectorAll<HTMLInputElement>("input[aria-label*='scale, reading in mm']")) await type(box, /top|bottom/.test(box.getAttribute("aria-label")!) ? "R 0.3" : "D 0.5");
     await press("Use these numbers", step(BACKS));
     expect(writes.map((w) => `${w.method} ${w.path}`)).toEqual(["POST /api/print/profiles/matte001/calibration", "PATCH /api/print/profiles/matte001"]);
-    expect(writes[1]!.json).toEqual({ settings: { backRotate: 0, backOffsetX: 0.3, backOffsetY: 0.5 } });
+    expect(writes[1]!.json).toEqual({ settings: { backRotate: 0, backOffsetX: 0.3, backOffsetY: 0.5 }, at: BACKS_AT });
     expect(number("Backs down").value).toBe("0.5");
     expect(numbers().textContent).toContain('Saved in "Matte"');
     expect(step(BACKS).textContent).toContain("Calibration log (1)");
@@ -345,7 +357,7 @@ describe("calibrating without a project", () => {
     await show();
     await type(number("Backs right"), "0.2");
     await press("Save", numbers());
-    expect(writes).toEqual([{ path: "/api/print/profiles/matte001", method: "PATCH", json: { settings: { backOffsetX: 0.2 } } }]);
+    expect(writes).toEqual([{ path: "/api/print/profiles/matte001", method: "PATCH", json: { settings: { backOffsetX: 0.2 }, at: BACKS_AT } }]);
   });
 
   it("makes no sheet or cut file from numbers still being saved", async () => {
@@ -406,17 +418,123 @@ describe("calibrating without a project", () => {
     await pickIn("Cutting mat", "sticky", numbers());
     await type(number("Landed down"), "0.2");
     await press("Save", numbers());
-    expect(writes.at(-1)!.json).toEqual({ settings: { cutMat: "sticky", cutShiftY: 0.2 } });
+    expect(writes.at(-1)!.json).toEqual({ settings: { cutMat: "sticky", cutShiftY: 0.2 }, at: cutAt("electrostatic") });
     profiles = [{ ...matte, gear_numbers: { cut_offset: { electrostatic: offsets.electrostatic } } }, glossy];
     await act(async () => client.invalidateQueries());
     await tick();
     await pickIn("Cutting mat", "sticky", numbers());
     expect(numbers().textContent).toContain("Not tested on this mat yet");
-    // The field reads 0 already: cleared, then typed.
+    // The field reads 0 already: cleared, then typed. Only it is sent: the other may have been measured elsewhere since.
     await type(number("Landed down"), "");
     await type(number("Landed down"), "0");
     await press("Save", numbers());
-    expect(writes.at(-1)!.json).toEqual({ settings: { cutMat: "sticky", cutShiftX: 0, cutShiftY: 0 } });
+    expect(writes.at(-1)!.json).toEqual({ settings: { cutMat: "sticky", cutShiftY: 0 }, at: cutAt("electrostatic") });
+  });
+
+  /** Another device changes the profile; this page hasn't read it again. */
+  const elsewhere = (change: Row | Record<string, unknown>) => void (profiles = [withNames(gear, { ...profiles[0]!, ...change }) as Row, glossy]);
+
+  it("keeps a number typed before the profile's mat was changed elsewhere, for the mat it was typed for", async () => {
+    await show();
+    await type(number("Landed down"), "-0.4");
+    elsewhere({ settings: { ...SCM, cutMat: "sticky", ...offsets.sticky } });
+    await press("Save", numbers());
+    expect(writes).toEqual([{ path: "/api/print/profiles/matte001", method: "PATCH", json: { settings: { cutShiftY: -0.4 }, at: cutAt("electrostatic") }, refused: true }]);
+    expect(numbers().textContent).toContain("changed somewhere else");
+    expect(numbers().textContent).toContain("Not saved yet");
+    expect([number("Landed down").value, numbers().querySelector("select")!.value]).toEqual(["-0.4", "electrostatic"]);
+    await press("Save", numbers());
+    expect(writes.at(-1)).toEqual({ path: "/api/print/profiles/matte001", method: "PATCH", json: { settings: { cutMat: "electrostatic", cutShiftY: -0.4 }, at: cutAt("sticky") } });
+    expect(numbers().textContent).toContain('Saved in "Matte"');
+  });
+
+  it("asks again before a number typed for one mat is saved, when the page learns of the new mat before Save", async () => {
+    await show();
+    await type(number("Landed down"), "-0.4");
+    elsewhere({ settings: { ...SCM, cutMat: "sticky", ...offsets.sticky } });
+    await act(async () => client.invalidateQueries());
+    await tick();
+    expect([number("Landed down").value, numbers().querySelector("select")!.value]).toEqual(["-0.4", "electrostatic"]);
+    await press("Save", numbers());
+    expect(writes[0]).toMatchObject({ json: { at: cutAt("electrostatic") }, refused: true });
+  });
+
+  it("keeps a sheet's readings when the profile's cutter was changed elsewhere, to use again", async () => {
+    gear = fakeGear({ printer: { printer1: "ET-8550" }, paper: { paperm01: "Matte 250g", paperg01: "Glossy" }, cutter: { cutter01: "CAMEO 5 Alpha", cutter02: "Old cutter" } });
+    await show();
+    await press("3. Cut");
+    const boxes = [...step(CUT).querySelectorAll<HTMLInputElement>("input[aria-label$='where the cut crosses it in mm']")].filter((b) => !b.getAttribute("aria-label")!.startsWith("Back of"));
+    for (const box of boxes) await type(box, /side scale/.test(box.getAttribute("aria-label")!) ? "R 0.2" : "D 0.4");
+    elsewhere({ cutter_id: "cutter02" });
+    await press("Use these numbers", step(CUT));
+    expect(writes).toMatchObject([{ path: "/api/print/profiles/matte001/cuts", json: { at: { cut_offset: { cutter_id: "cutter01" } } }, refused: true }]);
+    expect(step(CUT).textContent).toContain("changed somewhere else");
+    expect(boxes[0]!.value).toMatch(/0\.[24]/);
+    expect(numbers().textContent).toContain("Old cutter");
+    writes = [];
+    await press("Use these numbers", step(CUT));
+    expect(writes.map((w) => [w.method, w.json.at, w.refused])).toEqual([["POST", { cut_offset: { cutter_id: "cutter02" } }, undefined], ["PATCH", cutAt("electrostatic", "cutter02"), undefined]]);
+    expect(writes[1]!.json.settings).toEqual({ cutShiftX: 0.2, cutShiftY: 0.4 });
+  });
+
+  it("keeps a sheet's numbers for the paper it was read on when the profile was given another", async () => {
+    await show();
+    await press("2. Backs");
+    for (const box of step(BACKS).querySelectorAll<HTMLInputElement>("input[aria-label*='scale, reading in mm']")) await type(box, /top|bottom/.test(box.getAttribute("aria-label")!) ? "R 0.3" : "D 0.5");
+    // Glossy's own backs are other numbers than this sheet was printed with.
+    elsewhere({ paper_id: "paperg01", settings: { ...SCM, backOffsetX: 0.8, backOffsetY: -1 }, gear_numbers: { cut_offset: offsets, backs: { "hand-same/landscape": {} } } });
+    await press("Use these numbers", step(BACKS));
+    // It names its paper, so it's in that paper's log; its numbers aren't the other paper's.
+    expect(writes[0]).toMatchObject({ path: "/api/print/profiles/matte001/calibration", json: { record: { paper: "Matte 250g" } } });
+    expect(writes.filter((w) => w.method !== "POST" && !w.refused)).toEqual([]);
+    expect(step(BACKS).textContent).toContain("This sheet was on Matte 250g, not Glossy");
+    writes = [];
+    await press("Use these numbers", step(BACKS));
+    expect(writes.at(-1)).toMatchObject({ path: "/api/print/numbers", json: { what: "backs", paper_id: "paperm01", value: { backOffsetX: 0.3, backOffsetY: 0.5 } } });
+  });
+
+  const readCut = async () => {
+    for (const box of step(CUT).querySelectorAll<HTMLInputElement>("input[aria-label$='where the cut crosses it in mm']")) {
+      const label = box.getAttribute("aria-label")!;
+      if (!label.startsWith("Back of")) await type(box, /side scale/.test(label) ? "R 0.2" : "D 0.4");
+    }
+  };
+
+  it("saves a cut sheet's numbers for the mat it was cut on when the profile was switched to the other", async () => {
+    await show();
+    await press("3. Cut");
+    await pickIn("Sheet you printed", "cut", step(CUT));
+    await readCut();
+    const from = matte.settings as typeof SCM & { cutShiftX: number; cutShiftY: number };
+    elsewhere({ settings: { ...from, cutMat: "sticky", ...offsets.sticky } });
+    await press("Use these numbers", step(CUT));
+    expect(writes.at(-1)).toMatchObject({ method: "PATCH", json: { at: cutAt("electrostatic") }, refused: true });
+    expect(step(CUT).textContent).toContain("changed somewhere else");
+    expect(step(CUT).textContent).toContain("its numbers are saved for the electrostatic mat");
+    // Its numbers aren't waiting in the form, on a mat they aren't for.
+    expect(numbers().textContent).not.toContain("Not saved yet");
+    expect(numbers().querySelector("select")!.value).toBe("sticky");
+    writes = [];
+    await press("Use these numbers", step(CUT));
+    const next = { cutShiftX: Math.round((offsets.electrostatic.cutShiftX + 0.2) * 100) / 100, cutShiftY: Math.round((offsets.electrostatic.cutShiftY + 0.4) * 100) / 100 };
+    expect(writes.filter((w) => w.method !== "POST")).toMatchObject([{ path: "/api/print/numbers", method: "PUT", json: { what: "cut_offset", cutter_id: "cutter01", key: "electrostatic", value: next } }]);
+    expect(step(CUT).textContent).not.toContain("changed somewhere else");
+  });
+
+  it("says so first when the cutter changed after the first reading was typed", async () => {
+    gear = fakeGear({ printer: { printer1: "ET-8550" }, paper: { paperm01: "Matte 250g", paperg01: "Glossy" }, cutter: { cutter01: "CAMEO 5 Alpha", cutter02: "Old cutter" } });
+    await show();
+    await press("3. Cut");
+    await readCut();
+    elsewhere({ cutter_id: "cutter02" });
+    await act(async () => client.invalidateQueries());
+    await tick();
+    await press("Use these numbers", step(CUT));
+    expect(writes).toEqual([]);
+    expect(step(CUT).textContent).toContain("changed since you started reading this sheet, so nothing was saved");
+    await press("Use these numbers", step(CUT));
+    expect(writes.map((w) => [w.method, w.json.at])).toEqual([["POST", { cut_offset: { cutter_id: "cutter02" } }], ["PATCH", cutAt("electrostatic", "cutter02")]]);
+    expect(step(CUT).textContent).not.toContain("changed since you started");
   });
 
   it("puts a sheet read on another paper in that paper's numbers, and leaves this one's", async () => {
@@ -443,6 +561,17 @@ describe("calibrating without a project", () => {
     expect(question()!.textContent).toContain("Cut offset for CAMEO 5 Alpha, electrostatic mat");
     await press("Use this", question()!);
     expect(writes[0]).toMatchObject({ path: "/api/print/numbers", method: "PUT", json: { what: "cut_offset", cutter_id: "cutter01", key: "electrostatic", value, everyone: true } });
+    // The number saved for it now isn't sent back as this page read it: the profile goes back to it.
+    gear.questions = [{ what: "cut_offset", printer_id: "", paper_id: "", cutter_id: "cutter01", key: "electrostatic", current: { cutShiftX: 0, cutShiftY: -0.5 }, choices: [{ value, profiles: [{ id: "matte001", name: "Matte" }] }] }];
+    await act(async () => client.invalidateQueries());
+    await tick();
+    writes = [];
+    await act(async () => question()!.querySelector<HTMLButtonElement>("button[aria-label*='0.5']")!.click());
+    await tick();
+    expect(writes.map((w) => [w.path, w.json])).toEqual([["/api/print/profiles/matte001", { own: { cut_offset: "follow" } }]]);
+    gear.questions = [{ what: "cut_offset", printer_id: "", paper_id: "", cutter_id: "cutter01", key: "electrostatic", current: null, choices: [{ value, profiles: [{ id: "matte001", name: "Matte" }] }, { value: { cutShiftX: 0, cutShiftY: -0.2 }, profiles: [{ id: "other001", name: "Other" }] }] }];
+    await act(async () => client.invalidateQueries());
+    await tick();
     writes = [];
     await press("Keep each profile's own", question()!);
     expect(writes.map((w) => [w.path, w.json])).toEqual([

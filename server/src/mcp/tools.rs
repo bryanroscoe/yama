@@ -644,6 +644,7 @@ pub(super) const TOOLS: &[Tool] = &[
             printed["properties"]["corrected"] = json!({"type":"boolean","description":"Printed with the corrections on (default true)."});
             json!({"type":"object","properties":{
                 "profile":{"type":"string","maxLength":200,"description":"Optional: the profile's id or name. Default: their default profile."},
+                "printer":{"type":"string","maxLength":120,"description":"Optional: the printer it was printed on. Refused if the profile has another."},
                 "sheet":{"type":"object","properties":{
                     "date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$","description":"The day it was read."},
                     "printed_with":printed,
@@ -686,6 +687,7 @@ pub(super) const TOOLS: &[Tool] = &[
             },"required":["cutShiftX","cutShiftY"],"additionalProperties":false});
             json!({"type":"object","properties":{
                 "profile":{"type":"string","maxLength":200,"description":"Optional: the profile's id or name. Default: their default profile."},
+                "cutter":{"type":"string","maxLength":120,"description":"Optional: the cutter it was cut on. Refused if the profile has another."},
                 "sheet":{"type":"object","properties":{
                     "date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$","description":"The day it was cut."},
                     "time":{"type":"string","pattern":"^\\d{2}:\\d{2}$","description":"Optional: when, 24 hour."},

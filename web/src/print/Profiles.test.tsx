@@ -231,7 +231,7 @@ describe("print profiles", () => {
     mock.ask.mockResolvedValue(true);
     await press("Save these to the profile", own()!);
     await settle();
-    expect(writes).toEqual([{ path: "/api/print/profiles/home0001", method: "PATCH", json: { settings: { backRotate: 0, backOffsetX: 0, backOffsetY: 1 } } }]);
+    expect(writes).toEqual([{ path: "/api/print/profiles/home0001", method: "PATCH", json: { settings: { backOffsetY: 1 }, at: { backs: expect.objectContaining({ key: "hand/landscape" }) } } }]);
     expect(s).toMatchObject({ liveBacks: true, backOffsetY: 1 });
     await show(s);
     expect(own()).toBeNull();

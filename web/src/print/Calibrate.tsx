@@ -29,12 +29,12 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { HelpPopover } from "../components/HelpPopover";
 import { ActionBar, Button, ButtonLink, EmptyState, ErrorText, Field, Loading, PageHeader, Segmented, StatusPill } from "../components/ui";
-import { listProfiles, patchProfile, profilesKey, putProfile, type Profile } from "./api";
+import { type At, listProfiles, patchProfile, profilesKey, putProfile, type Profile } from "./api";
 import { CalibrationSheet } from "./CalibrationReader";
 import { profileWords } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
 import { picksOf } from "./GearFields";
-import { settlePicks, useGear } from "./gearNumbers";
+import { placeOf, reloadMoved, saveNumbers, settlePicks, useGear } from "./gearNumbers";
 import { NeedsTest, Question, StudioChanges } from "./GearParts";
 import { Num, ProfileForm, profileFacts, saveDraft, type Draft } from "./LayoutPanel";
 import { PresetFacts } from "./Presets";
@@ -44,6 +44,10 @@ import "./print.css";
 
 /** What calibrating sets: the backs' move, the cutter's, and the mat that one belongs to. */
 type Numbers = Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY" | "cutShiftX" | "cutShiftY" | "cutMat">;
+
+const cutIn = (n: Partial<Numbers>) => "cutShiftX" in n || "cutShiftY" in n;
+/** Numbers on their way to the profile: `read` when a sheet says them, whose reader keeps them and says why if it fails. `other`: the settings it was read with, when their mat or turn isn't the profile's any more. */
+type Save = { next: Partial<Numbers>; at: At; read: boolean; other?: PrintSettings };
 
 type Step = "sheet" | "backs" | "cut";
 
@@ -288,54 +292,66 @@ function Bench({ profile, profiles }: { profile: Profile; profiles: Profile[] })
   // Whether the sheet's backs print with the numbers below, or raw: this visit's, never the profile's.
   const [corrected, setCorrected] = useState(true);
   const [draft, setDraft] = useState<Partial<Numbers>>({});
+  // Where the profile was when a number was first typed: it can change on another device before Save.
+  const [typedAt, setTypedAt] = useState<At>({});
   const save = useMutation({
     mutationKey: PROFILE_SAVE_KEY,
     scope: { id: "print-profile-save" },
     // Only these numbers change, on the server's copy: Claude or another device may have changed the rest.
-    mutationFn: (next: Partial<Numbers>) => patchProfile(profile.id, next),
-    onSuccess: (saved) => keepProfile(qc, saved),
-    // Not saved: they stay in the form, to press Save again.
-    onError: (_, next) => setDraft((d) => ({ ...next, ...d })),
+    mutationFn: async ({ next, at, other }: Save) => (other ? saveNumbers(qc, profile, other, next) : keepProfile(qc, await patchProfile(profile.id, next, at))),
+    // Not saved: what was typed stays in the form, on the mat it's for, to look at and press Save again.
+    onError: (e, { next, at, read }) => {
+      if (!read) {
+        setDraft((d) => ({ ...(cutIn(next) && at.cut_offset && { cutMat: at.cut_offset.key as CutMat }), ...next, ...d }));
+        setTypedAt({});
+      }
+      return reloadMoved(qc, e);
+    },
   });
   // A calibration sheet read after cutting sets the cutter and the backs in one press: one save.
-  const queued = useRef<Partial<Numbers> | null>(null);
-  const send = (next: Partial<Numbers>) => {
-    if (queued.current) return void Object.assign(queued.current, next);
-    queued.current = { ...next };
-    queueMicrotask(() => {
-      const all = queued.current!;
+  const queued = useRef<(Save & { done: Promise<unknown> }) | null>(null);
+  const send = (next: Partial<Numbers>, at: At, read: boolean, other?: PrintSettings): Promise<unknown> => {
+    if (queued.current) {
+      Object.assign(queued.current.next, next);
+      Object.assign(queued.current.at, at);
+      return queued.current.done;
+    }
+    const all: Save = { next: { ...next }, at: { ...at }, read, other };
+    const done = Promise.resolve().then(() => {
       queued.current = null;
-      setDraft((d) => Object.fromEntries(Object.entries(d).filter(([k]) => !(k in all))));
-      save.mutate(all);
+      // The mat goes with the numbers typed for it.
+      setDraft((d) => Object.fromEntries(Object.entries(d).filter(([k]) => !(k in all.next) && !(k === "cutMat" && cutIn(d) && cutIn(all.next)))));
+      return save.mutateAsync(all);
     });
+    queued.current = { ...all, done };
+    return done;
   };
 
   const kept = cleanSettings(profile.settings);
+  /** A sheet's numbers, for the profile as it's shown; one read before its mat or turn changed is still that mat's or turn's. */
+  const use = (next: Partial<Numbers>, _paper?: string, from?: PrintSettings) => send(next, placeOf(profile, next), true, from);
+
   // A number on its way shows at once; no sheet is made from it until it's saved, since a failed
   // save puts the old one back and the sheet would then be read from numbers it wasn't printed with.
-  const s: PrintSettings = { ...kept, ...(save.isPending ? save.variables : {}), profileId: profile.id, calibrationCorrected: corrected };
+  const s: PrintSettings = { ...kept, ...(save.isPending && !save.variables.other ? save.variables.next : {}), profileId: profile.id, calibrationCorrected: corrected };
   // Another mat shows that mat's own offset: the cutter lands differently on each.
   const mat = draft.cutMat ?? s.cutMat;
   const cut = currentNumbers("cut_offset", { ...s, cutMat: mat }, profile, kept);
   const at: PrintSettings = mat === s.cutMat ? s : { ...s, ...cut.value, cutMat: mat };
   const backs = currentNumbers("backs", s, profile, kept);
   const shown = { ...at, ...draft };
-  // Only what was typed is sent: the server lays it over that mat's own numbers. A group nobody measured is sent whole, a 0 too, and only when it was typed.
+  // Only what was typed is sent, a 0 too: the server lays it over that mat's own numbers, or 0 for one nobody measured.
   const changed: Partial<Numbers> = {
     ...(mat !== s.cutMat && { cutMat: mat }),
-    ...([["backs", backs.state], ["cut_offset", cut.state]] as const).reduce(
-      (o, [g, state]) => {
-        const whole = state === "unset";
-        const typed = GROUP_KEYS[g].filter((k) => k in draft && (whole || shown[k] !== at[k]));
-        return typed.length ? { ...o, ...(whole ? numbersOf(g, shown) : Object.fromEntries(typed.map((k) => [k, shown[k]]))) } : o;
-      },
-      {} as Partial<Numbers>,
-    ),
+    ...Object.fromEntries(([["backs", backs.state], ["cut_offset", cut.state]] as const).flatMap(([g, state]) => GROUP_KEYS[g].filter((k) => k in draft && (state === "unset" || shown[k] !== at[k])).map((k) => [k, shown[k]]))),
   };
   const dirty = Object.keys(changed).length > 0;
   const edit = <K extends keyof Numbers>(key: K) => (v: Numbers[K]) => {
     if (save.isSuccess) save.reset();
-    setDraft(({ cutShiftX, cutShiftY, ...d }) => ({ ...d, ...(key !== "cutMat" && { ...(cutShiftX !== undefined && { cutShiftX }), ...(cutShiftY !== undefined && { cutShiftY }) }), [key]: v }));
+    const place = placeOf(profile, { [key]: v });
+    setTypedAt((at) => ({ ...at, ...(GROUP_KEYS[key.startsWith("back") ? "backs" : "cut_offset"].some((k) => k in draft) ? {} : place) }));
+    // An offset stays with the mat it was typed for, and another mat starts from its own.
+    setDraft(({ cutShiftX, cutShiftY, ...d }) => ({ ...d, ...(key !== "cutMat" && { ...(cutShiftX !== undefined && { cutShiftX }), ...(cutShiftY !== undefined && { cutShiftY }), ...(key.startsWith("cut") && { cutMat: mat }) }), [key]: v }));
   };
 
   const g = grid(s);
@@ -420,7 +436,7 @@ function Bench({ profile, profiles }: { profile: Profile; profiles: Profile[] })
         </section>
         <section className="pp-cal-step" hidden={step !== "backs"} aria-label="Read the backs against a light">
           <p>Hold the sheet to a window or a bright lamp, with the back's writing upright and facing you.</p>
-          <ProfileCalibration settings={s} onToggle={setCorrected} onApply={send} ownPage />
+          <ProfileCalibration settings={s} onToggle={setCorrected} onApply={use} ownPage />
         </section>
         <section className="pp-cal-step" hidden={step !== "cut"} aria-label="Read where the cut landed">
           {cutIssue ? (
@@ -430,7 +446,7 @@ function Bench({ profile, profiles }: { profile: Profile; profiles: Profile[] })
           ) : (
             <>
               {cutter && <NeedsTest cutter={cutter} />}
-              <ProfileCutCheck settings={s} slots={slots} onApply={send} onApplyBacks={send} ownPage />
+              <ProfileCutCheck settings={s} slots={slots} onApply={use} onApplyBacks={use} ownPage />
               {cutter && (
                 <section className="pp-cal-studio" aria-label="Studio calibration">
                   <h3>Studio calibration</h3>
@@ -447,7 +463,10 @@ function Bench({ profile, profiles }: { profile: Profile; profiles: Profile[] })
         aria-label={`Numbers saved in ${profile.name}`}
         onSubmit={(e) => {
           e.preventDefault();
-          if (dirty && !save.isPending) send(changed);
+          if (!dirty || save.isPending) return;
+          const now = placeOf(profile, changed);
+          const at = Object.fromEntries(Object.entries(now).map(([g, place]) => [g, typedAt[g as keyof At] ?? place]));
+          void send(changed, at, false).catch(() => undefined); // the error shows below
         }}
       >
         <h2>Saved numbers</h2>
@@ -486,7 +505,7 @@ function Bench({ profile, profiles }: { profile: Profile; profiles: Profile[] })
         <p className="small" aria-live="polite">
           {dirty && !save.isPending ? "Not saved yet: the sheet and cut file use the saved numbers." : save.isSuccess ? `Saved in "${profile.name}".` : ""}
         </p>
-        {save.error && <ErrorText error={save.error} small />}
+        {save.error && !save.variables?.read && <ErrorText error={save.error} small />}
         <p className="small dim">Projects that follow a profile with these use them in their next PDF or cut file. One with numbers of its own says so in its Layout.</p>
       </form>
     </div>

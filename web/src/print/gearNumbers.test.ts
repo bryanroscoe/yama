@@ -19,5 +19,5 @@ it("saves only what was measured, never a project's other numbers with it", asyn
   const project = { ...kept, cutMat: "sticky" as const, cutShiftX: 0.2, cutShiftY: 0.8, gamma: 1.4 };
   await saveNumbers(new QueryClient(), profile, project, { cutShiftX: 0.5, brightness: 9 });
   expect(api.putNumbers.mock.calls).toEqual([[{ what: "cut_offset", printer_id: "", paper_id: "", cutter_id: "cutter01", key: "sticky", value: { cutShiftX: 0.5 } }]]);
-  expect(api.patchProfile.mock.calls).toEqual([["matte001", { brightness: 9 }]]);
+  expect(api.patchProfile.mock.calls).toEqual([["matte001", { brightness: 9 }, { colour: { printer_id: "printer1", paper_id: "paper001", key: "" } }]]);
 });

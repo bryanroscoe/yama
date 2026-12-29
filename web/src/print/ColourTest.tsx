@@ -6,10 +6,10 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import { useEffect, useRef, useState } from "react";
 import { ActionBar, Button, Details, ErrorText, Field } from "../components/ui";
 import { canLocalMacPreview, openPdf, openPendingPdfTab, saveFile } from "../download";
-import { listProfiles, patchProfile, profilesKey, putProfile } from "./api";
+import { type At, listProfiles, patchProfile, profilesKey, putProfile } from "./api";
 import { profileWords } from "./ExportDialog";
 import { picksOf } from "./GearFields";
-import { settlePicks } from "./gearNumbers";
+import { placeOf, reloadMoved, settlePicks } from "./gearNumbers";
 import { keepProfile, newProfileId, PROFILE_SAVE_KEY } from "./profileCache";
 import { colourTestPdf, colourTestSettings } from "./render";
 
@@ -63,16 +63,17 @@ export function ColourTest({ settings: s, set, project }: { settings: PrintSetti
   const save = useMutation({
     mutationKey: PROFILE_SAVE_KEY,
     scope: { id: "print-profile-save" },
-    mutationFn: async (job: { id: string | null; draftId: string; name: string; paper: string; letter: string }) => {
+    mutationFn: async (job: { id: string | null; draftId: string; name: string; paper: string; letter: string; at?: At }) => {
       const colour = COLOUR_TRIES.find((t) => t.letter === job.letter)!.colour;
       // Only its colour changes: the printer's with that paper, so every profile with both has it.
-      if (job.id) return patchProfile(job.id, colour);
+      if (job.id) return patchProfile(job.id, colour, job.at);
       const base = list.find((p) => p.id === s.profileId) ?? list.find((p) => p.default);
       const paper = job.paper.trim();
       const ids = await settlePicks(qc, { printer: base ? picksOf(base).printer : { id: "" }, cutter: base ? picksOf(base).cutter : { id: "" }, paper: paper ? { id: job.draftId, add: paper } : { id: "" } });
       // The layout with that colour: what was measured on the other paper stays with it.
       return putProfile(job.draftId, { name: job.name.trim(), ...ids, notes: "", default: false, settings: withColour(layoutOnly(asProfile(s)), colour), keep_numbers: true });
     },
+    onError: (e) => reloadMoved(qc, e),
     onSuccess: (p, job) => {
       keepProfile(qc, p);
       if (job.id === null) setDraftId(newProfileId());
@@ -88,7 +89,7 @@ export function ColourTest({ settings: s, set, project }: { settings: PrintSetti
   });
   const send = () => {
     if (!pick || qc.isMutating({ mutationKey: PROFILE_SAVE_KEY }) > 0) return;
-    save.mutate({ id: target?.id ?? null, draftId, name, paper: stock, letter: pick.letter });
+    save.mutate({ id: target?.id ?? null, draftId, name, paper: stock, letter: pick.letter, at: target && placeOf(target, pick.colour) });
   };
 
   return (

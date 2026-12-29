@@ -2,7 +2,8 @@
 // saved where they belong, the printer and paper's, the paper and cutter's, or the cutter's own.
 import { cleanSettings, GROUP_KEYS, LIVE_KEYS, NUMBER_GROUPS, numberKey, numbersOf, upToDate, type NumberGroup, type PrintSettings } from "@yama/core/print";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
-import { gearKey, getGear, listProfiles, logKey, patchProfile, profilesKey, putCutFile, putGear, putNumbers, type CutFormat, type Gear, type GearKind, type Profile } from "./api";
+import { ApiError } from "../api";
+import { type At, gearKey, getGear, listProfiles, logKey, patchProfile, profilesKey, putCutFile, putGear, putNumbers, type CutFormat, type Gear, type GearKind, type Profile } from "./api";
 import { keepProfile, newProfileId } from "./profileCache";
 
 type List = { profiles: Profile[]; max: number };
@@ -29,6 +30,25 @@ export async function numbersNow(qc: QueryClient, s: PrintSettings): Promise<(x:
   const p = qc.getQueryData<List>(profilesKey)?.profiles.find((x) => x.id === s.profileId);
   return p ? (x) => upToDate(x, p, cleanSettings(p.settings)) : (x) => x;
 }
+
+/** Where a profile's numbers are as this page shows it, for the groups these settings set (`At`). */
+export function placeOf(p: Profile, given: Partial<PrintSettings>): At {
+  const kept = cleanSettings(p.settings);
+  const { printer_id, paper_id, cutter_id } = p;
+  return Object.fromEntries(
+    NUMBER_GROUPS.filter((g) => GROUP_KEYS[g].some((k) => k in given)).map((g) => [
+      g,
+      { ...(g === "backs" || g === "colour" ? { printer_id, paper_id } : g === "cut_offset" ? { cutter_id } : { paper_id, cutter_id }), key: numberKey(g, kept) },
+    ]),
+  );
+}
+
+/** Reads the profiles again when the server says one is no longer as this page showed it, so what's there now is looked at before saving again. */
+export const reloadMoved = async (qc: QueryClient, e: unknown): Promise<void> => {
+  if (!(e instanceof ApiError && e.status === 409)) return;
+  void qc.invalidateQueries({ queryKey: gearKey });
+  await qc.invalidateQueries({ queryKey: profilesKey });
+};
 
 /**
  * Saves numbers measured with these settings where their profile gets them: its gear's, for these
@@ -62,7 +82,7 @@ export async function saveNumbers(qc: QueryClient, p: Profile, s: PrintSettings,
       value,
     });
   }
-  if (Object.keys(mine).length) keepProfile(qc, await patchProfile(p.id, mine));
+  if (Object.keys(mine).length) keepProfile(qc, await patchProfile(p.id, mine, placeOf(p, mine)));
   if (gear) qc.setQueryData(gearKey, gear);
   void qc.invalidateQueries({ queryKey: gearKey });
   await qc.invalidateQueries({ queryKey: profilesKey });

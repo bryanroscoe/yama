@@ -81,7 +81,7 @@ import { defaultsKey, deleteProfile, listProfiles, patchProfile, patchProfileWor
 import { matchingProfile, profileWords } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
 import { GearFields, noPicks, picksOf, unnamed } from "./GearFields";
-import { groupNumbers, noteCutFile, numbersNow, saveNumbers, settlePicks, type Picks } from "./gearNumbers";
+import { groupNumbers, noteCutFile, numbersNow, reloadMoved, saveNumbers, settlePicks, type Picks } from "./gearNumbers";
 import { keepProfile, newProfileId, PROFILE_SAVE_KEY } from "./profileCache";
 import { ProfileCalibration, ProfileCutCheck } from "./ProfileReaders";
 import { cutFileName, cutTemplateDxfFile, cutTemplateStudio3File, cutTestPdf, studio3FileName } from "./render";
@@ -829,14 +829,19 @@ function OwnNumbers({ settings: s, set, profile, kept }: { settings: PrintSettin
   const save = useMutation({
     mutationKey: PROFILE_SAVE_KEY,
     scope: { id: "print-profile-save" },
-    mutationFn: () => saveNumbers(qc, profile, s, groupNumbers(rows.map((r) => r.g), s)),
+    // Where it was when it was shown, and only what differs: the rest may have been measured again since.
+    mutationFn: (job: { on: Profile; from: PrintSettings; given: Partial<PrintSettings> }) => saveNumbers(qc, job.on, job.from, job.given),
     onSuccess: follow,
+    onError: (e) => reloadMoved(qc, e),
   });
   if (!groups.length) return null;
   const words = rows.map(({ g }) => GROUP_WORDS[g].toLowerCase());
   const keep = async () => {
     const shared = rows.some(({ now }) => now.state === "gear" || now.state === "unset");
-    if (await ask({ title: `Save this project's ${words.join(", ")}?`, body: shared ? "Every profile with the same printer, paper or cutter uses them too, and so does every project that follows one." : `They replace the ones in "${profile.name}".`, confirm: "Save numbers" })) save.mutate();
+    const mine = groupNumbers(rows.map((r) => r.g), s);
+    const theirs = Object.assign({}, ...rows.map((r) => r.now.value)) as Partial<PrintSettings>;
+    const given = Object.fromEntries(Object.entries(mine).filter(([k, v]) => v !== theirs[k as keyof PrintSettings]));
+    if (await ask({ title: `Save this project's ${words.join(", ")}?`, body: shared ? "Every profile with the same printer, paper or cutter uses them too, and so does every project that follows one." : `They replace the ones in "${profile.name}".`, confirm: "Save numbers" })) save.mutate({ on: profile, from: s, given });
   };
   return (
     <div className="pp-own-numbers small">

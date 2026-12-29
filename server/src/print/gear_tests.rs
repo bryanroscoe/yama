@@ -372,6 +372,78 @@ async fn numbers_from_before_a_cutter_was_named_are_not_passed_off_as_another_ma
 }
 
 #[tokio::test]
+async fn numbers_read_for_gear_the_profile_no_longer_has_are_refused() {
+    let (api, ..) = api("gear-moved@example.com").await;
+    bench(&api).await;
+    api.put("gear/cutter-2", json!({"kind": "cutter", "name": "Old cutter"})).await;
+    let path = "profiles/profile-matte";
+    let start = |mat: &'static str, cutter: &'static str| { let api = &api; async move {
+        let mut p = named("Matte", "paper-matte", layout(json!({"cutMat": mat})));
+        p["cutter_id"] = json!(cutter);
+        api.put(path, p).await
+    } };
+    let (sticky, electro) = (json!({"cut_offset": {"cutter_id": "cutter-1", "key": "sticky"}}), json!({"cut_offset": {"cutter_id": "cutter-1", "key": ES}}));
+    let backs = |paper: &str, key: &str| json!({"backs": {"printer_id": "printer-1", "paper_id": paper, "key": key}});
+    // Read on the standard mat; meanwhile the profile was switched.
+    start(ES, "cutter-1").await;
+    let was = (api.gear().await, api.profile("profile-matte").await);
+    for (at, settings, says) in [
+        (&sticky, json!({"cutShiftX": 0.5}), "electrostatic mat now"),
+        // Even one that sets the mat: it says where the page last saw it.
+        (&sticky, json!({"cutShiftX": 0.5, "cutMat": "sticky"}), "electrostatic mat now"),
+        (&json!({"cut_offset": {"cutter_id": "cutter-2", "key": ES}}), json!({"cutShiftX": 0.5}), "its cutter is \"Cameo\" now"),
+        (&json!({"cut_offset": {"cutter_id": ""}}), json!({"cutShiftX": 0.5}), "its cutter is \"Cameo\" now"),
+        (&backs("paper-gloss", "hand-same/landscape"), json!({"backOffsetX": 1}), "its paper is \"Matte\" now"),
+        (&backs("paper-matte", "hand/landscape"), json!({"backOffsetX": 1}), "another way now"),
+    ] {
+        let (s, v) = api.send(Method::PATCH, path, json!({"settings": settings, "at": at})).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{v}");
+        assert!(v["error"].as_str().unwrap().contains(says), "{v}");
+    }
+    assert_eq!((api.gear().await, api.profile("profile-matte").await), was, "nothing changed");
+    // From where it is, a change of mat, turn, paper or cutter goes through, with its number.
+    let p = api.ok(Method::PATCH, path, json!({"settings": {"cutMat": "sticky", "cutShiftX": 0.5}, "at": electro})).await;
+    assert_eq!(p["gear_numbers"]["cut_offset"], json!({"sticky": {"cutShiftX": 0.5, "cutShiftY": 0}, ES: shift(0.0, -0.2)}));
+    let p = api.ok(Method::PATCH, path, json!({"cutter_id": "cutter-2", "settings": {"cutShiftY": 0.3}, "at": sticky})).await;
+    assert_eq!(p["gear_numbers"]["cut_offset"], json!({"sticky": {"cutShiftX": 0, "cutShiftY": 0.3}}));
+    let p = api.ok(Method::PATCH, path, json!({"paper_id": "paper-gloss", "settings": {"flip": "hand", "backOffsetX": 1}, "at": backs("paper-matte", "hand-same/landscape")})).await;
+    assert_eq!(p["gear_numbers"]["backs"], json!({"hand/landscape": {"backRotate": 0, "backOffsetX": 1, "backOffsetY": 0}}));
+    // One that doesn't say saves as before, and one merged into another is that one.
+    start(ES, "cutter-1").await;
+    api.ok(Method::PATCH, path, json!({"settings": {"cutShiftX": 0.1}})).await;
+    api.ok(Method::POST, "gear/cutter-1/merge", json!({"into": "cutter-2"})).await;
+    api.ok(Method::PATCH, path, json!({"settings": {"cutShiftX": 0.2}, "at": electro})).await;
+    for bad in [json!({"cut_offset": 1}), json!({"cutter": {}}), json!({"cut_offset": {"key": 1}}), json!([])] {
+        assert_eq!(api.send(Method::PATCH, path, json!({"settings": {"cutShiftX": 0.5}, "at": bad})).await.0, StatusCode::BAD_REQUEST, "{bad}");
+    }
+
+    // The logs too: a sheet goes in no log of gear the page didn't show, and sets nothing of another mat or turn.
+    api.put("gear/cutter-3", json!({"kind": "cutter", "name": "Third"})).await;
+    start(ES, "cutter-3").await;
+    let logs = |p: &Value| (used(&p["cut_log"]).len(), p["calibration_log"].as_array().unwrap().len());
+    let was = (api.gear().await, logs(&api.profile("profile-matte").await));
+    let (c, s) = (cut("c1", "2026-12-28", ES, (0.0, -0.4)), sheet("s1", "2026-12-28", back(0.0, 0.0, 0.7), Some(("hand-same", true))));
+    let other = (cut("c2", "2026-12-28", "sticky", (0.0, -0.4)), sheet("s2", "2026-12-28", back(0.0, 0.0, 0.7), Some(("hand", true))));
+    for (to, body) in [
+        ("cuts", json!({"record": c, "at": {"cut_offset": {"cutter_id": "cutter-2"}}})),
+        ("cuts", json!({"record": c, "shift": shift(0.0, -0.4), "at": {"cut_offset": {"cutter_id": "cutter-3", "key": "sticky"}}})),
+        ("cuts", json!({"record": other.0, "shift": shift(0.0, -0.4)})),
+        ("calibration", json!({"record": s, "at": {"backs": {"printer_id": "printer-1", "paper_id": "paper-gloss"}}})),
+        ("calibration", json!({"record": other.1, "back": back(0.0, 0.0, 0.7)})),
+    ] {
+        let (code, v) = api.send(Method::POST, &format!("{path}/{to}"), body.clone()).await;
+        assert_eq!(code, StatusCode::CONFLICT, "{body}: {v}");
+    }
+    assert_eq!((api.gear().await, logs(&api.profile("profile-matte").await)), was);
+    // Where it is, it goes in; sent again after the profile moved, it's already there.
+    let first = json!({"record": c, "shift": shift(0.0, -0.4), "at": {"cut_offset": {"cutter_id": "cutter-3", "key": ES}}});
+    assert_eq!(nums(&api.ok(Method::POST, &format!("{path}/cuts"), first.clone()).await, &SHIFT), [0.0, -0.4]);
+    api.ok(Method::PATCH, path, json!({"cutter_id": "cutter-2"})).await;
+    assert_eq!(api.send(Method::POST, &format!("{path}/cuts"), first).await.0, StatusCode::OK);
+    api.ok(Method::POST, &format!("{path}/cuts"), json!({"record": other.0})).await;
+}
+
+#[tokio::test]
 async fn an_old_copy_saved_whole_never_replaces_a_newer_measured_number() {
     let (api, ..) = api("gear-stale@example.com").await;
     let old = |settings: &Value| json!({"name": "Matte", "printer": "Inkjet", "paper": "Matte", "notes": "", "default": true, "settings": settings});
@@ -561,6 +633,45 @@ async fn two_sheets_that_read_the_same_at_other_times_are_two() {
     skip("morning", false).await;
     api.ok(Method::DELETE, "gear/cutter-1/studio/studio-0001", Value::Null).await;
     assert_eq!(used(&api.profile("profile-matte").await["cut_log"]), ["morning"], "the afternoon's stays left out");
+}
+
+#[tokio::test]
+async fn each_studio_calibration_of_a_day_is_judged_on_its_own() {
+    let at = |id: &str, time: Option<&str>| {
+        let mut v = cut(id, "2026-12-28", ES, (0.0, -0.4));
+        if let Some(t) = time { v["time"] = json!(t); }
+        v
+    };
+    // A sheet logged twice, with its time and without; then calibrations as (time, what the owner says was after).
+    for (n, (first, second, changes, before)) in [
+        // The clock puts it before the first; nothing said of the second changes that, either way round.
+        (("timed", Some("10:00")), ("plain", None), vec![(Some("12:00"), vec![]), (None, vec!["plain"])], true),
+        (("timed", Some("10:00")), ("plain", None), vec![(None, vec!["plain"]), (Some("12:00"), vec![])], true),
+        // After the first by the clock. The second has no time, so the log's order puts it before that one.
+        (("timed", Some("16:00")), ("plain", None), vec![(Some("12:00"), vec![]), (None, vec![])], true),
+        // The owner's word for the second, said of the copy with no time: not undone by the first's clock.
+        (("timed", Some("16:00")), ("plain", None), vec![(Some("12:00"), vec![]), (None, vec!["plain"])], false),
+        (("plain", None), ("timed", Some("16:00")), vec![(None, vec!["plain"]), (Some("12:00"), vec![])], false),
+        // Nor by the same one's clock, whichever record it's said of.
+        (("timed", Some("10:00")), ("plain", None), vec![(Some("12:00"), vec!["plain"])], false),
+        (("timed", Some("10:00")), ("plain", None), vec![(Some("12:00"), vec!["timed"])], false),
+        (("timed", Some("10:00")), ("plain", None), vec![(Some("12:00"), vec!["plain"]), (Some("13:00"), vec![])], true),
+    ].into_iter().enumerate() {
+        let (api, ..) = api(&format!("gear-studio-many-{n}@example.com")).await;
+        bench(&api).await;
+        api.put("profiles/profile-matte", named("Matte", "paper-matte", layout(json!({})))).await;
+        for (id, time) in [first, second] {
+            api.ok(Method::POST, "profiles/profile-matte/cuts", json!({"record": at(id, time)})).await;
+        }
+        for (k, (time, after)) in changes.iter().enumerate() {
+            let mut v = json!({"id": format!("studio-000{k}"), "date": "2026-12-28", "after": after});
+            if let Some(t) = time { v["time"] = json!(t); }
+            api.ok(Method::POST, "gear/cutter-1/studio", v).await;
+        }
+        let p = api.profile("profile-matte").await;
+        let said: Vec<bool> = p["cut_log"].as_array().unwrap().iter().map(|r| r["beforeStudio"] == true).collect();
+        assert_eq!(said, [before, before], "{n}: {}", p["cut_log"]);
+    }
 }
 
 #[tokio::test]

@@ -1427,6 +1427,11 @@
             "pattern": "^[A-Za-z0-9_-]+$",
             "type": "string"
           },
+          "printer": {
+            "description": "Optional: the printer it was printed on. Refused if the profile has another.",
+            "maxLength": 120,
+            "type": "string"
+          },
           "profile": {
             "description": "Optional: the profile's id or name. Default: their default profile.",
             "maxLength": 200,
@@ -1597,6 +1602,11 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "cutter": {
+            "description": "Optional: the cutter it was cut on. Refused if the profile has another.",
+            "maxLength": 120,
+            "type": "string"
+          },
           "op_id": {
             "description": "Optional: your own id for the sheet, so a retry adds it once.",
             "maxLength": 64,
