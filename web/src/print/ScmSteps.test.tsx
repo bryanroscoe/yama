@@ -287,6 +287,22 @@ describe("cutting with Silhouette Card Maker", () => {
     }
   });
 
+  it("says to try plain paper first in the Print dialog once, with or without the cutting steps", async () => {
+    const card = { id: "c1", name: "Sol Ring", count: 8, front: { src: "mpc" as const, id: "1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1", dpi: 1200 } };
+    const project = (over: Partial<PrintSettings>): PrintProject => ({
+      v: 1, name: "A4", back: null, cards: [card],
+      settings: { ...scmSettings({ ...DEFAULT_SETTINGS, page: "a4", pageW: PAGE_SIZES.a4.w, pageH: PAGE_SIZES.a4.h }), ...over },
+    });
+    // Moved 1 mm, the sheet no longer matches Card Maker's template, so its steps are left out; the Studio file is still offered.
+    for (const [offsetX, steps] of [[0, true], [1, false]] as const) {
+      await show(<ExportDialog key={offsetX} project={project({ offsetX })} onClose={() => {}} />);
+      const said = document.body.textContent!;
+      expect([...document.body.querySelectorAll("button")].some((b) => b.textContent?.startsWith("Studio file (.studio3"))).toBe(true);
+      expect(said.includes("Cutting it with Silhouette Card Maker")).toBe(steps);
+      expect(said.split("make the first sheet plain paper")).toHaveLength(2);
+    }
+  });
+
   it("supports Electrostatic 12x12 Mat, Cut offset, force up to 50, and custom Silhouette mode steps", async () => {
     let s = letter();
     const set = vi.fn((f: (x: PrintSettings) => PrintSettings) => {

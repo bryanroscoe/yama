@@ -159,6 +159,13 @@ describe("A4 Studio files", () => {
     expect(studioPaper(297, 210)).toBe("a4");
     expect(studioPaper(279.4, 215.9)).toBe("letter");
     for (const [w, h] of [[215.9, 355.6], [297, 420], [297, 297], [210, 279.4], [304.8, 457.2]]) expect(studioPaper(w!, h!)).toBeNull();
+    // Never taller than the Electrostatic Mat, whichever way up.
+    expect(studioPaper(210.04, 296.96)).toBe("a4");
+    for (const landscape of [false, true]) {
+      const over = { ...LAYOUTS["6 Magic cards, custom portrait"]!, page: "custom" as const, pageW: 210, pageH: 297.04, landscape, cutMat: "electrostatic" as const };
+      expect(studio3Problem(over)).toContain("US Letter and A4 paper only");
+      expect(studio3Problem({ ...over, pageH: 297 })).toBeNull();
+    }
   });
 
   it("are offered for Card Maker's 3-mark layouts and a custom 10 mm inset, and say why not for the rest", () => {

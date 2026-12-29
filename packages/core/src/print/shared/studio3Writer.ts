@@ -112,8 +112,12 @@ const ES_MAT_DELTA = ELECTROSTATIC_MAT.length - STICKY_MAT.length; // +28 bytes 
 export const STUDIO_PAPERS = { letter: { w: 215.9, h: 279.4 }, a4: { w: 210, h: 297 } } as const;
 export type StudioPaper = keyof typeof STUDIO_PAPERS;
 
-/** Which of them a page is, either way up, or null for any other size. */
+/**
+ * Which of them a page is, either way up, or null for any other size. A page a hair longer than A4
+ * isn't: A4 is already as tall as the Electrostatic Mat's active height.
+ */
 export function studioPaper(pageW: number, pageH: number): StudioPaper | null {
+  if (Math.max(pageW, pageH) > STUDIO_PAPERS.a4.h) return null;
   const near = (a: number, b: number) => Math.abs(a - b) < 0.05;
   const is = ({ w, h }: { w: number; h: number }) => (near(pageW, w) && near(pageH, h)) || (near(pageW, h) && near(pageH, w));
   return (Object.keys(STUDIO_PAPERS) as StudioPaper[]).find((k) => is(STUDIO_PAPERS[k])) ?? null;
