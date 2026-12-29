@@ -102,6 +102,54 @@ describe("calibrating without a project", () => {
     expect(number("Backs right").value).toBe("0.4");
   });
 
+  it("names each profile's paper, unless its name already does", async () => {
+    profiles = [{ ...matte, name: "Bryan Test" }, glossy];
+    await show();
+    expect([...host.querySelector("select")!.options].map((o) => o.textContent)).toEqual(["Bryan Test: Matte 250g (default)", "Thin glossy"]);
+  });
+
+  it("adds a paper with this one's settings as the server has them, and opens it with its own empty log", async () => {
+    await show();
+    // Changed elsewhere since the page loaded.
+    profiles = [{ ...matte, settings: { ...SCM, backOffsetY: 0.5 }, calibration_log: [{ id: "x" }] }, glossy];
+    await press("Add a paper");
+    await type(host.querySelector<HTMLInputElement>("form[aria-label='Add a paper'] input")!, " Crown 300g ");
+    await press("Add paper");
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ method: "PUT", json: { name: "ET-8550 · Crown 300g", printer: "ET-8550", paper: "Crown 300g", notes: "", default: false, settings: { backOffsetY: 0.5 } } });
+    expect(writes[0]!.path).not.toContain("matte001");
+    expect(host.querySelector("select")!.selectedOptions[0]!.textContent).toBe("ET-8550 · Crown 300g");
+    expect(number("Backs down").value).toBe("0.5");
+    expect(numbers().textContent).toContain("No sheet logged yet for the backs or the cut");
+    // The numbers saved next are this paper's alone.
+    await type(number("Backs down"), "-0.6");
+    await press("Save", numbers());
+    expect(writes[1]!.path).toBe(writes[0]!.path);
+  });
+
+  it("keeps what was typed when a paper couldn't be added, and sends the same one again", async () => {
+    await show();
+    await press("Add a paper");
+    await type(host.querySelector<HTMLInputElement>("form[aria-label='Add a paper'] input")!, "Crown");
+    fail = true;
+    await press("Add paper");
+    expect(host.querySelector("form[aria-label='Add a paper']")!.textContent).toContain("No connection");
+    expect(host.querySelector<HTMLInputElement>("form[aria-label='Add a paper'] input")!.value).toBe("Crown");
+    fail = false;
+    await press("Add paper");
+    expect(profiles).toHaveLength(3);
+    expect(document.activeElement?.textContent).toBe("Add a paper");
+  });
+
+  it("says what the paper is without touching its settings", async () => {
+    await show();
+    await press("Edit details");
+    const paper = [...host.querySelectorAll("label")].find((l) => l.textContent === "Paper or card stock")!.querySelector("input")!;
+    await type(paper, "Koala matte");
+    await press("Save profile");
+    expect(writes).toEqual([{ path: "/api/print/profiles/matte001", method: "PUT", json: { name: "Matte", printer: "ET-8550", paper: "Koala matte", notes: "Rear slot", default: true, settings: SCM } }]);
+  });
+
   it("opens the profile the address names", async () => {
     await show("/print/calibrate?profile=glossy01");
     expect(host.querySelector("select")!.value).toBe("glossy01");

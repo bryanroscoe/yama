@@ -201,7 +201,7 @@ export function upscaleSummary(p: PrintProject): string {
 const ORDER_WORDS: Record<ImageOrder, string> = { quality: "Best quality", popular: "Most picked on Yama", mpc: "MPC Autofill's order" };
 
 /** A profile being made or edited: its words, and whether it's the default. */
-interface Draft {
+export interface Draft {
   /** A new one each time a form opens, so opening another over it starts afresh. */
   nonce: number;
   id: string;
@@ -216,7 +216,7 @@ interface Draft {
   only?: "settings" | "default";
 }
 
-function ProfileForm({
+export function ProfileForm({
   title,
   draft: d,
   saving,

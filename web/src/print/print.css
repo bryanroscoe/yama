@@ -675,6 +675,8 @@ button.pp-zoom-button.quiet.is-small {
 
 /* The Calibrate page (Calibrate.tsx): a step at a time, the profile's numbers beside it on a laptop. */
 .pp-calibrate .pp-cal-profile {
+  display: grid;
+  gap: var(--s-2);
   max-width: 420px;
 }
 
