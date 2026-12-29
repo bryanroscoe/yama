@@ -777,7 +777,7 @@ pub(super) const TOOLS: &[Tool] = &[
                 "mat":{"type":"string","enum":["sticky","electrostatic"]},
                 "flip":{"type":"string","enum":["long","short","hand","hand-same"],"description":"How the sheet is turned for its backs."},
                 "landscape":{"type":"boolean","description":"With flip: a landscape page (default false)."},
-                "value":{"type":"object","description":"All of them; one left out is 0 or none.","properties":{
+                "value":{"type":"object","description":"The ones to change. One left out stays as it is, or is 0 or none when none are set yet.","properties":{
                     "cutShiftX":{"type":"number","minimum":-3,"maximum":3,"description":"mm, plus is the cut landed right."},
                     "cutShiftY":{"type":"number","minimum":-3,"maximum":3,"description":"mm, plus is the cut landed down."},
                     "backRotate":{"type":"number","minimum":-3,"maximum":3,"description":"Degrees clockwise as the back reads."},

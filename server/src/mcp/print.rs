@@ -1955,6 +1955,8 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         ));
     }
     let mut cutter = cutter_arg.clone();
+    // Groups given here in part: what isn't said is as it is on the profile's gear, unless the copy brings it.
+    let mut partial: Vec<_> = print::gear::GROUPS.into_iter().filter(|g| g.keys().iter().any(|k| patch_settings.contains_key(*k))).collect();
     let (mut printer, mut settings) = if let Some(src_wanted) = copy_from {
         let all = print::profiles::list(pool, &user.id).await?;
         let src_id = profile_id(pool, &user.id, Some(src_wanted)).await?;
@@ -1975,6 +1977,8 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
             };
             if elsewhere {
                 settings.retain(|k, _| !group.keys().contains(&k.as_str()));
+            } else {
+                partial.retain(|g| *g != group);
             }
         }
         (src["printer"].as_str().unwrap_or("").to_string(), settings)
@@ -2001,6 +2005,7 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         "settings": Value::Object(settings),
     }))?;
     profile.cutter_id = cutter;
+    profile.partial = partial;
     let (saved, replayed) = print::profiles::put_with_op(pool, &user.id, &id, &profile, op, &request_hash).await?;
     if replayed {
         return Ok(format!(
@@ -3156,6 +3161,9 @@ mod tests {
             ("Another paper", json!({"paper": "Glossy"}), (-0.6, 0.0, 0.0, 0.0)),
             ("Another printer", json!({"paper": "Matte", "printer": "Office printer"}), (-0.6, 5.0, 0.0, 0.0)),
             ("Measured there", json!({"paper": "Matte", "cutter": "New cutter", "cut_shift": {"cutShiftY": 0.1}}), (0.1, 0.0, 0.2, 12.0)),
+            // One number of a group: the rest is as it is on the gear it goes to (just measured), or as copied.
+            ("One of two there", json!({"paper": "Matte", "cutter": "New cutter", "cut_shift": {"cutShiftX": 0.3}}), (0.1, 0.0, 0.2, 12.0)),
+            ("One of two here", json!({"paper": "Matte", "cut_shift": {"cutShiftX": 0.3}}), (-0.6, 5.0, 0.2, 12.0)),
         ] {
             let mut args = json!({"copy_from": "prof-clone-1", "name": name});
             args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());

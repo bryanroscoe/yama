@@ -320,12 +320,12 @@ function Bench({ profile, profiles }: { profile: Profile; profiles: Profile[] })
   const at: PrintSettings = mat === s.cutMat ? s : { ...s, ...cut.value, cutMat: mat };
   const backs = currentNumbers("backs", s, profile, kept);
   const shown = { ...at, ...draft };
-  // Only what was typed is sent. One nobody measured, or another mat's, is sent whole, a 0 too, and only when it was typed.
+  // Only what was typed is sent: the server lays it over that mat's own numbers. A group nobody measured is sent whole, a 0 too, and only when it was typed.
   const changed: Partial<Numbers> = {
     ...(mat !== s.cutMat && { cutMat: mat }),
     ...([["backs", backs.state], ["cut_offset", cut.state]] as const).reduce(
       (o, [g, state]) => {
-        const whole = state === "unset" || (g === "cut_offset" && mat !== s.cutMat);
+        const whole = state === "unset";
         const typed = GROUP_KEYS[g].filter((k) => k in draft && (whole || shown[k] !== at[k]));
         return typed.length ? { ...o, ...(whole ? numbersOf(g, shown) : Object.fromEntries(typed.map((k) => [k, shown[k]]))) } : o;
       },

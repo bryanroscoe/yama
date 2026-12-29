@@ -302,7 +302,7 @@ pub(super) async fn save_numbers(c: Ctx<'_>, args: &Value) -> AppResult<String> 
             if let Some(k) = v.as_object().and_then(|o| o.keys().find(|k| !group.keys().contains(&k.as_str()))) {
                 return Err(AppError::bad(format!("value.{k}: {} takes {}", group.name(), group.keys().join(", "))));
             }
-            Some(gear::clean_numbers(group, v)?)
+            Some(gear::some_given(group, v)?)
         }
         None if clear => None,
         None => return Err(AppError::bad("value: the numbers to set, or clear true for none")),
@@ -323,13 +323,13 @@ pub(super) async fn save_numbers(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         _ => String::new(),
     };
     st.limits.print_saves.check_user(user)?;
-    let (whose, account) = gear::write(&st.pool, &user.id, |a| {
+    let ((whose, value), account) = gear::write(&st.pool, &user.id, |a| {
         let id = |kind: &'static str, w: Option<&str>| w.map(|w| find(a, kind, w).map(|i| (i.id.clone(), i.name.clone()))).transpose();
         let (p, q, r) = (id("printer", printer)?, id("paper", paper)?, id("cutter", cutter)?);
         let whose = [&p, &q, &r].into_iter().flatten().map(|x| x.1.clone()).collect::<Vec<_>>().join(" with ");
         let one = |x: Option<(String, String)>| x.map(|x| x.0).unwrap_or_default();
-        a.set_gear_number(group, &Target { what: group.name().into(), ids: Ids { printer: one(p), paper: one(q), cutter: one(r) }, key: key.clone() }, value.as_ref(), everyone)?;
-        Ok(whose)
+        let value = a.set_gear_number(group, &Target { what: group.name().into(), ids: Ids { printer: one(p), paper: one(q), cutter: one(r) }, key: key.clone() }, value.as_ref(), everyone)?;
+        Ok((whose, value))
     })
     .await?;
     let asks = account.profiles.iter().filter(|p| account.states(p).contains(&(group, "ask"))).map(|p| p.name.as_str()).collect::<Vec<_>>();
@@ -480,6 +480,10 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{made}");
         let file = json!({"project_id": "project-0001", "profile_id": profile, "mat": "electrostatic", "offset": {"cutShiftX": 0, "cutShiftY": -0.6}, "format": "studio3"});
         assert_eq!(send(&app, Method::PUT, "/api/print/cut-files/cutfile-01", Some(&session), Some(file)).await.0, StatusCode::OK);
+        // One number of the two: the other stays, and the answer says both.
+        let said = ok("save_print_numbers", json!({"what": "cut_offset", "cutter": "Cameo", "mat": "electrostatic", "value": {"cutShiftX": 0.1}})).await;
+        assert!(said.contains("right +0.10 mm, down -0.60 mm"), "{said}");
+        ok("save_print_numbers", json!({"what": "cut_offset", "cutter": "Cameo", "mat": "electrostatic", "value": {"cutShiftX": 0}})).await;
         let read = async || ok("get_print_projects", json!({"project": "project-0001"})).await;
         assert!(!read().await.contains("out of date"));
         ok("save_print_numbers", json!({"what": "cut_offset", "cutter": "Cameo", "mat": "electrostatic", "value": {"cutShiftY": -0.2}, "everyone": true})).await;

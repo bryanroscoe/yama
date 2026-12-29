@@ -12,7 +12,7 @@ files:
   - web/src/print/FeedGuide.tsx
   - web/src/print/Fold.tsx
   - web/src/print/print.css
-looked: 2026-12-29 c94e388b2bca laptop and phone, local copy with made-up data
+looked: 2026-12-29 d466c067cab1 laptop and phone, local server with made-up data
 worked: 2026-12-29 c94e388b2bca laptop and phone, local copy with made-up data
 ---
 

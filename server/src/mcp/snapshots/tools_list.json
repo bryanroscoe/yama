@@ -1919,7 +1919,7 @@
           },
           "value": {
             "additionalProperties": false,
-            "description": "All of them; one left out is 0 or none.",
+            "description": "The ones to change. One left out stays as it is, or is 0 or none when none are set yet.",
             "properties": {
               "backOffsetX": {
                 "description": "mm, plus is right.",

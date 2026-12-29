@@ -399,6 +399,14 @@ describe("calibrating without a project", () => {
     expect(number("Landed right").value).toBe("0.7");
     await press("Save", numbers());
     expect(writes.at(-1)!.json).toEqual({ settings: { cutMat: "sticky" } });
+    // One number typed on the other mat: only that one, laid over the mat's own by the server.
+    profiles = [matte, glossy];
+    await act(async () => client.invalidateQueries());
+    await tick();
+    await pickIn("Cutting mat", "sticky", numbers());
+    await type(number("Landed down"), "0.2");
+    await press("Save", numbers());
+    expect(writes.at(-1)!.json).toEqual({ settings: { cutMat: "sticky", cutShiftY: 0.2 } });
     profiles = [{ ...matte, gear_numbers: { cut_offset: { electrostatic: offsets.electrostatic } } }, glossy];
     await act(async () => client.invalidateQueries());
     await tick();

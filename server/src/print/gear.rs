@@ -157,6 +157,24 @@ pub fn mat(settings: &Value) -> &'static str {
     if settings["cutMat"] == "electrostatic" { "electrostatic" } else { "sticky" }
 }
 
+/// What a group is kept apart by on its gear: the mat, or how the sheet is turned.
+fn key(group: Group, settings: &Value) -> String {
+    match group {
+        Group::CutOffset => mat(settings).into(),
+        Group::Backs => turn(settings),
+        _ => String::new(),
+    }
+}
+
+/// `base` with the numbers `given` names laid over it: one it doesn't name stays as it is there.
+fn over(group: Group, base: &Value, given: &Value) -> Value {
+    Value::Object(group.keys().iter().map(|k| (k.to_string(), match given.get(*k) {
+        None => base[*k].clone(),
+        Some(Value::Null) => unset(k),
+        Some(v) => v.clone(),
+    })).collect())
+}
+
 /// Printer, paper and cutter ids; "" for one not named.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct Ids {
@@ -177,14 +195,13 @@ pub struct Target {
 /// are the profile's alone.
 fn target(group: Group, ids: &Ids, settings: &Value) -> Option<Target> {
     let none = String::new;
-    let (ids, key) = match group {
-        Group::CutOffset if !ids.cutter.is_empty() => (Ids { cutter: ids.cutter.clone(), ..Ids::default() }, mat(settings).to_string()),
-        Group::Backs if !ids.printer.is_empty() && !ids.paper.is_empty() => (Ids { cutter: none(), ..ids.clone() }, turn(settings)),
-        Group::Colour if !ids.printer.is_empty() && !ids.paper.is_empty() => (Ids { cutter: none(), ..ids.clone() }, none()),
-        Group::CutSettings if !ids.paper.is_empty() && !ids.cutter.is_empty() => (Ids { printer: none(), ..ids.clone() }, none()),
+    let ids = match group {
+        Group::CutOffset if !ids.cutter.is_empty() => Ids { cutter: ids.cutter.clone(), ..Ids::default() },
+        Group::Backs | Group::Colour if !ids.printer.is_empty() && !ids.paper.is_empty() => Ids { cutter: none(), ..ids.clone() },
+        Group::CutSettings if !ids.paper.is_empty() && !ids.cutter.is_empty() => Ids { printer: none(), ..ids.clone() },
         _ => return None,
     };
-    Some(Target { what: group.name().into(), ids, key })
+    Some(Target { what: group.name().into(), ids, key: key(group, settings) })
 }
 
 /// Whether settings are for a cutting machine, so the profile has a cutter.
@@ -771,23 +788,25 @@ impl Account {
     }
 
     /// Sets numbers on the gear itself. With `everyone`, that settles the question: every profile
-    /// with this gear uses them from now on.
-    pub fn set_gear_number(&mut self, group: Group, t: &Target, value: Option<&Value>, everyone: bool) -> AppResult<()> {
+    /// with this gear uses them from now on. One `value` doesn't name stays as it is on the gear, or
+    /// is as nobody set it when the gear has none. Returns the numbers it has now.
+    pub fn set_gear_number(&mut self, group: Group, t: &Target, value: Option<&Value>, everyone: bool) -> AppResult<Option<Value>> {
         for (kind, id) in [("printer", &t.ids.printer), ("paper", &t.ids.paper), ("cutter", &t.ids.cutter)] {
             if !id.is_empty() && self.item(kind, id).is_none_or(|i| i.id != *id) {
                 return Err(AppError::NotFound("printer, paper or cutter"));
             }
         }
-        self.set_number(t, value);
+        let value = value.map(|v| over(group, &self.number(t).unwrap_or_else(|| pick(group, &Value::Null)), v));
+        self.set_number(t, value.as_ref());
         for n in 0..self.profiles.len() {
             let p = &self.profiles[n];
             let stored = parse(&p.settings);
-            if target(group, &p.ids(), &stored).as_ref() == Some(t) && (everyone || value.is_some_and(|v| p.own().get(group.name()) == Some(&json!("ask")) && same_numbers(group, v, &pick(group, &stored)))) {
+            if target(group, &p.ids(), &stored).as_ref() == Some(t) && (everyone || value.as_ref().is_some_and(|v| p.own().get(group.name()) == Some(&json!("ask")) && same_numbers(group, v, &pick(group, &stored)))) {
                 self.profiles[n].set_own(group, None);
             }
         }
         self.settle_all();
-        Ok(())
+        Ok(value)
     }
 
     // ── profiles ──
@@ -894,14 +913,21 @@ impl Account {
                 self.profiles[n].set_own(g, None);
                 continue;
             };
-            let sent_numbers = pick(g, &given);
+            let sent_numbers = if p.partial.contains(&g) { over(g, &self.number(&t).unwrap_or_else(|| pick(g, &Value::Null)), &given) } else { pick(g, &given) };
             let shown = was.as_ref().map(|w| pick(g, &w.1));
             let was_at = was.as_ref().and_then(|w| target(g, &w.0, &w.1));
             let how = was.as_ref().and_then(|w| w.2.get(g.name()).and_then(Value::as_str)).filter(|_| was_at.as_ref() == Some(&t)).map(String::from);
             // New to this gear: a new profile, or one that now names other gear or turns the sheet another way.
             let fresh = was_at.as_ref() != Some(&t);
-            let named = matches!(sent, Sent::Only(only) if g.keys().iter().any(|k| only.contains_key(*k)));
-            if named {
+            // Numbers that are its own come with it to gear it now names, for the mat and turn they were for.
+            let comes = was.as_ref().is_some_and(|w| was_at.is_none() && key(g, &w.1) == t.key);
+            if let Sent::Only(only) = sent
+                && g.keys().iter().any(|k| only.contains_key(*k))
+            {
+                // What isn't given stays as it is where these go, never as it was on the gear, mat or turn it leaves.
+                let base = if fresh { self.number(&t).or_else(|| shown.clone().filter(|_| comes)) } else { shown };
+                let only = Value::Object(only.clone());
+                let sent_numbers = over(g, &base.unwrap_or_else(|| pick(g, &Value::Null)), &only);
                 match how {
                     Some(how) => self.keep_own(n, g, &sent_numbers, &how),
                     None => {
@@ -915,7 +941,8 @@ impl Account {
             // Another paper or printer named in words, with no numbers yet: that app can't show "not
             // calibrated", so its backs don't quietly go to 0. They stay, and are asked about.
             let renamed = p.gear.is_none() && fresh && was.as_ref().is_some_and(|w| w.0 != ids) && self.number(&t).is_none() && !is_unset(g, &sent_numbers);
-            let brought = was.is_some() && was_at.is_none() || renamed;
+            let free = was.is_some() && was_at.is_none();
+            let brought = free || renamed;
             let changed = sent == Sent::Whole && shown.as_ref().is_none_or(|o| !same_numbers(g, o, &sent_numbers));
             if !(brought || changed) {
                 match (how, shown) {
@@ -933,7 +960,11 @@ impl Account {
                 let others = (0..self.profiles.len()).any(|m| m != n && target(g, &self.profiles[m].ids(), &parse(&self.profiles[m].settings)).as_ref() == Some(&t));
                 // Another paper's numbers, copied along with its profile: nobody measured them here.
                 let borrowed = fresh && g != Group::CutOffset && self.numbers.iter().any(|x| x.what == t.what && !x.is(&t) && same_numbers(g, &x.json(), &sent_numbers));
-                if borrowed || (gear.is_some() && (others || fresh)) || (gear.is_none() && others && self.asks(g, &t)) {
+                // Its own from before it named gear, for a mat or turn it leaves in the same change.
+                let moved = free && !comes && !changed;
+                // A number the gear has is never replaced by a whole save: it may be an old copy, sent by an
+                // app that hasn't seen the newer one.
+                if borrowed || moved || gear.is_some() || (others && self.asks(g, &t)) {
                     self.keep_own(n, g, &sent_numbers, "ask");
                 } else {
                     self.profiles[n].set_own(g, None);
@@ -1088,9 +1119,18 @@ impl Account {
                 (0..found.len()).any(|m| m != n && same_sheet(m, n) && if left_out(m) == left_out(n) { m < n } else { left_out(n) })
             })
             .collect();
-        // Cut before a Studio calibration: said of a sheet, so a copy of one named as cut after it counts as after too.
-        let early: Vec<bool> = found.iter().map(|(r, v)| kind == "cut" && self.studio.iter().any(|s| s.cutter_id == r.cutter_id && before_studio(s, r, v))).collect();
-        let before: Vec<bool> = (0..found.len()).map(|n| (0..found.len()).all(|m| early[m] || !same_sheet(m, n))).collect();
+        // Cut before a Studio calibration: said of a sheet, so a copy of one named as cut after it counts
+        // as after too. Where one of its records is placed by its time, that decides.
+        let studio = |r: &Reading| self.studio.iter().filter(|s| kind == "cut" && s.cutter_id == r.cutter_id).collect::<Vec<_>>();
+        let early: Vec<bool> = found.iter().map(|(r, v)| studio(r).iter().any(|s| before_studio(s, r, v))).collect();
+        let timed: Vec<bool> = found.iter().map(|(r, v)| studio(r).iter().any(|s| by_time(s, v).is_some())).collect();
+        let before: Vec<bool> = (0..found.len())
+            .map(|n| {
+                let of: Vec<usize> = (0..found.len()).filter(|m| same_sheet(*m, n)).collect();
+                let decide = |m: &&usize| timed[**m] || !of.iter().any(|m| timed[*m]);
+                of.iter().filter(decide).all(|m| early[*m])
+            })
+            .collect();
         let mut out: Vec<Value> = found
             .iter()
             .zip(copy)
@@ -1482,23 +1522,23 @@ fn fingerprint(v: &Value) -> String {
     Value::Array(["date", "readings", "printedWith", "cutWith", "fed", "mat", "says"].iter().map(|k| plain(&v[*k])).collect()).to_string()
 }
 
-/// Two records that each name a different paper are two sheets.
-fn papers_agree(a: &Value, b: &Value) -> bool {
-    let name = |v: &Value| v["paper"].as_str().map(|p| p.trim().to_lowercase()).filter(|p| !p.is_empty());
-    match (name(a), name(b)) {
-        (Some(a), Some(b)) => a == b,
-        _ => true,
-    }
+/// Two records that each name a different paper, or each say another time, are two sheets.
+fn may_be_one(a: &Value, b: &Value) -> bool {
+    let agree = |k: &str| {
+        let said = |v: &Value| v[k].as_str().map(|p| p.trim().to_lowercase()).filter(|p| !p.is_empty());
+        said(a).zip(said(b)).is_none_or(|(a, b)| a == b)
+    };
+    agree("paper") && agree("time")
 }
 
-/// Which sheet each record is of, numbered in the order given. A record that names no paper goes with
-/// the first it matches, never joining two that name different ones.
+/// Which sheet each record is of, numbered in the order given. A record that names no paper or time
+/// goes with the first it matches, never joining two that name different ones.
 fn by_sheet<'a>(records: impl Iterator<Item = &'a Value>) -> Vec<usize> {
     let mut sheets: Vec<(String, Vec<&Value>)> = vec![];
     records
         .map(|v| {
             let print = fingerprint(v);
-            match sheets.iter().position(|(p, of)| *p == print && of.iter().all(|x| papers_agree(x, v))) {
+            match sheets.iter().position(|(p, of)| *p == print && of.iter().all(|x| may_be_one(x, v))) {
                 Some(n) => {
                     sheets[n].1.push(v);
                     n
@@ -1512,6 +1552,15 @@ fn by_sheet<'a>(records: impl Iterator<Item = &'a Value>) -> Vec<usize> {
         .collect()
 }
 
+/// Whether a cut sheet was cut before a Studio calibration of the same day, by the clock: only when
+/// both say a time, and the owner hasn't said it was after.
+fn by_time(s: &Studio, record: &Value) -> Option<bool> {
+    if record["date"].as_str() != Some(&s.date) || parse(&s.after).as_array().is_some_and(|a| a.contains(&record["id"])) {
+        return None;
+    }
+    Some(record["time"].as_str()? < s.time.as_deref()?)
+}
+
 /// Whether a cut sheet was cut before a Studio calibration. By the day; on the same day by the
 /// time when both say one, else a sheet logged before the change was noted came before it unless
 /// the owner said otherwise.
@@ -1523,10 +1572,7 @@ fn before_studio(s: &Studio, r: &Reading, record: &Value) -> bool {
     if parse(&s.after).as_array().is_some_and(|a| a.contains(&record["id"])) {
         return false;
     }
-    match (record["time"].as_str(), s.time.as_deref()) {
-        (Some(cut), Some(changed)) => cut < changed,
-        _ => r.seq <= s.upto,
-    }
+    by_time(s, record).unwrap_or(r.seq <= s.upto)
 }
 
 // ── reading and writing it ──────────────────────────────────────────────────
@@ -1560,12 +1606,17 @@ pub async fn write_in<T>(conn: &mut SqliteConnection, owner: &str, change: impl 
     Ok((out, account))
 }
 
-/// Numbers for a group as sent, checked as the settings are.
+/// A group's numbers as sent, whole: one that isn't there is as nobody set it.
 pub fn clean_numbers(group: Group, v: &Value) -> AppResult<Value> {
+    Ok(over(group, &pick(group, &Value::Null), &clean_given(group, v)?))
+}
+
+/// The numbers of a group that are sent, checked as the settings are.
+pub fn clean_given(group: Group, v: &Value) -> AppResult<Value> {
     let o = v.as_object().ok_or_else(|| bad("value: the numbers to set"))?;
     let mut out = Map::new();
     for k in group.keys() {
-        let v = o.get(*k).cloned().unwrap_or_else(|| unset(k));
+        let Some(v) = o.get(*k).cloned() else { continue };
         let range = |lo: f64, hi: f64| v.as_f64().filter(|n| (lo..=hi).contains(n)).map(|_| v.clone()).ok_or_else(|| bad(format!("value.{k}: a number from {lo} to {hi}")));
         let or_none = |hi: f64| if v.is_null() { Ok(Value::Null) } else { range(1.0, hi) };
         let clean = match *k {
@@ -1582,6 +1633,15 @@ pub fn clean_numbers(group: Group, v: &Value) -> AppResult<Value> {
         out.insert(k.to_string(), clean);
     }
     Ok(Value::Object(out))
+}
+
+/// As [`clean_given`], for a change: it names at least one.
+pub fn some_given(group: Group, v: &Value) -> AppResult<Value> {
+    let given = clean_given(group, v)?;
+    if given.as_object().is_some_and(Map::is_empty) {
+        return Err(bad(format!("value: at least one of {}", group.keys().join(", "))));
+    }
+    Ok(given)
 }
 
 /// The gear and key a request names, checked for what the group belongs to.
@@ -1642,7 +1702,7 @@ async fn numbers_route(State(st): State<AppState>, CurrentUser(user): CurrentUse
     let value = match body.get("value") {
         None => return Err(bad("value: the numbers to set, or null for none")),
         Some(Value::Null) => None,
-        Some(v) => Some(clean_numbers(group, v)?),
+        Some(v) => Some(some_given(group, v)?),
     };
     let everyone = body["everyone"] == true;
     Ok(Json(write(&st.pool, &user.id, |a| a.set_gear_number(group, &t, value.as_ref(), everyone)).await?.1.to_json()))

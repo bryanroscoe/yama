@@ -5227,6 +5227,12 @@ follow the paper).
 - **A profile's own number.** `print_profiles.own` marks a group a profile keeps for itself: `ask`
   until the owner says which is right, `keep` once they chose to. Questions are asked, never settled
   by the server. Any other change to a number is made on the gear and reaches every profile on it.
+- **A change names the numbers it changes.** The rest stay as they are on the gear, mat or turn the
+  change goes to, never as they were on the one it leaves; with nothing measured there yet, one not
+  named is as if nobody set it (0, or none). The answer always shows them all.
+- **A whole save is not a measurement.** An app that knows no gear, or a save sent again late, sends
+  every number as it last read it. When the gear already has another, that one stays and the sent one
+  becomes the profile's own, asked about, even with no other profile on the gear.
 - **Stored twice on purpose.** A profile's `settings` always hold the numbers it uses, rewritten with
   every change, so new projects, the MCP and an installed app that knows nothing of gear read them as
   before. An account's gear is small, so each change loads all of it, changes it in memory and writes
@@ -5243,7 +5249,8 @@ follow the paper).
   when it was printed from another paper's profile; one that names none stays with its profile's and
   says so (`profilePaper`). One sheet logged on two profiles has two ids, so a copy is told by its
   content (day, readings, printed or cut with, feed, mat, result): exactly the same counts once, and
-  both records are kept. A near match is two sheets.
+  both records are kept. A near match is two sheets, and so are two that each say another time or
+  another paper.
 - **Studio's own calibration.** Yama can't read or change it. The owner notes the day, and the time
   if they like, on the cutter; cut sheets from before stay in the log, marked `beforeStudio`, and
   leave the average, and each mat in use needs a new cut test. The same day, a sheet with a time is

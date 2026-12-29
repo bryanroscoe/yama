@@ -73,6 +73,8 @@ pub struct Profile {
     pub cutter_id: Option<String>,
     /// With `gear`: the settings' own numbers count, as measured with it; without this they are the gear's.
     pub keep_numbers: bool,
+    /// Groups its settings name only some numbers of: the others are as they are on its gear.
+    pub partial: Vec<gear::Group>,
 }
 
 fn words(v: Option<&Value>, max: usize) -> String {
@@ -96,6 +98,7 @@ impl Profile {
             }),
             cutter_id: None,
             keep_numbers: v["keep_numbers"] == true,
+            partial: vec![],
         })
     }
 }
@@ -254,7 +257,7 @@ pub async fn set_defaults(pool: &SqlitePool, owner: &str, settings: Option<Value
     let current: Option<(String, String, String, String, String)> =
         sqlx::query_as("SELECT id, name, printer, paper, notes FROM print_profiles WHERE owner_id = ? AND is_default = 1").bind(owner).fetch_optional(pool).await?;
     let (id, name, printer, paper, notes) = current.unwrap_or_else(|| (uuid::Uuid::new_v4().simple().to_string(), "My defaults".into(), String::new(), String::new(), String::new()));
-    let saved = put(pool, owner, &id, &Profile { name, settings, printer, paper, notes, default: true, gear: None, cutter_id: None, keep_numbers: false }).await?;
+    let saved = put(pool, owner, &id, &Profile { name, settings, printer, paper, notes, default: true, gear: None, cutter_id: None, keep_numbers: false, partial: vec![] }).await?;
     Ok(Some(saved["settings"].clone()))
 }
 

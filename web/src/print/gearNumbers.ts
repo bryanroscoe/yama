@@ -39,8 +39,9 @@ export async function saveNumbers(qc: QueryClient, p: Profile, s: PrintSettings,
   const mine: Partial<PrintSettings> = {};
   let gear: Gear | null = null;
   for (const g of NUMBER_GROUPS) {
-    if (!GROUP_KEYS[g].some((k) => k in given)) continue;
-    const value = numbersOf(g, { ...s, ...given });
+    // Only what was measured: these settings' other numbers may be of another paper, mat or turn than where it goes.
+    const value = Object.fromEntries(GROUP_KEYS[g].filter((k) => k in given).map((k) => [k, given[k]])) as Partial<PrintSettings>;
+    if (!Object.keys(value).length) continue;
     const free = (p.numbers?.[g] ?? "free") === "free";
     let paperId = p.paper_id ?? "";
     if (paper && g === "backs" && !free) {
