@@ -24,7 +24,7 @@ import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { HelpPopover } from "../components/HelpPopover";
 import { ActionBar, Button, EmptyState, ErrorText, Field, Loading, PageHeader, Segmented, StatusPill } from "../components/ui";
-import { listProfiles, patchProfile, profilesKey, putProfile, type Profile } from "./api";
+import { listProfiles, patchProfile, patchProfileWords, profilesKey, putProfile, type Profile } from "./api";
 import { CalibrationSheet } from "./CalibrationReader";
 import { profileWords } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
@@ -114,12 +114,7 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
   const save = useMutation({
     mutationKey: PROFILE_SAVE_KEY,
     scope: { id: "print-profile-save" },
-    // `words` makes the profile to send from the one it's based on, as the server has it now: another tab, another device or Claude may have changed it.
-    mutationFn: async ({ id, from, words }: { id: string; from: string; words: (now: Profile) => Words }) => {
-      const now = (await listProfiles()).profiles.find((p) => p.id === from);
-      if (!now) throw new Error("That profile was deleted.");
-      return putProfile(id, { ...words(now), settings: now.settings });
-    },
+    mutationFn: (send: () => Promise<Profile>) => send(),
     onSuccess: (saved) => keepProfile(qc, saved),
     // It may have been saved and only the answer lost: the list says.
     onError: () => void qc.invalidateQueries({ queryKey: profilesKey }),
@@ -147,16 +142,16 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
           onSave={() => {
             const { id } = editing.draft;
             const [was, d]: [Words, Words] = [editing.was, editing.draft];
-            // Only what was changed here.
-            const pick = <K extends keyof Words>(k: K, now: Profile): Words[K] => (d[k] === was[k] ? now[k] : d[k]);
-            save.mutate(
-              {
-                id,
-                from: id,
-                words: (now) => ({ name: pick("name", now).trim(), printer: pick("printer", now).trim(), paper: pick("paper", now).trim(), notes: pick("notes", now), default: pick("default", now) }),
-              },
-              done,
-            );
+            // Only what was changed here: another tab, another device or Claude may have changed the rest.
+            const words: Partial<Words> = {
+              ...(d.name !== was.name && { name: d.name.trim() }),
+              ...(d.printer !== was.printer && { printer: d.printer.trim() }),
+              ...(d.paper !== was.paper && { paper: d.paper.trim() }),
+              ...(d.notes !== was.notes && { notes: d.notes }),
+              ...(d.default !== was.default && { default: d.default }),
+            };
+            if (Object.keys(words).length) save.mutate(() => patchProfileWords(id, words), done);
+            else close();
           }}
           onCancel={close}
         />
@@ -170,14 +165,13 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
         onSubmit={(e) => {
           e.preventDefault();
           if (!paper || saving) return;
-          save.mutate(
-            {
-              id: adding.id,
-              from: profile.id,
-              words: (now) => ({ name: [...[now.printer.trim(), paper].filter(Boolean).join(", ")].slice(0, 80).join(""), printer: now.printer, paper, notes: "", default: false }),
-            },
-            done,
-          );
+          save.mutate(async () => {
+            // The one it starts from as the server has it now.
+            const now = (await listProfiles()).profiles.find((p) => p.id === profile.id);
+            if (!now) throw new Error("That profile was deleted.");
+            const name = [now.printer.trim(), paper].filter(Boolean).join(", ");
+            return putProfile(adding.id, { name: [...name].slice(0, 80).join(""), printer: now.printer, paper, notes: "", default: false, settings: now.settings });
+          }, done);
         }}
       >
         <Field label="Paper or card stock">

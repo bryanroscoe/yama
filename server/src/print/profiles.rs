@@ -247,6 +247,29 @@ pub struct ProfilePatch {
     pub settings: Map<String, Value>,
 }
 
+impl ProfilePatch {
+    /// What a page changes: any of the profile's words, its default and its settings; the rest stays as it is.
+    fn from_json(body: &Value) -> AppResult<Self> {
+        let words = |key: &str| match body.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => v.as_str().map(|s| Some(s.to_string())).ok_or_else(|| bad(format!("{key}: text"))),
+        };
+        let default = match body.get("default") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(v.as_bool().ok_or_else(|| bad("default: true or false"))?),
+        };
+        let settings = match body.get("settings") {
+            None | Some(Value::Null) => Map::new(),
+            Some(v) => v.as_object().cloned().ok_or_else(|| bad("settings: the ones to change"))?,
+        };
+        let p = ProfilePatch { name: words("name")?, printer: words("printer")?, paper: words("paper")?, notes: words("notes")?, default, settings };
+        if p.name.is_none() && p.printer.is_none() && p.paper.is_none() && p.notes.is_none() && p.default.is_none() && p.settings.is_empty() {
+            return Err(bad("Nothing to change: give a name, printer, paper, notes, default or settings"));
+        }
+        Ok(p)
+    }
+}
+
 /// Read, merge and update an existing profile inside one `BEGIN IMMEDIATE` transaction so
 /// concurrent saves (such as `record_print_calibration`) are never overwritten by a stale read.
 pub async fn patch(pool: &SqlitePool, owner: &str, id: &str, p: &ProfilePatch) -> AppResult<Value> {
@@ -778,8 +801,7 @@ async fn put_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, P
 /// Changes the settings sent and nothing else, inside one transaction: the Calibrate page's numbers.
 async fn patch_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Json(body): Json<Value>) -> AppResult<Json<Value>> {
     st.limits.print_saves.check_user(&user)?;
-    let settings = body.get("settings").and_then(Value::as_object).filter(|o| !o.is_empty()).cloned().ok_or_else(|| bad("settings: the ones to change"))?;
-    let p = ProfilePatch { name: None, printer: None, paper: None, notes: None, default: None, settings };
+    let p = ProfilePatch::from_json(&body)?;
     Ok(Json(patch(&st.pool, &user.id, &id, &p).await?))
 }
 

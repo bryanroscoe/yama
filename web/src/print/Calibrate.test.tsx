@@ -51,7 +51,7 @@ beforeEach(() => {
     const id = path.split("/")[4]!;
     const old = profiles.find((p) => p.id === id);
     const log = path.endsWith("/cuts") ? "cut_log" : path.endsWith("/calibration") ? "calibration_log" : null;
-    const patched = init.method === "PATCH" ? { ...old!, settings: { ...(old!.settings as object), ...(init.json!.settings as object) } } : null;
+    const patched = init.method === "PATCH" ? { ...old!, ...init.json, settings: { ...(old!.settings as object), ...(init.json!.settings as object) } } : null;
     const saved = (patched ? patched : log ? { ...old!, [log]: [...((old![log] as unknown[]) ?? []), init.json!.record] } : { ...at, ...old, ...init.json, id }) as Row;
     profiles = old ? profiles.map((p) => (p.id === id ? saved : p)) : [...profiles, saved];
     if (lost) throw new Error("No connection");
@@ -164,7 +164,7 @@ describe("calibrating without a project", () => {
     const paper = [...host.querySelectorAll("label")].find((l) => l.textContent === "Paper or card stock")!.querySelector("input")!;
     await type(paper, "Koala matte");
     await press("Save profile");
-    expect(writes).toEqual([{ path: "/api/print/profiles/matte001", method: "PUT", json: { name: "Matte", printer: "ET-8550", paper: "Koala matte", notes: "Rear slot", default: true, settings: SCM } }]);
+    expect(writes).toEqual([{ path: "/api/print/profiles/matte001", method: "PATCH", json: { paper: "Koala matte" } }]);
   });
 
   it("changes only the words edited, on the profile as the server has it now", async () => {
@@ -174,7 +174,12 @@ describe("calibrating without a project", () => {
     profiles = [{ ...matte, default: false, notes: "Front tray", settings: { ...SCM, backOffsetY: 0.5 } }, { ...glossy, default: true }];
     await type([...host.querySelectorAll("label")].find((l) => l.textContent === "Paper or card stock")!.querySelector("input")!, "Koala matte");
     await press("Save profile");
-    expect(writes[0]!.json).toMatchObject({ paper: "Koala matte", default: false, notes: "Front tray", settings: { backOffsetY: 0.5 } });
+    expect(writes[0]!.json).toEqual({ paper: "Koala matte" });
+    expect(number("Backs down").value).toBe("0.5");
+    await press("Edit details");
+    await press("Save profile");
+    expect(writes).toHaveLength(1);
+    expect(host.querySelector("select")).not.toBeNull();
   });
 
   it("keeps what's typed for one paper while another is added or shown", async () => {
