@@ -980,6 +980,10 @@
               "done"
             ],
             "type": "string"
+          },
+          "use_current_numbers": {
+            "description": "Optional: true to print with its profile's printer, paper and cutter numbers as they are, now and after each change, not its own copy.",
+            "type": "boolean"
           }
         },
         "required": [

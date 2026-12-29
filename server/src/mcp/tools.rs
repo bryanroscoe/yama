@@ -438,6 +438,7 @@ pub(super) const TOOLS: &[Tool] = &[
                 "project":{"type":"string","maxLength":200,"description":"The project's id or name."},
                 "status":{"type":"string","enum":["in_progress","done"]},
                 "name":{"type":"string","maxLength":200,"description":"Optional: a new name."},
+                "use_current_numbers":{"type":"boolean","description":"Optional: true to print with its profile's printer, paper and cutter numbers as they are, now and after each change, not its own copy."},
                 "print":{"type":"string","maxLength":64,"description":"Optional: which print the cut or note is on, by its print log entry id (get_print_projects lists them). Default: the project's newest print."},
                 "cut":{"type":"object","description":"Optional: a cut tried on that print, as Silhouette Studio's Send panel had it.","properties":{
                     "result":{"type":"string","enum":["through","partly","not_through"],"description":"Whether it cut through: every card, only in places, or not at all."},

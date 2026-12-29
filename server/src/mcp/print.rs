@@ -247,6 +247,9 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
         }
     }
     out.push_str(".\n");
+    if let Some(words) = live_words(pool, owner, s).await? {
+        let _ = writeln!(out, "{words}");
+    }
     let mut tiers = [0usize; 5];
     let mut missing: Vec<String> = Vec::new();
     let mut low: Vec<String> = Vec::new();
@@ -376,6 +379,13 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
     } else {
         let _ = write!(out, "Printed (newest first):\n{log}");
     }
+    for f in print::cut_files::out_of_date(pool, owner, Some(id)).await? {
+        let _ = writeln!(
+            out,
+            "Their cut file (.{}) of {} was made with Cut offset {}, which is out of date: the cutter's is now {} on the {}. They download it again before cutting.",
+            f["format"].as_str().unwrap_or(""), f["made_at"].as_str().unwrap_or(""), offset_words(&f["offset"]), offset_words(&f["now"]), mat_words(f["mat"].as_str().unwrap_or("sticky")),
+        );
+    }
     let batches = print::batch::list(pool, owner, id).await?;
     if batches.is_empty() {
         out.push_str("No finished batch recorded in their collection.\n");
@@ -386,6 +396,28 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
         }
     }
     Ok(out)
+}
+
+/// Whether a project uses its profile's printer, paper and cutter numbers as they are, or a copy, and what they are now.
+async fn live_words(pool: &SqlitePool, owner: &str, s: &Value) -> AppResult<Option<String>> {
+    let account = print::gear::read(pool, owner).await?;
+    let Some(p) = s["profileId"].as_str().and_then(|id| account.profiles.iter().find(|p| p.id == id)) else { return Ok(None) };
+    let copies: Vec<_> = print::gear::LIVE_KEYS.iter().filter(|(_, k)| s[*k] != true).map(|(g, _)| *g).collect();
+    if copies.is_empty() {
+        return Ok(Some(format!("Its measured numbers are profile \"{}\"'s, as they are now.", p.name)));
+    }
+    let now: Vec<String> = copies.iter().filter_map(|g| {
+        let (v, state) = account.current(p, *g, s);
+        let differs = g.keys().iter().any(|k| s.get(*k).filter(|x| !x.is_null()).is_some_and(|x| x != &v[*k] && x.as_f64().zip(v[*k].as_f64()).is_none_or(|(a, b)| (a - b).abs() > 1e-9)));
+        differs.then(|| match (g, state) {
+            (_, "unset") => format!("{} not measured", g.words()),
+            (print::gear::Group::Backs, _) => format!("backs {}", fit_words(&v)),
+            (print::gear::Group::CutOffset, _) => format!("Cut offset {}", offset_words(&v)),
+            _ => g.words().to_string(),
+        })
+    }).collect();
+    let differ = if now.is_empty() { "the same as they are now".into() } else { format!("and profile \"{}\" now has {}", p.name, now.join("; ")) };
+    Ok(Some(format!("It keeps its own copy of the {}, {differ} (update_print_project's use_current_numbers to follow the profile).", copies.iter().map(|g| g.words()).collect::<Vec<_>>().join(", "))))
 }
 
 /// How a project's common card back is described: its picture, or whether card-specific backs still print.
@@ -1312,8 +1344,9 @@ pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     let print_note = arg::opt_text(args, "print_note", 1000)?;
     let print_outcome = arg::opt_text(args, "print_outcome", 20)?;
     let cut = args.get("cut").filter(|c| !c.is_null());
-    if status.is_none() && name.is_none() && print_note.is_none() && print_outcome.is_none() && cut.is_none() {
-        return Err(AppError::bad("Give status (in_progress or done), name, or for one of its prints a cut, print_note or print_outcome."));
+    let current = args["use_current_numbers"] == true;
+    if status.is_none() && name.is_none() && print_note.is_none() && print_outcome.is_none() && cut.is_none() && !current {
+        return Err(AppError::bad("Give status (in_progress or done), name, use_current_numbers, or for one of its prints a cut, print_note or print_outcome."));
     }
     // Checked before anything is written, so a bad status doesn't leave a rename half done.
     if let Some(s) = status
@@ -1369,6 +1402,10 @@ pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     };
     st.limits.print_saves.check_user(user)?;
     let mut said = Vec::new();
+    if current {
+        let changed = print::use_current_numbers(pool, &user.id, &id).await?;
+        said.push(if changed { "it now uses its profile's printer, paper and cutter numbers as they are" } else { "it already used its profile's numbers as they are" }.to_string());
+    }
     if let Some(n) = name {
         // A rename is a change to the project: an open page with older changes is asked which to keep.
         sqlx::query("UPDATE print_projects SET name = ?, version = version + 1, updated_at = ? WHERE id = ? AND owner_id = ?").bind(n).bind(crate::util::now()).bind(&id).bind(&user.id).execute(pool).await?;

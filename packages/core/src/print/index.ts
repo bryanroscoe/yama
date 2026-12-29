@@ -2,6 +2,7 @@
 // layout, its PDF and the lists it reads and writes. Imported as "@yama/core/print".
 
 export * from "./types";
+export * from "./gear";
 export * from "./layout";
 export * from "./pdf";
 export * from "./sheet";

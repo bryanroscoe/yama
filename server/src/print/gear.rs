@@ -75,6 +75,15 @@ impl Group {
         }
     }
 
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Backs => "back alignment",
+            Self::Colour => "colour",
+            Self::CutOffset => "Cut offset",
+            Self::CutSettings => "cutter settings",
+        }
+    }
+
     pub fn from_name(name: &str) -> Option<Self> {
         GROUPS.into_iter().find(|g| g.name() == name)
     }
@@ -89,6 +98,10 @@ impl Group {
         }
     }
 }
+
+/// Says a project uses a group's numbers as they are now rather than a copy of its own (types.ts
+/// `LIVE_KEYS`). They are a project's settings, never a profile's.
+pub const LIVE_KEYS: [(Group, &str); 4] = [(Group::Backs, "liveBacks"), (Group::Colour, "liveColour"), (Group::CutOffset, "liveCutOffset"), (Group::CutSettings, "liveCutSettings")];
 
 /// What a setting is when nobody set it (types.ts `DEFAULT_SETTINGS`).
 fn unset(key: &str) -> Value {
@@ -114,6 +127,11 @@ fn same_numbers(group: Group, a: &Value, b: &Value) -> bool {
 /// A group's settings, whole: what isn't there is as nobody set it.
 fn pick(group: Group, settings: &Value) -> Value {
     Value::Object(group.keys().iter().map(|k| (k.to_string(), settings.get(*k).filter(|v| !v.is_null()).cloned().unwrap_or_else(|| unset(k)))).collect())
+}
+
+/// Whether two Cut offsets are one.
+pub fn same_offset(a: &Value, b: &Value) -> bool {
+    same_numbers(Group::CutOffset, a, b)
 }
 
 fn is_unset(group: Group, numbers: &Value) -> bool {
@@ -622,6 +640,12 @@ impl Account {
         self.numbers.iter().find(|n| n.is(t)).map(Number::json)
     }
 
+    /// A cutter's Cut offset for a mat, if it has one.
+    pub fn cut_offset(&self, cutter: &str, mat: &str) -> Option<Value> {
+        let cutter = self.item("cutter", cutter)?.id.clone();
+        self.number(&Target { what: Group::CutOffset.name().into(), ids: Ids { cutter, ..Ids::default() }, key: mat.into() })
+    }
+
     fn set_number(&mut self, t: &Target, value: Option<&Value>) {
         let had = self.number(t);
         if had.as_ref() == value {
@@ -670,6 +694,34 @@ impl Account {
             }
         }
         out
+    }
+
+    /// The numbers a group's settings have now for a project on this profile, and how (`states`).
+    /// They follow the project's own mat and turn, which needn't be the profile's (core `currentNumbers`).
+    pub fn current(&self, p: &ProfileRow, group: Group, settings: &Value) -> (Value, &'static str) {
+        let stored = parse(&p.settings);
+        let state = self.states(p).into_iter().find(|(g, _)| *g == group).map_or("unset", |(_, s)| s);
+        let (here, there) = (target(group, &p.ids(), settings), target(group, &p.ids(), &stored));
+        match (state, here) {
+            ("free", _) | (_, None) => (pick(group, &stored), "free"),
+            ("ask" | "own", here) if here == there => (pick(group, &stored), state),
+            (_, Some(t)) => match self.number(&t) {
+                Some(v) => (v, "gear"),
+                None => (pick(group, &Value::Null), "unset"),
+            },
+        }
+    }
+
+    /// Puts the numbers a project follows into its settings, as they are now. One whose profile is
+    /// gone keeps the copy it was last saved with.
+    pub fn bring_up_to_date(&self, settings: &mut Map<String, Value>) {
+        let Some(p) = settings.get("profileId").and_then(Value::as_str).and_then(|id| self.profiles.iter().find(|p| p.id == id)) else { return };
+        for (group, key) in LIVE_KEYS {
+            if settings.get(key) == Some(&json!(true)) {
+                let (v, _) = self.current(p, group, &Value::Object(settings.clone()));
+                put_numbers(group, settings, &v);
+            }
+        }
     }
 
     /// Writes the numbers each profile uses, and its gear's names, into the profile.
@@ -777,7 +829,7 @@ impl Account {
 
     /// Makes or replaces a profile's words, layout and gear, and says where its numbers go.
     pub fn put_profile(&mut self, id: &str, p: &super::profiles::Profile) -> AppResult<()> {
-        self.write_profile(id, p, if p.gear.is_some() { Sent::Named } else { Sent::Whole })
+        self.write_profile(id, p, if p.gear.is_some() && !p.keep_numbers { Sent::Named } else { Sent::Whole })
     }
 
     fn write_profile(&mut self, id: &str, p: &super::profiles::Profile, sent: Sent<'_>) -> AppResult<()> {
@@ -808,6 +860,9 @@ impl Account {
         let mut settings = p.settings.as_object().cloned().unwrap_or_default();
         // A profile is the settings, never a pointer to a profile (a project's settings name theirs).
         settings.remove("profileId");
+        for (_, k) in LIVE_KEYS {
+            settings.remove(k);
+        }
         if p.default {
             for x in &mut self.profiles {
                 x.is_default = false;
@@ -1290,6 +1345,12 @@ impl Account {
             // What to choose in the computer's print dialog.
             "preset": self.presets.iter().find(|x| x.chosen && x.printer_id == p.printer_id && x.paper_id == p.paper_id).map(preset_json),
             "numbers": Value::Object(self.states(p).into_iter().map(|(g, s)| (g.name().to_string(), json!(s))).collect()),
+            // Its gear's numbers for every mat and turn, for a project set up another way than the profile.
+            "gear_numbers": Value::Object(GROUPS.into_iter().map(|g| {
+                let of = target(g, &p.ids(), &Value::Null);
+                let all: Map<String, Value> = self.numbers.iter().filter(|n| of.as_ref().is_some_and(|t| n.what == t.what && n.printer_id == t.ids.printer && n.paper_id == t.ids.paper && n.cutter_id == t.ids.cutter)).map(|n| (n.key.clone(), n.json())).collect();
+                (g.name().to_string(), Value::Object(all))
+            }).collect()),
         })
     }
 

@@ -49,6 +49,10 @@ pub async fn default_settings(pool: &SqlitePool, owner: &str) -> AppResult<Optio
         let mut settings = gear.settings(p);
         if p.id.len() <= 32 {
             settings.insert("profileId".into(), json!(p.id));
+            // A project made from it uses its numbers as they are when it's printed.
+            for (_, k) in gear::LIVE_KEYS {
+                settings.insert(k.into(), json!(true));
+            }
         }
         Value::Object(settings)
     }))
@@ -67,6 +71,8 @@ pub struct Profile {
     pub gear: Option<Ids>,
     /// The cutter, by id, when the others come as words (the MCP); None leaves it as it is.
     pub cutter_id: Option<String>,
+    /// With `gear`: the settings' own numbers count, as measured with it; without this they are the gear's.
+    pub keep_numbers: bool,
 }
 
 fn words(v: Option<&Value>, max: usize) -> String {
@@ -89,6 +95,7 @@ impl Profile {
                 Ids { printer: id("printer_id"), paper: id("paper_id"), cutter: id("cutter_id") }
             }),
             cutter_id: None,
+            keep_numbers: v["keep_numbers"] == true,
         })
     }
 }
@@ -247,7 +254,7 @@ pub async fn set_defaults(pool: &SqlitePool, owner: &str, settings: Option<Value
     let current: Option<(String, String, String, String, String)> =
         sqlx::query_as("SELECT id, name, printer, paper, notes FROM print_profiles WHERE owner_id = ? AND is_default = 1").bind(owner).fetch_optional(pool).await?;
     let (id, name, printer, paper, notes) = current.unwrap_or_else(|| (uuid::Uuid::new_v4().simple().to_string(), "My defaults".into(), String::new(), String::new(), String::new()));
-    let saved = put(pool, owner, &id, &Profile { name, settings, printer, paper, notes, default: true, gear: None, cutter_id: None }).await?;
+    let saved = put(pool, owner, &id, &Profile { name, settings, printer, paper, notes, default: true, gear: None, cutter_id: None, keep_numbers: false }).await?;
     Ok(Some(saved["settings"].clone()))
 }
 
