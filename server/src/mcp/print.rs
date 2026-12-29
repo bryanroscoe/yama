@@ -1909,19 +1909,26 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
             profile_words(&saved, false).trim_start_matches("- ")
         ));
     }
-    let mut cutter = cutter_arg;
+    let mut cutter = cutter_arg.clone();
     let (mut printer, mut settings) = if let Some(src_wanted) = copy_from {
         let all = print::profiles::list(pool, &user.id).await?;
         let src_id = profile_id(pool, &user.id, Some(src_wanted)).await?;
         let src = all.iter().find(|p| p["id"].as_str() == Some(&src_id)).ok_or(AppError::NotFound("print profile"))?;
         cutter = cutter.or_else(|| src["cutter_id"].as_str().map(String::from));
         let mut settings = src["settings"].as_object().cloned().unwrap_or_default();
-        // Another paper or printer: that one's alignment and colour were never measured on it.
+        // Numbers measured on other equipment, another mat or with the sheet turned another way say
+        // nothing about the copy's: it uses what is known there, or shows them as not measured.
         let other = |arg: &Option<String>, key: &str| arg.as_deref().is_some_and(|a| a != src[key].as_str().unwrap_or(""));
+        let turned = |key: &str, unset: Value| patch_settings.get(key).is_some_and(|v| *v != *src["settings"].get(key).unwrap_or(&unset));
+        let (printer, paper, cutter) = (other(&printer_arg, "printer"), other(&paper_arg, "paper"), other(&cutter_arg, "cutter_id"));
         for group in print::gear::GROUPS {
-            let from_paper = other(&paper_arg, "paper") && group != print::gear::Group::CutOffset;
-            let from_printer = other(&printer_arg, "printer") && matches!(group, print::gear::Group::Backs | print::gear::Group::Colour);
-            if from_paper || from_printer {
+            let elsewhere = match group {
+                print::gear::Group::Backs => printer || paper || turned("flip", json!("long")) || turned("landscape", json!(false)),
+                print::gear::Group::Colour => printer || paper,
+                print::gear::Group::CutOffset => cutter || turned("cutMat", json!("sticky")),
+                print::gear::Group::CutSettings => cutter || paper,
+            };
+            if elsewhere {
                 settings.retain(|k, _| !group.keys().contains(&k.as_str()));
             }
         }
@@ -3053,6 +3060,48 @@ mod tests {
         assert!(err && !msg.contains("SECRET"), "{msg}");
         let (err, msg) = call(&app, &b_key, "save_print_profile", json!({"copy_from": "prof-base-01", "name": "Cloned"})).await;
         assert!(err && !msg.contains("SECRET"), "{msg}");
+    }
+
+    #[tokio::test]
+    async fn a_copied_profile_brings_no_numbers_measured_elsewhere() {
+        let (app, pool) = app().await;
+        let (owner, session) = power_user(&pool, "clone-mcp@example.com").await;
+        let key = super::super::tests::key(&app, &session, Some("mcp")).await;
+        for kind in ["Old cutter", "New cutter"] {
+            let (err, said) = call(&app, &key, "save_print_gear", json!({"kind": "cutter", "name": kind})).await;
+            assert!(!err, "{said}");
+        }
+        let mut base = crate::print::profiles::Profile::from_json(&json!({
+            "name": "Matte", "printer": "Photo printer", "paper": "Matte",
+            "settings": {"registration": "scm", "cutMat": "sticky", "cutShiftX": 0.4, "cutShiftY": -0.6, "cutDepth": 5, "backOffsetX": 0.2, "backOffsetY": -0.3, "brightness": 12}
+        }))
+        .unwrap();
+        let (cutter,): (String,) = sqlx::query_as("SELECT id FROM print_gear WHERE owner_id = ? AND name = 'Old cutter'").bind(&owner).fetch_one(&pool).await.unwrap();
+        base.cutter_id = Some(cutter);
+        crate::print::profiles::put(&pool, &owner, "prof-clone-1", &base).await.unwrap();
+
+        // What else is asked for, and the copy's Cut offset down, blade depth, backs right and brightness.
+        for (name, more, want) in [
+            ("The same", json!({"paper": "Matte"}), (-0.6, 5.0, 0.2, 12.0)),
+            ("Another cutter", json!({"paper": "Matte", "cutter": "New cutter"}), (0.0, 0.0, 0.2, 12.0)),
+            ("Another mat", json!({"paper": "Matte", "cut_mat": "electrostatic"}), (0.0, 5.0, 0.2, 12.0)),
+            ("Turned another way", json!({"paper": "Matte", "flip": "hand"}), (-0.6, 5.0, 0.0, 12.0)),
+            ("Another paper", json!({"paper": "Glossy"}), (-0.6, 0.0, 0.0, 0.0)),
+            ("Another printer", json!({"paper": "Matte", "printer": "Office printer"}), (-0.6, 5.0, 0.0, 0.0)),
+            ("Measured there", json!({"paper": "Matte", "cutter": "New cutter", "cut_shift": {"cutShiftY": 0.1}}), (0.1, 0.0, 0.2, 12.0)),
+        ] {
+            let mut args = json!({"copy_from": "prof-clone-1", "name": name});
+            args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let (err, said) = call(&app, &key, "save_print_profile", args).await;
+            assert!(!err, "{name}: {said}");
+            let all = crate::print::profiles::list(&pool, &owner).await.unwrap();
+            let s = &all.iter().find(|p| p["name"] == json!(name)).unwrap()["settings"];
+            let n = |k: &str| s[k].as_f64().unwrap_or(0.0);
+            assert_eq!((n("cutShiftY"), n("cutDepth"), n("backOffsetX"), n("brightness")), want, "{name}: {s}");
+            // The one it was copied from, and its gear's numbers, stay as they were.
+            let from = &all.iter().find(|p| p["id"] == json!("prof-clone-1")).unwrap()["settings"];
+            assert_eq!((from["cutShiftY"].as_f64(), from["backOffsetX"].as_f64()), (Some(-0.6), Some(0.2)), "{name}");
+        }
     }
 
     #[tokio::test]
