@@ -119,6 +119,7 @@ export function PrintProjects() {
             {/* Phones only: a laptop lists them beside Projects (nav.tsx). */}
             <ButtonLink to="/print/custom" variant="outline" className="pp-phone-link">Custom cards</ButtonLink>
             <ButtonLink to="/print/calibrate" variant="outline" className="pp-phone-link">Calibrate</ButtonLink>
+            <ButtonLink to="/print/gear" variant="outline" className="pp-phone-link">Equipment</ButtonLink>
             <ButtonLink to="/print/log" variant="outline" className="pp-phone-link">Print log</ButtonLink>
             <Button variant="primary" disabled={make.isPending} onClick={() => make.mutate()}>
               New project

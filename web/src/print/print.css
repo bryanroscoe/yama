@@ -742,6 +742,97 @@ button.pp-zoom-button.quiet.is-small {
   }
 }
 
+.pp-cal-numbers h3,
+.pp-cal-studio h3,
+.pp-preset h3,
+.pp-gear-section h3 {
+  margin: 0;
+  font-size: var(--t-base);
+}
+
+.pp-cal-studio,
+.pp-studio,
+.pp-gear-field,
+.pp-own-numbers {
+  display: grid;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+.pp-own-numbers p,
+.pp-own-numbers ul,
+.pp-studio ul,
+.pp-question p,
+.pp-question ul {
+  margin: 0;
+}
+
+.pp-own-numbers ul {
+  padding-left: 1.2em;
+}
+
+/* Rows of words with one action at the end: a number's choices, a cutter's calibrations. */
+.pp-studio ul,
+.pp-question ul {
+  display: grid;
+  gap: var(--s-1);
+  padding: 0;
+  list-style: none;
+}
+
+.pp-studio li,
+.pp-question li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+
+.pp-studio li > span,
+.pp-question li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A number to choose, or files to make again: something to settle, above the page's work. */
+.pp-question,
+.pp-preset {
+  display: grid;
+  gap: var(--s-2);
+  min-width: 0;
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+}
+
+/* Printers, papers and cutters. */
+.pp-gear {
+  max-width: 820px;
+}
+
+.pp-gear > .pp-question {
+  margin-top: var(--s-3);
+}
+
+.pp-gear-section {
+  display: grid;
+  gap: var(--s-2);
+  margin-top: var(--s-5);
+}
+
+.pp-gear-section h2 {
+  margin: 0;
+  font-size: var(--t-18);
+}
+
+.pp-gear-section h4 {
+  margin: 0;
+}
+
+.pp-preset-facts > div {
+  grid-template-columns: 132px minmax(0, 1fr);
+}
+
 .pp-gauge-result {
   display: grid;
   gap: var(--s-1);

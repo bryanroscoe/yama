@@ -727,6 +727,8 @@ const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).pad
 export interface ProfileWords {
   profile?: string | null;
   changedFrom?: string | null;
+  /** The printer, paper and cutter of the profile the settings name (sheetMade.ts `gearOf`). */
+  gear?: string;
 }
 
 /** What each sheet's settings line says about where it came from. */
@@ -740,7 +742,7 @@ export const sheetAbout = (now: Date, profile?: ProfileWords): SheetAbout => ({
 export function calibrationPdf(s: PrintSettings, profile?: ProfileWords): Blob {
   // This browser's day, as every other sheet's label (it was UTC: the next day after 6 pm in Texas).
   const now = new Date();
-  rememberSheet(s);
+  rememberSheet(s, profile?.gear);
   return new Blob(writePdf(calibrationPages(s, localDay(now), sheetAbout(now, profile)), new Map(), { title: "Calibration sheet", duplex: duplexEdge(s) }) as BlobPart[], { type: "application/pdf" });
 }
 

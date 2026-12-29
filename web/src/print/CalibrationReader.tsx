@@ -29,11 +29,12 @@ import {
   type CalibrationRecord,
   type PrintSettings,
   type SheetFeed,
+  type SheetNote,
   type SheetTurn,
 } from "@yama/core/print";
 import { useRef, useState } from "react";
 import { ActionBar, Button, CheckRow, Details, Field, StatusPill } from "../components/ui";
-import { canLocalMacPreview, openPdf, saveFile } from "../download";
+import { canLocalMacPreview, openPdf, openPendingPdfTab, saveFile } from "../download";
 import { calibrationPdf, cutFileName, cutTemplateDxfFile, cutTemplateStudio3File, studio3FileName, type ProfileWords } from "./render";
 import { Fold } from "./Fold";
 import { rememberCutFile } from "./sheetMade";
@@ -56,7 +57,7 @@ const WORKING = "Every scale reads about 0: the corrections work. Any change bel
 const WORKS = { spread: CALIBRATION_MISFIT, turn: 0.05, shift: 0.15 };
 
 /** The calibration sheet itself: its PDF, its cut file, and whether its backs print corrected. */
-export function CalibrationSheet({ settings: s, onToggle, profile, primary = false, busy = false }: { settings: PrintSettings; onToggle: (corrected: boolean) => void; profile?: ProfileWords; /** The page's main button. */ primary?: boolean; /** The numbers are being saved: no sheet or cut file is made from them yet. */ busy?: boolean }) {
+export function CalibrationSheet({ settings: s, onToggle, profile, now, primary = false, busy = false }: { settings: PrintSettings; /** The settings with their numbers as they are at this moment, for a project that follows its profile. */ now?: (s: PrintSettings) => Promise<PrintSettings>; onToggle: (corrected: boolean) => void; profile?: ProfileWords; /** The page's main button. */ primary?: boolean; /** The numbers are being saved: no sheet or cut file is made from them yet. */ busy?: boolean }) {
   const g = grid(calibrationSheetSettings(s));
   const scales = calibrationScales(s, g);
   // The sheet has every card's place, so its cut file does too: the project's own cuts only the places its cards fill.
@@ -64,13 +65,24 @@ export function CalibrationSheet({ settings: s, onToggle, profile, primary = fal
   const { pageW, pageH, trims } = sheetTrims(s, cutSlots);
   const studio = !studio3Problem(s) && !cutBorderProblem(pageW, pageH, cutTrims(trims, s), s);
   const corrected = s.calibrationCorrected;
+  const make = async (what: "sheet" | "open" | "cut") => {
+    const tab = what === "open" && now ? openPendingPdfTab("Building Calibration sheet.pdf…") : null;
+    const x = now ? await now(s) : s;
+    if (what === "cut") {
+      rememberCutFile(x, profile?.gear);
+      return studio
+        ? saveFile(cutTemplateStudio3File(x, undefined, cutSlots), studio3FileName("Calibration sheet", x))
+        : saveFile(cutTemplateDxfFile(x, undefined, cutSlots), cutFileName("Calibration sheet", x, "dxf"));
+    }
+    return what === "open" ? openPdf(calibrationPdf(x, profile), "Calibration sheet.pdf", tab) : saveFile(calibrationPdf(x, profile), "Calibration sheet.pdf");
+  };
   return (
     <>
       <ActionBar>
-        <Button size="small" variant={primary ? "primary" : undefined} disabled={busy || !!g.backProblem || !scales.length} onClick={() => void saveFile(calibrationPdf(s, profile), "Calibration sheet.pdf")}>
+        <Button size="small" variant={primary ? "primary" : undefined} disabled={busy || !!g.backProblem || !scales.length} onClick={() => void make("sheet")}>
           Calibration sheet (PDF)
         </Button>
-        <Button size="small" variant="outline" disabled={busy || !!g.backProblem || !scales.length} onClick={() => void openPdf(calibrationPdf(s, profile), "Calibration sheet.pdf")}>
+        <Button size="small" variant="outline" disabled={busy || !!g.backProblem || !scales.length} onClick={() => void make("open")}>
           {canLocalMacPreview() ? "Open in Preview" : "Open"}
         </Button>
         {s.registration !== "none" && (
@@ -78,12 +90,7 @@ export function CalibrationSheet({ settings: s, onToggle, profile, primary = fal
             size="small"
             variant="outline"
             disabled={busy || !!g.backProblem || !trims.length}
-            onClick={() => {
-              rememberCutFile(s);
-              void (studio
-                ? saveFile(cutTemplateStudio3File(s, undefined, cutSlots), studio3FileName("Calibration sheet", s))
-                : saveFile(cutTemplateDxfFile(s, undefined, cutSlots), cutFileName("Calibration sheet", s, "dxf")));
-            }}
+            onClick={() => void make("cut")}
           >
             Its cut file ({studio ? ".studio3" : "DXF"})
           </Button>
@@ -104,6 +111,32 @@ export function CalibrationSheet({ settings: s, onToggle, profile, primary = fal
   );
 }
 
+/** A log as a reader shows it. */
+export interface ReaderLog<R> {
+  id?: string;
+  /** The profile it's reached through. */
+  profile: string;
+  /** Whose sheets they are, when a printer and paper or a cutter keeps them: "ET-8550 with Matte 250g". */
+  of?: string;
+  paper?: string;
+  records: R[];
+  /** Why a sheet isn't counted, by its id. */
+  notes?: Record<string, SheetNote>;
+}
+/** The log, named: its gear's, or else the profile's own. */
+export const logName = (log: Pick<ReaderLog<unknown>, "profile" | "of">) => log.of ?? `"${log.profile}"`;
+
+/** Under a logged sheet: its paper, and why it isn't counted. */
+export function SheetWords({ paper, note }: { paper?: string; note?: SheetNote }) {
+  return (
+    <>
+      {(paper || note?.profilePaper) && <div className="small dim">{paper || `${note!.profilePaper} (the profile's paper)`}</div>}
+      {note?.copy && <div className="small">Same sheet as another here: counted once</div>}
+      {note?.beforeStudio && <div className="small">From before the cutter was calibrated in Studio</div>}
+    </>
+  );
+}
+
 export function CalibrationReader({
   settings: s,
   onToggle,
@@ -116,13 +149,15 @@ export function CalibrationReader({
   onRemove,
   newId = () => crypto.randomUUID().replace(/-/g, ""),
   profile,
+  now,
   ownPage = false,
 }: {
   settings: PrintSettings;
   onToggle: (corrected: boolean) => void;
-  onApply: (next: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">) => void;
+  /** Uses these numbers; `paper` is another paper than the profile's, when the sheet was on one: they are that paper's. */
+  onApply: (next: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">, paper?: string) => void;
   /** The calibration log of the profile this project uses; null when it uses none, so there's nowhere to keep one. */
-  log?: { id?: string; profile: string; paper?: string; records: CalibrationRecord[] } | null;
+  log?: ReaderLog<CalibrationRecord> | null;
   /** The profile's log hasn't loaded (still loading, or failed): a sheet waits for it rather than going unlogged. */
   logPending?: boolean;
   /** A change to the log is being saved: the average waits for it, so it is never taken from the old log. */
@@ -136,6 +171,7 @@ export function CalibrationReader({
   newId?: () => string;
   /** The profile the sheet's settings line names (profileWords). */
   profile?: ProfileWords;
+  now?: (s: PrintSettings) => Promise<PrintSettings>;
   /** On the Calibrate page: the sheet is made in a step of its own, and the boxes are the page rather than a fold. */
   ownPage?: boolean;
 }) {
@@ -187,6 +223,9 @@ export function CalibrationReader({
   const latest = useRef(target);
   latest.current = target;
   const [moved, setMoved] = useState(false);
+  // The printer's log for another paper, when this sheet was on one: its numbers go there too.
+  const other = log?.of && log.paper && activePaper.trim() && activePaper.trim().toLowerCase() !== log.paper.trim().toLowerCase() ? activePaper.trim() : undefined;
+  const [went, setWent] = useState<{ paper: string; set: boolean } | null>(null);
   /**
    * Keeps this sheet in the profile's log, then uses its numbers if asked and clears the boxes for
    * the next one. If saving fails, nothing changes, so the readings stay to try again.
@@ -196,6 +235,7 @@ export function CalibrationReader({
     // A sheet read this far off was misread: its numbers still apply (held at the limits), but it stays out of the log.
     setUnlogged(!!record && !!log && !calibrationRecordFits(record));
     setMoved(false);
+    setWent(null);
     if (record && log && onRecord && calibrationRecordFits(record)) {
       setSaving(true);
       try {
@@ -210,7 +250,8 @@ export function CalibrationReader({
         return;
       }
     }
-    if (next) onApply(next);
+    if (next) onApply(next, ...(other ? [other] : []));
+    if (other) setWent({ paper: other, set: !!next });
     setTyped({ layout, values: {} });
     setSheetId(newId());
   };
@@ -222,7 +263,7 @@ export function CalibrationReader({
     <div className="pp-gauges">
       {!ownPage && (
         <>
-          <CalibrationSheet settings={s} onToggle={onToggle} profile={profile} />
+          <CalibrationSheet settings={s} onToggle={onToggle} profile={profile} now={now} />
           <p className="small dim">
             Two low-ink pages. Test feed direction on plain paper first, then calibrate on the <b>same card stock</b> you print cards on (plain paper and heavy stock can feed in
             opposite vertical directions on rear-fed printers). Print page 1, then page 2 on its other side, and hold it against a window, bright lamp or phone flashlight with the
@@ -341,6 +382,11 @@ export function CalibrationReader({
                   <StatusPill tone="warn">Check</StatusPill> That's further than Turn the backs (±3°) or Backs right and down (±50 mm) go, so these are held at the limit: check the readings.
                 </p>
               )}
+              {other && (
+                <p className="small">
+                  This sheet was on {other}, not {log!.paper}: its numbers are for that paper, and {log!.paper} keeps its own.
+                </p>
+              )}
               <p className="small">
                 Turn the backs {s.backRotate}° → <strong>{fix.next.backRotate}°</strong>, Backs right {s.backOffsetX} → <strong>{fix.next.backOffsetX}</strong> mm, Backs down{" "}
                 {s.backOffsetY} → <strong>{fix.next.backOffsetY}</strong> mm.
@@ -360,11 +406,16 @@ export function CalibrationReader({
                 )}
               </ActionBar>
               {log ? (
-                <p className="small dim">Either way the sheet goes in the calibration log of "{log.profile}".</p>
+                <p className="small dim">Either way the sheet goes in the calibration log of {other ? other : logName(log)}.</p>
               ) : (
                 log === null && <p className="small dim">Save these settings as a profile to keep a calibration log.</p>
               )}
             </div>
+          )}
+          {went && (
+            <p className="small" role="status">
+              The sheet is in the log of {went.paper}{went.set ? ", and so are its numbers" : ""}.
+            </p>
           )}
           {moved && (
             <p className="small pp-layout-warn">
@@ -380,7 +431,7 @@ export function CalibrationReader({
       )}
       {log && records.length > 0 && (
         <Details label={`Calibration log (${records.length})`}>
-          <p className="small dim">The calibration log of "{log.profile}". Untick a sheet that was misfed or misread to leave it out of the average. Sheets fed another way than {feedText({ flip: s.flip, landscape: s.landscape }).toLowerCase()} are left out.</p>
+          <p className="small dim">The calibration log of {logName(log)}. Untick a sheet that was misfed or misread to leave it out of the average. Sheets fed another way than {feedText({ flip: s.flip, landscape: s.landscape }).toLowerCase()} are left out.</p>
           <div className="pp-cal-log">
             <table className="plain">
               <thead>
@@ -394,13 +445,13 @@ export function CalibrationReader({
                 </tr>
               </thead>
               <tbody>
-                {records.map((r, i) => (
+                {records.map((r, i) => ({ r, i, note: r.id ? log.notes?.[r.id] : undefined })).map(({ r, i, note }) => (
                   <tr key={r.id ?? i} className={r.skip || !fedLike(r, s) ? "few" : undefined}>
                     <td>
                       <input
                         type="checkbox"
                         checked={!r.skip && fedLike(r, s)}
-                        disabled={!r.id || logBusy || !fedLike(r, s)}
+                        disabled={!r.id || logBusy || !fedLike(r, s) || !!note?.copy}
                         aria-label={`Use sheet ${i + 1} in the average`}
                         onChange={(e) => r.id && onSkip?.(r.id, !e.target.checked)}
                       />
@@ -408,7 +459,7 @@ export function CalibrationReader({
                     <td title={[r.paper, r.note].filter(Boolean).join(" — ") || undefined}>
                       {r.date}
                       <div className="small dim">{feedText(r.fed)}</div>
-                      {r.paper && <div className="small dim">{r.paper}</div>}
+                      <SheetWords paper={r.paper} note={note} />
                     </td>
                     <td>{r.printedWith.corrected ? fitText(r.printedWith) : "Raw"}</td>
                     <td>{fitText(r.says)}</td>

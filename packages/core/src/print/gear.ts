@@ -107,6 +107,12 @@ export const asProfile = (s: PrintSettings): PrintSettings => ({
   ...following(false),
 });
 
+/** The settings a profile's layout is, without anything measured or anything that is one project's: what "Update profile" sends. */
+export function layoutOf(s: PrintSettings): Partial<PrintSettings> {
+  const leave = new Set<string>([...NUMBER_GROUPS.flatMap((g): string[] => [...GROUP_KEYS[g], LIVE_KEYS[g]]), "sort", "skip", "profileId", "calibrationCorrected"]);
+  return Object.fromEntries(Object.entries(s).filter(([k]) => !leave.has(k)));
+}
+
 /** Whether two sets of settings lay cards out the same, whatever was measured for either. */
 export const sameLayout = (a: PrintSettings, b: PrintSettings) => JSON.stringify(cleanSettings(asProfile(layoutOnly(a)))) === JSON.stringify(cleanSettings(asProfile(layoutOnly(b))));
 

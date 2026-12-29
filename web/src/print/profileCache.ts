@@ -1,7 +1,7 @@
 // What every place that saves a print profile shares: one key, so two never save at once, and the
 // list kept as the server has it.
 import type { QueryClient } from "@tanstack/react-query";
-import { defaultsKey, profilesKey, type Profile } from "./api";
+import { defaultsKey, gearKey, profilesKey, type Profile } from "./api";
 import { newLineId } from "./fill";
 
 /** Shared mutation key so no two parts of the page send overlapping profile writes. */
@@ -16,6 +16,7 @@ export const keepProfile = (qc: QueryClient, saved: Profile) => {
   });
   void qc.invalidateQueries({ queryKey: profilesKey });
   void qc.invalidateQueries({ queryKey: defaultsKey });
+  void qc.invalidateQueries({ queryKey: gearKey });
 };
 
 /** A new profile's id: 32 letters and digits, so a project can name it in its settings (at most 32 characters a value). */

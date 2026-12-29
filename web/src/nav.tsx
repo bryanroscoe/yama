@@ -142,6 +142,7 @@ export const TABS: NavTab[] = [
       { to: "/print", label: "Projects", title: "Print proxies" },
       { to: "/print/custom", label: "Custom cards" },
       { to: "/print/calibrate", label: "Calibrate" },
+      { to: "/print/gear", label: "Equipment", title: "Printers, papers and cutters" },
       { to: "/print/log", label: "Print log" },
     ],
   },
