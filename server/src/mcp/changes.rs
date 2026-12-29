@@ -571,7 +571,7 @@ async fn apply_delete_deck(st: &AppState, user: &User, p: &Value) -> AppResult<V
 
 /// A live deck of `root`'s family with this label, if there is one: (id, name). The main deck's
 /// own label (the name of its own list) counts, so a "Bracket 3" main deck gets no "Bracket 3" child.
-async fn configuration_named(conn: &mut sqlx::SqliteConnection, owner: &str, root: &str, label: &str) -> AppResult<Option<(String, String)>> {
+pub(crate) async fn configuration_named(conn: &mut sqlx::SqliteConnection, owner: &str, root: &str, label: &str) -> AppResult<Option<(String, String)>> {
     Ok(sqlx::query_as(
         "SELECT id, name FROM decks WHERE owner_id = ?1 AND (parent_id = ?2 OR id = ?2) AND archived = 0 AND lower(trim(configuration)) = lower(?3) ORDER BY created_at LIMIT 1",
     )

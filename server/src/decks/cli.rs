@@ -1,12 +1,14 @@
 //! Deck commands for the server's command line (`main.rs`): `import-decks` and `deck archive` /
-//! `deck rename`. They fix up someone's decks from the server (Bryan's from saget), so they match
-//! deck names the way people type them (any case) and refuse a name that fits two decks.
+//! `deck rename` / `deck configure`. They fix up someone's decks from the server (Bryan's from
+//! saget), so they match deck names the way people type them (any case) and refuse a name that
+//! fits two decks.
 
-use super::{Board, DeckCard, create_deck_with_cards, find_by_name, insert_version, load_version_cards};
-use crate::deck_import::{read_list, save_prints};
+use super::{Board, ConfigurationStart, DeckCard, create_deck_with_cards, find_by_name, insert_version, load_version_cards};
+use crate::deck_import::{read_list, save_prints, save_prints_in};
 use anyhow::{Context, bail};
 use sqlx::SqlitePool;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write;
 
 /// The account for `email`, which must have signed in once.
 pub async fn owner_id(pool: &SqlitePool, email: &str) -> anyhow::Result<String> {
@@ -164,6 +166,114 @@ pub async fn rename(pool: &SqlitePool, owner_email: &str, deck: &str, to: &str) 
     Ok(format!("renamed {name} to {} ({id})", to.trim()))
 }
 
+/// `deck configure --owner EMAIL --deck NAME --name LABEL --list FILE [--dry-run]`: a new
+/// configuration of the deck's main deck, made as the deck page and the assistant make one
+/// (`create_configuration_in`), with the one list in `file` and the printings and proxy marks it
+/// names. A card whose line names neither keeps the printing the deck has for it. The deck itself
+/// doesn't change. Returns what it did, the cards in and out against the main deck included.
+///
+/// A list with an unknown card, or that isn't a legal 100, is refused, and so is a label the
+/// deck's lists already have, so running it twice makes one configuration. With `dry_run` it does
+/// all of it and rolls back, so whatever would refuse the real run refuses this one.
+pub async fn configure(pool: &SqlitePool, owner_email: &str, deck: &str, label: &str, file: &std::path::Path, dry_run: bool) -> anyhow::Result<String> {
+    let label = super::configuration_label(Some(label)).map_err(|e| anyhow::anyhow!("{e}"))?.context("the configuration needs a name (--name LABEL)")?;
+    let owner = owner_id(pool, owner_email).await?;
+    let (from, _) = deck_id(pool, &owner, deck).await?;
+
+    let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+    let file_name = file.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    let mut lists = read_list(pool, &text, Some(&file_name)).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+    if lists.len() > 1 {
+        bail!("{file_name} has {} lists; give a file with one", lists.len());
+    }
+    let Some(list) = lists.pop() else { bail!("no cards in {file_name}") };
+    if !list.unknown.is_empty() {
+        bail!("no card matches {}", list.unknown.join(", "));
+    }
+    if list.cards.is_empty() {
+        bail!("no cards in {file_name}");
+    }
+    let info = super::card_info(pool, &list.cards).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+    let v = super::validate(&list.cards, &info);
+    if !v.errors.is_empty() || !v.warnings.is_empty() {
+        bail!("{file_name} isn't a legal Commander deck: {}", [v.errors, v.warnings].concat().join("; "));
+    }
+
+    // Immediate, as the deck page's: the label check, the main deck's list and the new deck are one write.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let family: Option<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT p.id, p.name, v.cards FROM decks d JOIN decks p ON p.id = COALESCE(d.parent_id, d.id)
+           LEFT JOIN deck_versions v ON v.id = p.current_version_id
+          WHERE d.id = ? AND d.owner_id = ? AND d.archived = 0 AND p.archived = 0",
+    )
+    .bind(&from)
+    .bind(&owner)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((root, root_name, current)) = family else { bail!("no deck called {deck:?} any more") };
+    let old: Vec<DeckCard> = current.as_deref().map(serde_json::from_str).transpose()?.unwrap_or_default();
+    if let Some((id, name)) = crate::mcp::changes::configuration_named(&mut tx, &owner, &root, &label).await.map_err(|e| anyhow::anyhow!("{e}"))? {
+        bail!("{root_name} already has a list called {label:?}: {name} ({id})");
+    }
+    let note = format!("new configuration from {file_name}");
+    let new = super::create_configuration_in(&mut tx, &owner, &from, &label, ConfigurationStart::List(&list.cards), &note).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+    save_prints_in(&mut tx, &new, &list.prints).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+    let name: String = sqlx::query_scalar("SELECT name FROM decks WHERE id = ?").bind(&new).fetch_one(&mut *tx).await?;
+    if dry_run {
+        tx.rollback().await?;
+    } else {
+        tx.commit().await?;
+        crate::deck_checks::wake();
+    }
+
+    let (added, removed) = cards_changed(&old, &list.cards);
+    let mut out = format!("{} {name}, the {label:?} configuration of {root_name}: {} cards\n", if dry_run { "would make" } else { "made" }, v.total);
+    let (was, leads) = (commanders(&old), commanders(&list.cards));
+    let _ = writeln!(out, "  commander: {leads}{}", if was == leads || was.is_empty() { String::new() } else { format!(" (the main deck's: {was})") });
+    let _ = writeln!(out, "  {} in: {}", added.iter().map(|(_, n)| n).sum::<i64>(), named(&added));
+    let _ = writeln!(out, "  {} out: {}", removed.iter().map(|(_, n)| n).sum::<i64>(), named(&removed));
+    let _ = writeln!(out, "  printings from the file: {}, {} of them proxies", list.prints.len(), list.prints.iter().filter(|p| p.proxy).count());
+    let missing: Vec<String> = list.copies.iter().filter(|c| c.print_missing).filter_map(|c| Some(format!("{} ({})", c.name, c.printing()?))).collect();
+    if !missing.is_empty() {
+        let _ = writeln!(out, "  Yama has no such printing, so it isn't kept: {}", missing.join(", "));
+    }
+    for p in &v.prerelease {
+        let _ = writeln!(out, "  prerelease: {p}");
+    }
+    out.push_str(&if dry_run { "dry run: nothing was written".to_string() } else { format!("its id is {new}") });
+    Ok(out)
+}
+
+/// The commanders' names, A to Z.
+fn commanders(cards: &[DeckCard]) -> String {
+    let mut names: Vec<&str> = cards.iter().filter(|c| c.board == Board::Commander).map(|c| c.name.as_str()).collect();
+    names.sort_unstable();
+    names.join(" and ")
+}
+
+/// Which cards go in and out between two decks, each with its copies, A to Z. Only the 100 count:
+/// not the sideboard, and not a card moving between the commander and the main deck.
+fn cards_changed(old: &[DeckCard], new: &[DeckCard]) -> (Vec<(String, i64)>, Vec<(String, i64)>) {
+    let mut change: HashMap<&str, (&str, i64)> = HashMap::new();
+    for (cards, sign) in [(old, -1), (new, 1)] {
+        for c in cards.iter().filter(|c| c.board != Board::Side) {
+            change.entry(c.oracle_id.as_str()).or_insert((c.name.as_str(), 0)).1 += sign * c.qty;
+        }
+    }
+    let mut all: Vec<(&str, i64)> = change.into_values().collect();
+    all.sort_unstable();
+    let side = |sign: i64| -> Vec<(String, i64)> { all.iter().filter(|(_, n)| n * sign > 0).map(|(name, n)| (name.to_string(), n * sign)).collect() };
+    (side(1), side(-1))
+}
+
+/// "Arcane Signet, 2 Forest", or "none".
+fn named(cards: &[(String, i64)]) -> String {
+    if cards.is_empty() {
+        return "none".into();
+    }
+    cards.iter().map(|(name, n)| if *n == 1 { name.clone() } else { format!("{n} {name}") }).collect::<Vec<_>>().join(", ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,5 +377,116 @@ mod tests {
         // Archived decks aren't found by name any more, so a new deck can take it.
         assert!(archive(&pool, "bryan@example.com", "Rohan Riders").await.unwrap_err().to_string().contains("no deck"));
         assert!(archive(&pool, "nobody@example.com", "Fantastic Four").await.unwrap_err().to_string().contains("no user"));
+    }
+
+    const MAIN_LIST: &str = "Commander\n1 Omo, Queen of Vesuva\n\nDeck\n1 Sol Ring\n98 Forest\n";
+    const B3_LIST: &str = "Commander\n1 Omo, Queen of Vesuva (M3C) 2 *F*\n\nDeck\n1 Arcane Signet (C21) 236 [Proxy]\n1 Sol Ring [Proxy]\n97 Forest\n";
+
+    /// "Tricky Terrain", a legal 100 with one printing chosen, and the id of its owner's deck.
+    async fn seed_main(pool: &SqlitePool) -> String {
+        let owner = seed(pool).await;
+        sqlx::query("INSERT INTO cards (oracle_id, name, type_line, updated_at) VALUES ('o-for','Forest','Basic Land — Forest','now')").execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO card_names (name, oracle_id) VALUES ('Forest','o-for')").execute(pool).await.unwrap();
+        sqlx::query("UPDATE cards SET legalities = '{\"commander\":\"legal\"}'").execute(pool).await.unwrap();
+        let list = read_list(pool, MAIN_LIST, None).await.unwrap().remove(0);
+        let id = create_deck_with_cards(pool, &owner, "Tricky Terrain", Some("Shelf"), list.cards).await.unwrap();
+        sqlx::query("INSERT INTO deck_prints (deck_id, oracle_id, set_code, collector_number, finish, proxy) VALUES (?,'o-sol','c21','263','foil',0)").bind(&id).execute(pool).await.unwrap();
+        sqlx::query("UPDATE decks SET visibility = 'link' WHERE id = ?").bind(&id).execute(pool).await.unwrap();
+        id
+    }
+
+    /// Everything a new configuration writes, to show that nothing was.
+    async fn written(pool: &SqlitePool) -> String {
+        sqlx::query_scalar(
+            "SELECT (SELECT json_group_array(json_array(id, name, parent_id, configuration, visibility, current_version_id, updated_at)) FROM (SELECT * FROM decks ORDER BY id))
+                 || (SELECT json_group_array(json_array(id, deck_id, cards, note)) FROM (SELECT * FROM deck_versions ORDER BY id))
+                 || (SELECT json_group_array(json_array(deck_id, oracle_id, set_code, collector_number, finish, proxy)) FROM (SELECT * FROM deck_prints ORDER BY deck_id, oracle_id))
+                 || (SELECT COUNT(*) FROM deck_version_checks)",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    async fn configure_with(pool: &SqlitePool, deck: &str, label: &str, text: &str, dry_run: bool) -> anyhow::Result<String> {
+        let d = dir(&[("b3.txt", text)]);
+        configure(pool, "bryan@example.com", deck, label, &d.path().join("b3.txt"), dry_run).await
+    }
+
+    #[tokio::test]
+    async fn configure_adds_a_list_beside_the_main_deck() {
+        let pool = crate::db::test_pool().await;
+        let main = seed_main(&pool).await;
+        let main_row = "SELECT json_array(name, parent_id, configuration, visibility, current_version_id, updated_at) FROM decks WHERE id = ?";
+        let before: String = sqlx::query_scalar(main_row).bind(&main).fetch_one(&pool).await.unwrap();
+        let prints_before = deck_prints(&pool, &main).await.unwrap();
+
+        // The dry run says the same and writes nothing.
+        let nothing = written(&pool).await;
+        let dry = configure_with(&pool, "tricky terrain", " Bracket 3 ", B3_LIST, true).await.unwrap();
+        assert_eq!(written(&pool).await, nothing);
+        let done = configure_with(&pool, "tricky terrain", " Bracket 3 ", B3_LIST, false).await.unwrap();
+        let (id, name, folder, visibility, version): (String, String, Option<String>, String, String) =
+            sqlx::query_as("SELECT id, name, folder, visibility, current_version_id FROM decks WHERE parent_id = ? AND configuration = 'Bracket 3'").bind(&main).fetch_one(&pool).await.unwrap();
+        let said = "Tricky Terrain (Bracket 3), the \"Bracket 3\" configuration of Tricky Terrain: 100 cards\n  commander: Omo, Queen of Vesuva\n  1 in: Arcane Signet\n  1 out: Forest\n  printings from the file: 3, 2 of them proxies\n";
+        assert_eq!(dry, format!("would make {said}dry run: nothing was written"));
+        assert_eq!(done, format!("made {said}its id is {id}"));
+
+        assert_eq!((name.as_str(), folder.as_deref(), visibility.as_str()), ("Tricky Terrain (Bracket 3)", Some("Shelf"), "link"));
+        let cards = load_version_cards(&pool, &version).await.unwrap();
+        assert_eq!(cards.iter().map(|c| c.qty).sum::<i64>(), 100);
+        assert!(cards.iter().any(|c| c.name == "Arcane Signet"));
+        let note: String = sqlx::query_scalar("SELECT note FROM deck_versions WHERE id = ?").bind(&version).fetch_one(&pool).await.unwrap();
+        assert_eq!(note, "new configuration from b3.txt");
+        // The server's check worker finds it on its next look, as it does an import-decks deck.
+        let queued: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM deck_version_checks WHERE version_id = ?").bind(&version).fetch_one(&pool).await.unwrap();
+        assert_eq!(queued, 1);
+
+        // The printings the file names, proxies included; the main deck keeps its list and its own.
+        let prints = deck_prints(&pool, &id).await.unwrap();
+        let of = |card: &str| (prints[card].set_code.as_str(), prints[card].collector_number.as_deref(), prints[card].finish.as_str(), prints[card].proxy);
+        assert_eq!(of("o-omo"), ("m3c", Some("2"), "foil", false));
+        assert_eq!(of("o-sig"), ("c21", Some("236"), "nonfoil", true));
+        assert_eq!(of("o-sol"), ("", None, "nonfoil", true));
+        assert_eq!(sqlx::query_scalar::<_, String>(main_row).bind(&main).fetch_one(&pool).await.unwrap(), before);
+        assert_eq!(versions(&pool, &main).await, 1);
+        assert_eq!(deck_prints(&pool, &main).await.unwrap(), prints_before);
+
+        // Named from the configuration, the next one is still the main deck's and compared with it.
+        let next = configure_with(&pool, "Tricky Terrain (Bracket 3)", "Bracket 2", MAIN_LIST, false).await.unwrap();
+        assert!(next.contains("configuration of Tricky Terrain: 100 cards") && next.contains("0 in: none\n  0 out: none"), "{next}");
+        let children: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM decks WHERE parent_id = ?").bind(&main).fetch_one(&pool).await.unwrap();
+        assert_eq!(children, 2);
+    }
+
+    #[tokio::test]
+    async fn configure_refuses_and_writes_nothing() {
+        let pool = crate::db::test_pool().await;
+        let main = seed_main(&pool).await;
+        sqlx::query("UPDATE decks SET configuration = 'Bracket 2' WHERE id = ?").bind(&main).execute(&pool).await.unwrap();
+        configure_with(&pool, "Tricky Terrain", "Bracket 3", B3_LIST, false).await.unwrap();
+        let before = written(&pool).await;
+        let long = "x".repeat(61);
+        let two = "Container Type,Container Name,Quantity,Name\ndeck,A,1,Sol Ring\ndeck,B,1,Sol Ring\n";
+        for (deck, label, text, why) in [
+            // A rerun, whatever the case, and the main deck's own label.
+            ("Tricky Terrain", "bracket 3", B3_LIST, "already has a list called"),
+            ("Tricky Terrain", "Bracket 2", B3_LIST, "already has a list called"),
+            ("Tricky Terrain", "  ", B3_LIST, "needs a name"),
+            ("Tricky Terrain", long.as_str(), B3_LIST, "under 60 characters"),
+            ("Nothing Here", "New", B3_LIST, "no deck called"),
+            ("Tricky Terrain", "New", "", "no cards"),
+            ("Tricky Terrain", "New", "Commander\n1 Omo, Queen of Vesuva\n\nDeck\n99 Forest\n1 Zzyzx Qwfp\n", "no card matches Zzyzx Qwfp"),
+            ("Tricky Terrain", "New", "Commander\n1 Omo, Queen of Vesuva\n\nDeck\n99 Forest\n\nSideboard\n1 Zzyzx Qwfp\n", "no card matches Zzyzx Qwfp"),
+            ("Tricky Terrain", "New", "Commander\n1 Omo, Queen of Vesuva\n\nDeck\n98 Forest\n", "99 cards"),
+            ("Tricky Terrain", "New", "Commander\n1 Omo, Queen of Vesuva\n\nDeck\n2 Sol Ring\n97 Forest\n", "singleton"),
+            ("Tricky Terrain", "New", two, "has 2 lists"),
+        ] {
+            for dry_run in [true, false] {
+                let err = configure_with(&pool, deck, label, text, dry_run).await.unwrap_err().to_string();
+                assert!(err.contains(why), "{label:?}: {err}");
+                assert_eq!(written(&pool).await, before, "{why}");
+            }
+        }
     }
 }
