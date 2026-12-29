@@ -39,7 +39,8 @@ import {
 } from "@yama/core/print";
 import { fmtDateTime } from "@yama/core";
 import { useEffect, useRef, useState } from "react";
-import { ActionBar, Button, Details, Field, StatusPill } from "../components/ui";
+import { ActionBar, Button, Details, ErrorText, Field, StatusPill } from "../components/ui";
+import { logName, SheetWords, sheetOf, type ReaderLog, type UseNumbers } from "./CalibrationReader";
 import { Fold } from "./Fold";
 import { lastSheet, madeWith, onSheetMade, type SheetMade } from "./sheetMade";
 
@@ -72,9 +73,9 @@ const gaugeValue = (text: string): number | null => {
 
 type Sheet = "cut" | "calibration";
 
-/** What a calibration sheet is taken to be printed with until told: the last one made in this browser for its profile, else the settings now. */
-const startFrom = (project: PrintSettings) => {
-  const last = lastSheet(project);
+/** What a calibration sheet is taken to be printed with until told: the last one made in this browser for its printer, paper, turn, cutter and mat, else the settings now. */
+const startFrom = (project: PrintSettings, gear?: string) => {
+  const last = lastSheet(project, gear);
   return { madeAt: last?.at ?? null, started: last?.made ?? madeWith(project) };
 };
 
@@ -111,7 +112,7 @@ function sheetParts(sheet: Sheet, project: PrintSettings, slots: number[], made:
 }
 
 export function CutReader({
-  settings: project,
+  settings: live,
   slots,
   onApply,
   onApplyBacks,
@@ -122,16 +123,24 @@ export function CutReader({
   onSkip,
   onRemove,
   newId = () => crypto.randomUUID().replace(/-/g, ""),
+  gear,
   ownPage = false,
+  place = "",
+  failed,
 }: {
   settings: PrintSettings;
   /** The slots the cut test sheet prints (cutSlotsFor), so the card numbers match the sheet. */
   slots: number[];
-  onApply: (next: CutFit) => void;
+  /** If it fails the readings stay, to use again. */
+  onApply: UseNumbers<CutFit>;
+  /** Whose numbers these are now: the profile's cutter, printer and paper, by id. */
+  place?: string;
+  /** Why a sheet or its numbers weren't saved: shown by the buttons. */
+  failed?: unknown;
   /** Sets the back alignment from the calibration sheet's back edges; without it their boxes aren't shown. */
-  onApplyBacks?: (next: BackFit) => void;
+  onApplyBacks?: UseNumbers<BackFit>;
   /** The cut log of the profile this project uses; null when it uses none, so there's nowhere to keep one. */
-  log?: { id?: string; profile: string; paper?: string; records: CutRecord[] } | null;
+  log?: ReaderLog<CutRecord> | null;
   /** The profile's log hasn't loaded: a sheet waits for it rather than going unlogged. */
   logPending?: boolean;
   /** A change to the log is being saved: the average waits for it. */
@@ -140,14 +149,19 @@ export function CutReader({
   onSkip?: (id: string, skip: boolean) => void;
   onRemove?: (id: string) => void;
   newId?: () => string;
+  /** The profile's printer, paper and cutter (sheetMade.ts `gearOf`), whose last calibration sheet this reads. */
+  gear?: string;
   /** On the Calibrate page: starts on the calibration sheet, and the boxes are the page rather than a fold. */
   ownPage?: boolean;
 }) {
+  // A sheet whose numbers weren't saved stays as it was cut: the profile may have another mat, or other numbers, by now.
+  const [held, setHeld] = useState<PrintSettings | null>(null);
+  const project = held ?? live;
   const [sheet, setSheet] = useState<Sheet>(ownPage ? "calibration" : "cut");
   // What the calibration sheet was printed with: typed off its label, else the last one made in this browser, else the settings now.
   const [madeText, setMadeText] = useState<Partial<Record<keyof SheetMade, string>>>({});
   // Kept as they were when the sheet was picked: using its readings changes the settings, and must not change what it was printed with.
-  const [{ madeAt, started }, setStarted] = useState(() => startFrom(project));
+  const [{ madeAt, started }, setStarted] = useState(() => startFrom(project, gear));
   // This calibration sheet's readings have been used or logged: they stay, but only as this sheet's.
   const [used, setUsed] = useState(false);
   // Its record in the log, so reading more of it replaces that one: one sheet counts once.
@@ -161,7 +175,10 @@ export function CutReader({
   const [typed, setTyped] = useState<{ layout: string; values: Record<string, string> }>({ layout, values: {} });
   const values = typed.layout === layout ? typed.values : {};
   const setValue = (k: string, v: string) => {
-    setTyped({ layout, values: { ...values, [k]: v } });
+    const all = { ...values, [k]: v };
+    if (!Object.values(values).some((x) => x.trim())) readAt.current = { place, paper: activePaper };
+    if (!Object.values(all).some((x) => x.trim())) release();
+    setTyped({ layout, values: all });
     // The backs aren't in the cut log: reading them after the fronts is still the same sheet there.
     if (!k.startsWith("back-")) setSheetId(newId());
     setUnlogged(false);
@@ -194,8 +211,8 @@ export function CutReader({
   const records = log?.records ?? [];
   // Whose log it is, by id: a profile can be renamed while a sheet is read.
   const logId = log?.id ?? log?.profile ?? "";
-  const summary = cutSummary(records, s.cutMat);
-  const otherMat = records.filter((r) => !r.skip && r.mat !== s.cutMat).length;
+  const summary = cutSummary(records, live.cutMat);
+  const otherMat = records.filter((r) => !r.skip && r.mat !== live.cutMat).length;
   const [paper, setPaper] = useState(log?.paper ?? "");
   const [paperTouched, setPaperTouched] = useState(false);
   const activePaper = paperTouched ? paper : (log?.paper ?? paper);
@@ -204,19 +221,22 @@ export function CutReader({
   const [unlogged, setUnlogged] = useState(false);
   // What a sheet's numbers are for: these can change while it is being saved, and then its offset
   // (worked out from the old mat, offset or profile) must not land on the new ones.
-  const now = [project.cutShiftX, project.cutShiftY, project.backRotate, project.backOffsetX, project.backOffsetY];
-  const target = `${layout} ${now.join(" ")} ${MADE_FIELDS.map(([k]) => made[k]).join(" ")} ${s.profileId ?? ""} ${logId}`;
+  const now = [live.cutShiftX, live.cutShiftY, live.backRotate, live.backOffsetX, live.backOffsetY];
+  const target = `${held ? sheetParts(sheet, live, slots, made).layout : layout} ${now.join(" ")} ${MADE_FIELDS.map(([k]) => made[k]).join(" ")} ${s.profileId ?? ""} ${logId}`;
   const latest = useRef(target);
   latest.current = target;
   const [moved, setMoved] = useState(false);
+  // The backs' numbers are the paper's this sheet was on, when that isn't the profile's.
+  const backsPaper = log?.paper && activePaper.trim() && activePaper.trim().toLowerCase() !== log.paper.trim().toLowerCase() ? activePaper.trim() : undefined;
 
   /** Starts on a sheet: a calibration sheet from the last one made here, with these readings (none unless they're its own). */
   const start = (next: Sheet, kept: Record<string, string> = {}) => {
-    const from = startFrom(project);
+    const from = startFrom(live, gear);
+    release();
     setStarted(from);
     setMadeText({});
     setSheet(next);
-    setTyped({ layout: sheetParts(next, project, slots, from.started).layout, values: kept });
+    setTyped({ layout: sheetParts(next, live, slots, from.started).layout, values: kept });
     setSheetId(newId());
     setUsed(false);
     setLogged(null);
@@ -227,24 +247,60 @@ export function CutReader({
   const untouched = !used && !Object.keys(madeText).length && !Object.values(values).some((v) => v.trim());
   const refresh = useRef(() => {});
   refresh.current = () => {
-    if (untouched) setStarted(startFrom(project));
+    if (untouched) setStarted(startFrom(live, gear));
   };
   useEffect(() => onSheetMade(() => refresh.current()), []);
-  // Another profile used on the project: its own last sheet, not the one before's.
-  useEffect(() => refresh.current(), [project.profileId]);
+  // Another printer, paper, turn, cutter or mat: its own last sheet, not the one before's.
+  useEffect(() => refresh.current(), [live.profileId, gear, live.flip, live.landscape, live.cutMat]);
+
+  // Where the numbers were for when the first reading was typed: it can change under a half-read sheet.
+  const readAt = useRef<{ place: string; paper: string } | null>(null);
+  const [switched, setSwitched] = useState(false);
+  /** Nothing was set: the sheet stays the one of the paper it was read on, whichever the profile has when it's used again. */
+  const holdPaper = (on = activePaper) => {
+    if (paperTouched || !on) return;
+    setPaper(on);
+    setPaperTouched(true);
+    paperHeld.current = true;
+  };
+  const paperHeld = useRef(false);
+  const release = () => {
+    setHeld(null);
+    if (paperHeld.current) {
+      paperHeld.current = false;
+      setPaperTouched(false);
+    }
+  };
+  /** Whether they were saved; the caller shows why not. */
+  const apply = async (saves: () => unknown[]) => {
+    setSaving(true);
+    try {
+      await Promise.all(saves());
+      return true;
+    } catch {
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const keep = async (next?: CutFit) => {
+    const read = readAt.current;
+    readAt.current = null;
+    setSwitched(!!read && read.place !== place);
+    setMoved(false);
+    if (read && read.place !== place) return holdPaper(read.paper);
     // The log's gauges are the cut test sheet's letters; the calibration front's numbers aren't kept there.
     const gaugeMap = sheet === "calibration" ? {} : Object.fromEntries(gauges.flatMap((x, i) => (typeof gaugeReads[i] === "number" && !Number.isNaN(gaugeReads[i]) ? [[x.label, gaugeReads[i] as number]] : [])));
     const record = fit && typeof fit !== "string" ? cutTestRecord(s, scales, readings, fit, today(), sheetId, { paper: activePaper, gauges: gaugeMap }) : null;
     setUnlogged(!!record && !!log && !cutRecordFits(record));
-    setMoved(false);
+    setHeld(project);
     if (record && log && onRecord && cutRecordFits(record)) {
       setSaving(true);
       try {
         await onRecord(record);
       } catch {
-        return; // the caller shows the error
+        return holdPaper(); // the caller shows the error
       } finally {
         setSaving(false);
       }
@@ -255,13 +311,12 @@ export function CutReader({
       }
       if (latest.current !== target) {
         setMoved(!!next);
-        return;
+        return next ? holdPaper() : release();
       }
     }
-    if (next) {
-      onApply(next);
-      if (backFix) onApplyBacks?.(backFix.next);
-    }
+    const saves = () => [onApply(next!, ...sheetOf(live, project)), backFix && onApplyBacks?.(backFix.next, ...sheetOf(live, project, backsPaper))];
+    if (next && !(await apply(saves))) return holdPaper();
+    release();
     // A calibration sheet's readings stay: they give the same settings however often they're used, and its backs may still be to read.
     if (sheet === "calibration") {
       if (next) setUsed(true);
@@ -500,6 +555,11 @@ export function CutReader({
               <StatusPill tone="warn">Check</StatusPill> That's further than Cut offset goes (±3 mm), so it is held at the limit: check the readings and the mat.
             </p>
           )}
+          {project.cutMat !== live.cutMat && (
+            <p className="small">
+              This sheet was cut on the {MAT_WORDS[project.cutMat].toLowerCase()}, not the {MAT_WORDS[live.cutMat].toLowerCase()} set now: its numbers are saved for the {MAT_WORDS[project.cutMat].toLowerCase()}.
+            </p>
+          )}
           <p className="small">
             Landed right {project.cutShiftX} → <strong>{reading.next.cutShiftX}</strong> mm, Landed down {project.cutShiftY} → <strong>{reading.next.cutShiftY}</strong> mm.
           </p>
@@ -540,14 +600,20 @@ export function CutReader({
               </Button>
             )}
           </ActionBar>
+          {!!failed && <ErrorText error={failed} small />}
           {log ? (
             <p className="small dim">
-              Either way the sheet goes in the cut log of "{log.profile}".{backFix ? " The backs' numbers are only set, not logged." : ""}
+              Either way the sheet goes in the cut log of {logName(log)}.{backFix ? ` The backs' numbers are only set${backsPaper ? `, for ${backsPaper}` : ""}, not logged.` : ""}
             </p>
           ) : (
             log === null && <p className="small dim">Save these settings as a profile to keep a cut log.</p>
           )}
         </div>
+      )}
+      {switched && (
+        <p className="small pp-layout-warn" role="status">
+          <StatusPill tone="warn">Check</StatusPill> The printer, paper or cutter changed since you started reading this sheet, so nothing was saved. If it's right now, press it again.
+        </p>
       )}
       {moved && (
         <p className="small pp-layout-warn">
@@ -560,13 +626,13 @@ export function CutReader({
         </p>
       )}
       <p className="small dim">
-        Fix a shift in one place: Cut offset here (kept per profile and mat) or Silhouette Studio's own Print &amp; Cut calibration on the machine, never both. If both mats read the
-        same shift, it's the machine: calibrate it in Studio and set Cut offset to 0 here.
+        Fix a shift in one place: Cut offset here (kept for the cutter, by mat) or Silhouette Studio's own Print &amp; Cut calibration on the machine, never both. If both mats read the
+        same shift, it's the machine: calibrate it in Studio, note the day under Studio calibration, and cut a new test here.
       </p>
       {log && records.length > 0 && (
         <Details label={`Cut log (${records.length})`}>
           <p className="small dim">
-            The cut log of "{log.profile}". Untick a sheet that moved on the mat or was misread to leave it out of the average. Only sheets cut on the {MAT_WORDS[s.cutMat].toLowerCase()} count
+            The cut log of {logName(log)}. Untick a sheet that moved on the mat or was misread to leave it out of the average. Only sheets cut on the {MAT_WORDS[live.cutMat].toLowerCase()} count
             for it{otherMat ? ` (${otherMat} on the other mat)` : ""}.
           </p>
           <div className="pp-cal-log">
@@ -583,13 +649,13 @@ export function CutReader({
                 </tr>
               </thead>
               <tbody>
-                {records.map((r, i) => (
-                  <tr key={r.id ?? i} className={r.skip || r.mat !== s.cutMat ? "few" : undefined}>
+                {records.map((r, i) => ({ r, i, note: r.id ? log.notes?.[r.id] : undefined })).map(({ r, i, note }) => (
+                  <tr key={r.id ?? i} className={r.skip || r.mat !== live.cutMat ? "few" : undefined}>
                     <td>
                       <input
                         type="checkbox"
-                        checked={!r.skip && r.mat === s.cutMat}
-                        disabled={!r.id || logBusy || r.mat !== s.cutMat}
+                        checked={!r.skip && r.mat === live.cutMat}
+                        disabled={!r.id || logBusy || r.mat !== live.cutMat || !!note?.copy || !!note?.beforeStudio}
                         aria-label={`Use cut sheet ${i + 1} in the average`}
                         onChange={(e) => r.id && onSkip?.(r.id, !e.target.checked)}
                       />
@@ -597,7 +663,7 @@ export function CutReader({
                     <td title={[r.paper, r.note].filter(Boolean).join(" — ") || undefined}>
                       {r.date}
                       <div className="small dim">{MAT_WORDS[r.mat]}</div>
-                      {r.paper && <div className="small dim">{r.paper}</div>}
+                      <SheetWords paper={r.paper} note={note} />
                     </td>
                     <td>{offsetText(r.cutWith)}</td>
                     <td>{offsetText(r.says)}</td>
@@ -631,23 +697,24 @@ export function CutReader({
                 </p>
               )}
               <p className="small">
-                Landed right {project.cutShiftX} → <strong>{summary.average.cutShiftX}</strong> mm, Landed down {project.cutShiftY} → <strong>{summary.average.cutShiftY}</strong> mm.
+                Landed right {live.cutShiftX} → <strong>{summary.average.cutShiftX}</strong> mm, Landed down {live.cutShiftY} → <strong>{summary.average.cutShiftY}</strong> mm.
               </p>
               <ActionBar>
                 <Button
                   size="small"
-                  disabled={logBusy || (summary.average.cutShiftX === project.cutShiftX && summary.average.cutShiftY === project.cutShiftY)}
-                  onClick={() => onApply({ ...summary.average })}
+                  disabled={logBusy || (summary.average.cutShiftX === live.cutShiftX && summary.average.cutShiftY === live.cutShiftY)}
+                  onClick={() => void apply(() => [onApply({ ...summary.average })])}
                 >
                   Use the average
                 </Button>
               </ActionBar>
             </div>
           ) : (
-            <p className="small dim">No sheet cut on the {MAT_WORDS[s.cutMat].toLowerCase()} yet.</p>
+            <p className="small dim">No sheet cut on the {MAT_WORDS[live.cutMat].toLowerCase()} yet.</p>
           )}
         </Details>
       )}
+      {!!failed && !reading && <ErrorText error={failed} small />}
     </Fold>
   );
 }

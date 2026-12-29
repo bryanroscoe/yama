@@ -5203,6 +5203,8 @@ print profile's; only the way in and the numbers being set were a project's.
 - **Projects are left alone.** A project keeps its own copy of the settings, as before, and shows
   Changed with Reset to profile. Rewriting saved projects behind a calibration would change a sheet
   half printed. The readers stay in Layout for a fix meant for one project.
+  (Later the same day: new projects follow their profile's numbers. The next section says how, and
+  why the ones made before still don't until asked.)
 
 ### Printers, papers and cutters (28 December 2026)
 
@@ -5225,6 +5227,25 @@ follow the paper).
 - **A profile's own number.** `print_profiles.own` marks a group a profile keeps for itself: `ask`
   until the owner says which is right, `keep` once they chose to. Questions are asked, never settled
   by the server. Any other change to a number is made on the gear and reaches every profile on it.
+- **A change names the numbers it changes.** The rest stay as they are on the gear, mat or turn the
+  change goes to, never as they were on the one it leaves; with nothing measured there yet, one not
+  named is as if nobody set it (0, or none). The answer always shows them all.
+- **A whole save is not a measurement.** An app that knows no gear, or a save sent again late, sends
+  every number as it last read it. When the gear already has another, that one stays and the sent one
+  becomes the profile's own, asked about, even with no other profile on the gear.
+- **A measured number says where it was measured.** A change to a profile's numbers, and a sheet added
+  to a log, may carry `at`: the printer, paper or cutter, and the mat or turn, the page showed
+  (`Account::still_at`). It is compared, in the same transaction, with where the profile was before the
+  change; if it has other gear, mat or turn by then, the answer is a 409 that says what it has now,
+  nothing is saved, and the page reads the profile again with what was typed or read still there. A
+  sheet kept that way is still worked out from what it was printed and cut with, and its numbers are
+  for the mat, turn and paper it was read on; one read for another printer or cutter goes to the one
+  the profile has now, once the owner presses again.
+  Yama's pages always send it; without it a change saves as before. A sheet that names its mat or turn
+  never sets the number of another. An answer to a question names the gear itself.
+- **A 0 somebody typed is a number.** The page sends only what was typed, a 0 too. An app that saves a
+  whole new profile can't say which of its 0s it meant, so all 0 there is as if not said; the MCP can
+  (`Profile.given`), and its 0 is treated as any other number.
 - **Stored twice on purpose.** A profile's `settings` always hold the numbers it uses, rewritten with
   every change, so new projects, the MCP and an installed app that knows nothing of gear read them as
   before. An account's gear is small, so each change loads all of it, changes it in memory and writes
@@ -5241,20 +5262,38 @@ follow the paper).
   when it was printed from another paper's profile; one that names none stays with its profile's and
   says so (`profilePaper`). One sheet logged on two profiles has two ids, so a copy is told by its
   content (day, readings, printed or cut with, feed, mat, result): exactly the same counts once, and
-  both records are kept. A near match is two sheets.
+  both records are kept. A near match is two sheets, and so are two that each say another time or
+  another paper.
 - **Studio's own calibration.** Yama can't read or change it. The owner notes the day, and the time
   if they like, on the cutter; cut sheets from before stay in the log, marked `beforeStudio`, and
-  leave the average, and each mat in use needs a new cut test. The same day, a sheet with a time is
-  placed by it, and one without counts as before when it was logged before the change was noted,
-  unless the owner says it was after.
+  leave the average, and each mat in use needs a new cut test. On the same day each calibration is
+  decided alone, by all copies of the sheet together: the owner's word that it was after, then the
+  clock when both have a time, then whether it was logged before the change was noted. A sheet before
+  any calibration is before.
 - **Presets are notes.** For a printer and paper: the preset's name and computer, media, ICC profile,
   quality, feed, thick paper, drying time, colour management, scale and free notes, every one
   optional, with one marked as the one to use. Yama shows them and changes nothing on the computer.
 - **Merging** two printers, papers or cutters is the owner's to do. The one kept keeps its numbers
   and takes the other's where it had none; a profile whose number would change keeps its own and asks.
   The merged one's id still finds the one it became.
+- **Projects follow their profile's numbers, group by group.** `settings.liveBacks`, `liveColour`,
+  `liveCutOffset` and `liveCutSettings` say which of a project's numbers are its profile's as they
+  are now. A project still holds the numbers themselves, filled in when it is read (server and page)
+  and once more just before a file is made, so an older app prints right too. New projects follow in
+  all four. **One made before keeps its own copy**, with nothing moved, until its owner presses "Use
+  the profile's" or asks through the MCP (`use_current_numbers`); its Layout says when the two
+  differ. A number typed in a project makes that group the project's own, and it says so.
+- **"Update profile" saves the layout only.** A number reaches the gear by being measured, or by
+  "Save these to the profile", which says who else it changes.
+- **Cut files are noted** (`print_cut_files`, migration 0134): the project, mat, offset and day of
+  each one downloaded, the last per project and kind. When the profile's offset for that mat is
+  another one now, the print log and the MCP say to make the file again, until a newer one is made
+  or the owner dismisses it. Nothing can reach a file already downloaded.
+- **The last calibration sheet made in a browser** is remembered for the whole combination: printer,
+  paper, turn, cutter and mat. One paper's or mat's sheet is never read with another's numbers.
 - **Privacy.** Everything is behind the owner's id and goes with the account
-  (`admin/delete.rs`); a shared project never holds any of it.
+  (`admin/delete.rs`). A shared project shows its layout and none of what was measured: no back
+  alignment, colour, cut offset or cutter settings, no profile, gear, notes or computer names.
 
 ### Front in deck + two-sided in clear sleeve as the default for double-faced prints (18 December 2026)
 

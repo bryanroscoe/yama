@@ -17,6 +17,7 @@ import {
   feedWords,
   formatPageRange,
   frontFaceName,
+  following,
   grid,
   imagesNeeded,
   isPairedSplitBack,
@@ -65,15 +66,18 @@ import { HelpPopover } from "../components/HelpPopover";
 import { ActionBar, Button, CheckRow, CopyButton, Details, Dialog, ErrorText, Field, Pager, Segmented, StatusPill } from "../components/ui";
 import { canLocalMacPreview, openPdf, openPendingPdfTab, saveFile } from "../download";
 import { useHelper } from "../plan/mpcHelper";
-import { listProfiles, logKey, profilesKey, projectsKey, putLog, type LogEntry, type Profile } from "./api";
+import { listProfiles, logKey, profilesKey, projectsKey, putLog, type CutFormat, type LogEntry, type Profile } from "./api";
 import { customCardsKey, listCustomCards } from "./customApi";
 import { newLineId } from "./fill";
 import { FeedGuide } from "./FeedGuide";
 import { FrontScanPanel } from "./FrontScanPanel";
+import { noteCutFile, numbersNow } from "./gearNumbers";
 import { getUpload } from "./images";
+import { PresetFacts } from "./Presets";
 import { PrintImage } from "./PrintImage";
 import { buildPdf, calibrationPdf, buildZip, cutFileName, cutTemplate, cutTemplateDxfFile, cutTemplateStudio3File, cutTestPdf, fileName, studio3FileName, type ProfileWords, type Progress, type Report } from "./render";
 import { cutWords, ScmSteps } from "./ScmSteps";
+import { gearOf } from "./sheetMade";
 import { SheetPreview } from "./SheetPreview";
 
 /**
@@ -82,7 +86,7 @@ import { SheetPreview } from "./SheetPreview";
  * "Use it" keeps).
  */
 export function matchingProfile(s: PrintSettings, profiles: Profile[]): Profile | null {
-  const key = (x: PrintSettings) => JSON.stringify({ ...x, sort: "added", skip: [], profileId: null, calibrationCorrected: true });
+  const key = (x: PrintSettings) => JSON.stringify({ ...x, sort: "added", skip: [], profileId: null, calibrationCorrected: true, ...following(false) });
   const same = profiles.filter((p) => key(cleanSettings(p.settings)) === key(s));
   return same.find((p) => p.id === s.profileId) ?? same[0] ?? null;
 }
@@ -95,7 +99,9 @@ export function matchingProfile(s: PrintSettings, profiles: Profile[]): Profile 
 export function profileWords(settings: PrintSettings, profiles: Profile[] | undefined): ProfileWords | undefined {
   if (!profiles) return undefined;
   const same = matchingProfile(settings, profiles);
-  return { profile: same?.name ?? null, changedFrom: same ? null : (profiles.find((x) => x.id === settings.profileId)?.name ?? null) };
+  const named = profiles.find((x) => x.id === settings.profileId);
+  const gear = gearOf(named);
+  return { profile: same?.name ?? null, changedFrom: same ? null : (named?.name ?? null), ...(gear && { gear }) };
 }
 
 /** Megabytes a picture takes in the PDF at this resolution, roughly (MPC Autofill's JPEGs at quality 95). */
@@ -493,7 +499,8 @@ export function ExportDialog({
     (backOverride.backRotate !== s.backRotate || backOverride.backOffsetX !== s.backOffsetX || backOverride.backOffsetY !== s.backOffsetY)
       ? backOverride
       : null;
-  const effectiveSettings = activeOverride ? { ...s, ...activeOverride } : s;
+  // For this print alone: the profile's own back alignment doesn't come back over it.
+  const effectiveSettings = activeOverride ? { ...s, ...activeOverride, liveBacks: false } : s;
   const effectiveProject = activeOverride ? { ...activeProject, settings: effectiveSettings } : activeProject;
   const effectiveGrid = activeOverride ? grid(effectiveSettings) : g;
   const [range, setRange] = useState("");
@@ -591,12 +598,13 @@ export function ExportDialog({
   const mine = !!projectId && !!me.data;
   const profiles = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), enabled: mine, staleTime: 60_000 });
   const matchedProfile = matchingProfile(project.settings, profiles.data?.profiles ?? []);
+  const preset = (matchedProfile ?? profiles.data?.profiles.find((p) => p.id === project.settings.profileId))?.preset;
   // The profile each sheet's settings line names (profileWords), from the project's own settings
   // (a reprint changes how double-faced backs print, not the profile); unknown on someone else's
   // project. A one-time back adjustment is the profile changed for this print alone.
   const wordsFor = (oneTime: boolean): ProfileWords | undefined => {
     const words = mine ? profileWords(project.settings, profiles.data?.profiles) : undefined;
-    return words && oneTime ? { profile: null, changedFrom: words.profile ?? words.changedFrom } : words;
+    return words && oneTime ? { ...words, profile: null, changedFrom: words.profile ?? words.changedFrom } : words;
   };
   const problem = printProblem(effectiveGrid, mode);
   // Silhouette Card Maker's marks with no template for this paper and card: nothing would cut it (ScmNote says why).
@@ -657,20 +665,24 @@ export function ExportDialog({
 
   const run = async (
     what: string,
-    make: (signal: AbortSignal, onProgress: (p: Progress) => void) => Promise<Blob | { blob: Blob; report: Report }> | Blob,
-    name: string,
+    // `now` puts the numbers the project follows as they are at this moment into a project.
+    make: (signal: AbortSignal, onProgress: (p: Progress) => void, now: (p: PrintProject) => PrintProject) => Promise<Blob | { blob: Blob; report: Report }> | Blob,
+    named: string | ((s: PrintSettings) => string),
     log?: LogEntry["mode"],
-    deliver: "download" | "open" = "download",
+    { deliver = "download", cut }: { deliver?: "download" | "open"; cut?: CutFormat } = {},
   ) => {
     const ctl = new AbortController();
     stop.current = ctl;
-    const pendingTab = deliver === "open" ? openPendingPdfTab(`Building ${name}…`) : null;
+    const pendingTab = deliver === "open" ? openPendingPdfTab(`Building ${typeof named === "string" ? named : named(s)}…`) : null;
     setError(null);
     setDone(null);
     setLogged(null);
     setBusy({ done: 0, total: 0, label: what });
     try {
-      const made = await make(ctl.signal, (p) => !ctl.signal.aborted && setBusy(p));
+      const up = await numbersNow(qc, s);
+      const now = (p: PrintProject) => ({ ...p, settings: up(p.settings) });
+      const name = typeof named === "string" ? named : named(up(s));
+      const made = await make(ctl.signal, (p) => !ctl.signal.aborted && setBusy(p), now);
       // Stop pressed while the last picture was being made: nothing to save.
       if (ctl.signal.aborted) {
         pendingTab?.close();
@@ -687,6 +699,7 @@ export function ExportDialog({
         : [];
       const verb = opened === "preview-app" ? "opened in Preview" : opened === "tab" ? "opened in a new tab" : "is ready";
       setDone(`${name} ${verb} (${(blob.size / 1048576).toFixed(1)} MB)${did.length ? `: ${did.join(", ")}` : ""}. Print it at actual size (100%), not "Fit".`);
+      if (cut && mine) noteCutFile(qc, projectId, up(s), cut);
       if (log && mine) {
         const placed = (pages ?? []).flatMap((i) => all[i] ?? []);
         const profile = matchingProfile(project.settings, profiles.data?.profiles ?? []);
@@ -1150,7 +1163,7 @@ export function ExportDialog({
             onClick={() =>
               void run(
                 "Getting the pictures",
-                (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress, profile: wordsFor(!!activeOverride) }),
+                (signal, onProgress, now) => buildPdf(now(effectiveProject), mode, { pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress, profile: wordsFor(!!activeOverride) }),
                 fileName({ name: activeProject.name + suffix }, "pdf"),
                 mode,
               )
@@ -1164,16 +1177,22 @@ export function ExportDialog({
             onClick={() =>
               void run(
                 "Getting the pictures",
-                (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress, profile: wordsFor(!!activeOverride) }),
+                (signal, onProgress, now) => buildPdf(now(effectiveProject), mode, { pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress, profile: wordsFor(!!activeOverride) }),
                 fileName({ name: activeProject.name + suffix }, "pdf"),
                 mode,
-                "open",
+                { deliver: "open" },
               )
             }
           >
             {canLocalMacPreview() ? "Open in Preview" : "Open PDF"}
           </Button>
         </ActionBar>
+      )}
+      {preset && (
+        <section className="pp-preset" aria-label="In your print dialog">
+          <h3>In your print dialog</h3>
+          <PresetFacts preset={preset} />
+        </section>
       )}
       {done && <p className="small" role="status">{done}</p>}
       {logged && <HowItPrinted entry={logged} />}
@@ -1198,12 +1217,12 @@ export function ExportDialog({
               <Button
                 size="small"
                 disabled={!!busy || !pages || !sheets || !!cutBorderIssue || !rawCutTrims.length}
-                onClick={() => void run("Writing the Studio file", () => cutTemplateStudio3File(s, activeProject, cutSlots), studio3FileName(activeProject.name, s))}
+                onClick={() => void run("Writing the Studio file", (_, __, now) => cutTemplateStudio3File(now(activeProject).settings, activeProject, cutSlots), (x) => studio3FileName(activeProject.name, x), undefined, { cut: "studio3" })}
               >
                 {s.cutMat === "electrostatic" ? "Studio file (.studio3, Electrostatic)" : "Studio file (.studio3)"}
               </Button>
             )}
-            <Button size="small" variant="outline" disabled={!!busy || !pages || !sheets || !rawCutTrims.length || cutScanBlocked} onClick={() => void run("Drawing the cut test", () => cutTestPdf(s, activeProject, cutSlots, wordsFor(false)), "Cut test sheet.pdf")}>
+            <Button size="small" variant="outline" disabled={!!busy || !pages || !sheets || !rawCutTrims.length || cutScanBlocked} onClick={() => void run("Drawing the cut test", (_, __, now) => cutTestPdf(now(activeProject).settings, activeProject, cutSlots, wordsFor(false)), "Cut test sheet.pdf")}>
               Cut test sheet (PDF)
             </Button>
             {studio3Issue && (
@@ -1211,7 +1230,7 @@ export function ExportDialog({
                 size="small"
                 variant="outline"
                 disabled={!!busy || !pages || !sheets || !rawCutTrims.length}
-                onClick={() => void run("Writing the DXF", () => cutTemplateDxfFile(s, activeProject, cutSlots), cutFileName(activeProject.name, s, "dxf"))}
+                onClick={() => void run("Writing the DXF", (_, __, now) => cutTemplateDxfFile(now(activeProject).settings, activeProject, cutSlots), (x) => cutFileName(activeProject.name, x, "dxf"), undefined, { cut: "dxf" })}
               >
                 Cutting template (DXF)
               </Button>
@@ -1280,17 +1299,17 @@ export function ExportDialog({
         <ActionBar>
           <Button
             disabled={!!busy || !activeProject.cards.some((c) => (c.besideFace === "back" ? c.back : c.front)) || lostUploads.length > 0 || lostCustomArt.length > 0}
-            onClick={() => void run("Making the pictures", (signal, onProgress) => buildZip(activeProject, { signal, onProgress, backs: zipBacks }), fileName(activeProject, "zip"))}
+            onClick={() => void run("Making the pictures", (signal, onProgress, now) => buildZip(now(activeProject), { signal, onProgress, backs: zipBacks }), fileName(activeProject, "zip"))}
           >
             Card pictures (ZIP)
           </Button>
-          <Button disabled={!!busy || !pages || !sheets || !!g.problem || !rawCutTrims.length} onClick={() => void run("Writing the DXF", () => cutTemplateDxfFile(s, activeProject, cutSlots), cutFileName(activeProject.name, s, "dxf"))}>
+          <Button disabled={!!busy || !pages || !sheets || !!g.problem || !rawCutTrims.length} onClick={() => void run("Writing the DXF", (_, __, now) => cutTemplateDxfFile(now(activeProject).settings, activeProject, cutSlots), (x) => cutFileName(activeProject.name, x, "dxf"), undefined, { cut: "dxf" })}>
             Cutting template (DXF)
           </Button>
-          <Button disabled={!!busy || !pages || !sheets || !!g.problem || !rawCutTrims.length} onClick={() => void run("Drawing the template", () => cutTemplate(activeProject, cutSlots), cutFileName(activeProject.name, s, "svg"))}>
+          <Button disabled={!!busy || !pages || !sheets || !!g.problem || !rawCutTrims.length} onClick={() => void run("Drawing the template", (_, __, now) => cutTemplate(now(activeProject), cutSlots), (x) => cutFileName(activeProject.name, x, "svg"), undefined, { cut: "svg" })}>
             Cutting template (SVG)
           </Button>
-          <Button disabled={!!busy || !!grid(calibrationSheetSettings(s)).backProblem} onClick={() => void run("Drawing the sheet", () => calibrationPdf(s, wordsFor(false)), "Calibration sheet.pdf", "alignment")}>
+          <Button disabled={!!busy || !!grid(calibrationSheetSettings(s)).backProblem} onClick={() => void run("Drawing the sheet", (_, __, now) => calibrationPdf(now(activeProject).settings, wordsFor(false)), "Calibration sheet.pdf", "alignment")}>
             Calibration sheet ({s.calibrationCorrected ? "corrections on" : "raw"})
           </Button>
         </ActionBar>

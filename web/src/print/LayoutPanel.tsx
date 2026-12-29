@@ -47,6 +47,18 @@ import {
   UPSCALE_WORDS,
   upscaleFor,
   validCustomSilhouetteFromScm,
+  asProfile,
+  currentNumbers,
+  following,
+  GROUP_WORDS,
+  layoutOf,
+  layoutOnly,
+  LIVE_KEYS,
+  NUMBER_GROUPS,
+  numberWords,
+  sameLayout,
+  sameNumbers,
+  type NumberGroup,
   type CardSize,
   type CutMat,
   type ImageOrder,
@@ -56,17 +68,20 @@ import {
   type Upscale,
   type Upscaler,
 } from "@yama/core/print";
-import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link } from "react-router";
 import { ask } from "../components/confirm";
 import { HelpPopover } from "../components/HelpPopover";
-import { canLocalMacPreview, openPdf, saveFile } from "../download";
+import { canLocalMacPreview, openPdf, openPendingPdfTab, saveFile } from "../download";
 import { ColourTest } from "./ColourTest";
 import { MenuSeparator, MoreMenu } from "../components/MoreMenu";
 import { ActionBar, Button, CheckRow, Details, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
-import { defaultsKey, deleteProfile, listProfiles, profilesKey, putProfile, type Profile } from "./api";
+import { defaultsKey, deleteProfile, listProfiles, patchProfile, patchProfileWords, profilesKey, putProfile, type Profile } from "./api";
 import { matchingProfile, profileWords } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
+import { GearFields, noPicks, picksOf, unnamed } from "./GearFields";
+import { groupNumbers, noteCutFile, numbersNow, reloadMoved, saveNumbers, settlePicks, type Picks } from "./gearNumbers";
 import { keepProfile, newProfileId, PROFILE_SAVE_KEY } from "./profileCache";
 import { ProfileCalibration, ProfileCutCheck } from "./ProfileReaders";
 import { cutFileName, cutTemplateDxfFile, cutTemplateStudio3File, cutTestPdf, studio3FileName } from "./render";
@@ -206,13 +221,15 @@ export interface Draft {
   nonce: number;
   id: string;
   name: string;
-  printer: string;
-  paper: string;
+  /** Its printer, paper and cutter. */
+  gear: Picks;
   notes: string;
   default: boolean;
   /** Take the sheet's settings now (a new profile, or "update it"), or keep the profile's. */
   settings: unknown;
-  /** Sent from the menu, not a form: only its settings, or only the default, change on the profile as it is now (Claude or another device may have changed the rest). */
+  /** The profile as the form opened: only what was changed here is sent, since Claude or another device may have changed the rest. */
+  was?: Profile;
+  /** Sent from the menu, not a form: only its layout, or only the default, changes. */
   only?: "settings" | "default";
 }
 
@@ -236,11 +253,6 @@ export function ProfileForm({
   // It opens from a menu that closes, in place of the profile it edits: focus and the scroll follow it.
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => form.current?.focus(), []);
-  const text = (key: "name" | "printer" | "paper", label: string, max: number) => (
-    <Field label={label}>
-      <input value={d[key]} maxLength={max} disabled={saving} onChange={(e) => setD({ ...d, [key]: e.target.value })} />
-    </Field>
-  );
   return (
     <form
       ref={form}
@@ -249,13 +261,14 @@ export function ProfileForm({
       className="pp-profile-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (d.name.trim() && !saving) onSave();
+        if (d.name.trim() && !saving && !unnamed(d.gear)) onSave();
       }}
     >
       <h4>{title}</h4>
-      {text("name", "Profile name", 80)}
-      {text("printer", "Printer", 120)}
-      {text("paper", "Paper or card stock", 120)}
+      <Field label="Profile name">
+        <input value={d.name} maxLength={80} disabled={saving} onChange={(e) => setD({ ...d, name: e.target.value })} />
+      </Field>
+      <GearFields picks={d.gear} disabled={saving} onChange={(gear) => setD({ ...d, gear })} />
       <Field label="Notes">
         <textarea rows={4} placeholder="Printer settings, color, what worked" value={d.notes} maxLength={2000} disabled={saving} onChange={(e) => setD({ ...d, notes: e.target.value })} />
       </Field>
@@ -263,7 +276,7 @@ export function ProfileForm({
         New projects start with this profile
       </CheckRow>
       <ActionBar>
-        <Button type="submit" size="small" variant="primary" disabled={saving || !d.name.trim()}>
+        <Button type="submit" size="small" variant="primary" disabled={saving || !d.name.trim() || unnamed(d.gear)}>
           {saving ? "Saving…" : "Save profile"}
         </Button>
         <Button size="small" variant="quiet" disabled={saving} onClick={onCancel}>
@@ -284,10 +297,34 @@ export function profileFacts(p: Profile): [string, string | null][] {
   return [
     ["Printer", p.printer || null],
     ["Paper", p.paper || null],
+    // Said only of one that cuts, or that names one.
+    ...(p.cutter || s.registration !== "none" ? ([["Cutter", p.cutter || null]] as [string, string | null][]) : []),
     ["Page", `${page}, ${pageW > pageH ? "landscape" : "portrait"}`],
     ["Backs", turnedByHand(s) ? `By hand, ${s.flip === "hand-same" ? "same" : "other"} end first` : `Duplex, ${s.flip} edge`],
     ["Colour", colourWords(s).replace(/^./, (c) => c.toUpperCase())],
   ];
+}
+
+/** A project's settings on a profile: its layout, and its numbers from now on. The project's own order and empty slots stay. */
+const onProfile = (x: PrintSettings, p: Profile): PrintSettings => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip, calibrationCorrected: x.calibrationCorrected, profileId: p.id, ...following(true) });
+
+/** Saves a profile's form: a new one, or what was changed on one there already. */
+export async function saveDraft(qc: QueryClient, d: Draft): Promise<Profile> {
+  const ids = await settlePicks(qc, d.gear);
+  const { was } = d;
+  if (!was) {
+    const s = d.settings as PrintSettings;
+    // Numbers typed in the project count as measured with this gear; ones that followed a profile are its gear's, not this one's.
+    const typed = NUMBER_GROUPS.filter((g) => !s[LIVE_KEYS[g]]);
+    return putProfile(d.id, { name: d.name.trim(), ...ids, notes: d.notes, default: d.default, settings: { ...layoutOnly(asProfile(s)), ...groupNumbers(typed, s) }, keep_numbers: typed.length > 0 });
+  }
+  const words = {
+    ...(d.name !== was.name && { name: d.name.trim() }),
+    ...(["printer_id", "paper_id", "cutter_id"] as const).reduce((o, k) => (ids[k] === (was[k] ?? "") ? o : { ...o, [k]: ids[k] }), {} as Partial<typeof ids>),
+    ...(d.notes !== was.notes && { notes: d.notes }),
+    ...(d.default !== was.default && { default: d.default }),
+  };
+  return Object.keys(words).length ? patchProfileWords(d.id, words) : was;
 }
 
 /** The account's print profiles: use one on this project, update one from it, make one the default. */
@@ -299,28 +336,16 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
   const save = useMutation({
     mutationKey: PROFILE_SAVE_KEY,
     scope: { id: "print-profile-save" },
-    mutationFn: async (snap: Draft) => {
-      let d: Omit<Draft, "nonce"> = snap;
-      if (snap.only) {
-        const now = (await listProfiles()).profiles.find((p) => p.id === snap.id);
-        if (!now) throw new Error("That profile was deleted.");
-        d = snap.only === "default" ? { ...now, default: true } : { ...now, settings: snap.settings };
-      }
-      return putProfile(d.id, {
-        name: d.name.trim(),
-        printer: d.printer.trim(),
-        paper: d.paper.trim(),
-        notes: d.notes,
-        default: d.default,
-        // Sheet order, empty slots, profile link and the calibration-sheet toggle belong to the project, not the printer.
-        settings: { ...(d.settings as object), sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null, calibrationCorrected: DEFAULT_SETTINGS.calibrationCorrected },
-      });
+    mutationFn: async (d: Draft) => {
+      if (d.only === "default") return patchProfileWords(d.id, { default: true });
+      if (d.only === "settings") return patchProfile(d.id, layoutOf(d.settings as PrintSettings));
+      return saveDraft(qc, d);
     },
     onSuccess: (saved, snap) => {
       keepProfile(qc, saved);
       setDraft((cur) => (cur?.nonce === snap.nonce ? null : cur));
-      // Saved from this sheet's settings: the project now follows that profile.
-      if (snap.settings === s) set((x) => ({ ...x, profileId: snap.id }), "profile");
+      // Saved from this sheet's settings: the project now follows that profile, a new one's numbers with it.
+      if (snap.settings === s) set((x) => ({ ...x, profileId: snap.id, ...(snap.was || snap.only ? {} : following(true)) }), "profile");
     },
   });
   const remove = useMutation({
@@ -334,7 +359,7 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
   const using = matchingProfile(s, profiles);
   // A new profile is usually another paper for the same printer.
   const base = using ?? profiles.find((p) => p.id === s.profileId) ?? profiles.find((p) => p.default);
-  const edit = (p: Profile, settings: unknown = p.settings): Draft => ({ nonce: Date.now(), id: p.id, name: p.name, printer: p.printer, paper: p.paper, notes: p.notes, default: p.default, settings });
+  const edit = (p: Profile, settings: unknown = p.settings): Draft => ({ nonce: Date.now(), id: p.id, name: p.name, gear: picksOf(p), notes: p.notes, default: p.default, settings, was: p });
   const list = useRef<HTMLUListElement>(null);
   const add = useRef<HTMLButtonElement>(null);
   // The form closed under the keyboard: on to the profile it was for, not the top of the page.
@@ -352,11 +377,11 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
   };
   const open = (d: Draft) => (save.reset(), setDraft(d));
   const update = async (p: Profile) => {
-    if (await ask({ title: `Update "${p.name}"?`, body: "This project's settings replace the ones it has.", confirm: "Update profile" })) send({ ...edit(p, s), only: "settings" });
+    if (await ask({ title: `Update "${p.name}"?`, body: "This project's layout replaces the one it has. Its back alignment, colour, Cut offset and cutter settings stay.", confirm: "Update profile" })) send({ ...edit(p, s), only: "settings" });
   };
   const drop = async (p: Profile) => {
     const logged = cleanCalibrationLog(p.calibration_log).length + cleanCutLog(p.cut_log).length > 0;
-    if (await ask({ title: `Delete "${p.name}"?`, body: logged ? "Its notes, calibration log and cut log go too." : p.notes ? "Its notes go too." : undefined, confirm: "Delete profile", danger: true })) remove.mutate(p.id);
+    if (await ask({ title: `Delete "${p.name}"?`, body: p.printer_id || p.cutter_id ? "Its printer, paper and cutter keep their numbers and sheets." : logged ? "Its notes, calibration log and cut log go too." : p.notes ? "Its notes go too." : undefined, confirm: "Delete profile", danger: true })) remove.mutate(p.id);
   };
   const form = draft && (
     <ProfileForm
@@ -407,7 +432,7 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
                         size="small"
                         aria-label={`Use ${p.name}`}
                         disabled={anySaving}
-                        onClick={() => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip, calibrationCorrected: x.calibrationCorrected, profileId: p.id }), "profile")}
+                        onClick={() => set((x) => onProfile(x, p), "profile")}
                       >
                         Use
                       </Button>
@@ -455,7 +480,7 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
             ref={add}
             size="small"
             disabled={anySaving}
-            onClick={() => open({ nonce: Date.now(), id: newProfileId(), name: "", printer: base?.printer ?? "", paper: "", notes: "", default: !profiles.length, settings: s })}
+            onClick={() => open({ nonce: Date.now(), id: newProfileId(), name: "", gear: base ? { ...picksOf(base), paper: { id: "" } } : noPicks, notes: "", default: !profiles.length, settings: s })}
           >
             New profile
           </Button>
@@ -573,6 +598,7 @@ function CutSettings({ settings: s, set }: { settings: PrintSettings; set: Updat
   return (
     <fieldset className="pp-cut">
       <legend>Cut settings (Silhouette Studio Send)</legend>
+      <NumberNote group="cut_settings" settings={s} />
       <Field label="Material">
         <input
           value={s.cutMaterial}
@@ -595,7 +621,8 @@ function CutSettings({ settings: s, set }: { settings: PrintSettings; set: Updat
 }
 
 /** Mat selector (Standard 12×12 vs Electrostatic 12×12), direct cut file downloads, and Cut Test Sheet offset. */
-function CutMatAndFiles({ settings: s, set, project, slots }: { settings: PrintSettings; set: Update; project?: PrintProject; slots: number[] }) {
+function CutMatAndFiles({ settings: s, set, project, projectId, slots }: { settings: PrintSettings; set: Update; project?: PrintProject; projectId?: string; slots: number[] }) {
+  const qc = useQueryClient();
   const g = grid(s);
   const { pageW, pageH, trims } = sheetTrims(s, slots);
   const shifted = cutTrims(trims, s);
@@ -605,6 +632,17 @@ function CutMatAndFiles({ settings: s, set, project, slots }: { settings: PrintS
   const name = project?.name ?? "Proxies";
   const profiles = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
   const words = profileWords(s, profiles.data?.profiles);
+  /** Made with the numbers as they are now; a cut file is noted, so the print log can say when its offset is out of date. */
+  const save = async (format: "studio3" | "dxf") => {
+    const x = (await numbersNow(qc, s))(s);
+    await (format === "studio3" ? saveFile(cutTemplateStudio3File(x, project, slots), studio3FileName(name, x)) : saveFile(cutTemplateDxfFile(x, project, slots), cutFileName(name, x, "dxf")));
+    noteCutFile(qc, projectId, x, format);
+  };
+  const testSheet = async (open: boolean) => {
+    const tab = open ? openPendingPdfTab("Building Cut test sheet.pdf…") : null;
+    const blob = cutTestPdf((await numbersNow(qc, s))(s), project, slots, words);
+    await (open ? openPdf(blob, "Cut test sheet.pdf", tab) : saveFile(blob, "Cut test sheet.pdf"));
+  };
   const hasOffset = s.cutShiftX !== 0 || s.cutShiftY !== 0;
   const field = <K extends keyof PrintSettings>(key: K) => (v: PrintSettings[K]) => set((x) => ({ ...x, [key]: v }), key);
   return (
@@ -624,21 +662,21 @@ function CutMatAndFiles({ settings: s, set, project, slots }: { settings: PrintS
           size="small"
           variant="primary"
           disabled={!!g.problem || !!studio3Issue || !!borderIssue || !trims.length}
-          onClick={() => void saveFile(cutTemplateStudio3File(s, project, slots), studio3FileName(name, s))}
+          onClick={() => void save("studio3")}
         >
           Studio file (.studio3)
         </Button>
-        <Button size="small" disabled={!!g.problem || !trims.length || cutScanBlocked} onClick={() => void saveFile(cutTestPdf(s, project, slots, words), "Cut test sheet.pdf")}>
+        <Button size="small" disabled={!!g.problem || !trims.length || cutScanBlocked} onClick={() => void testSheet(false)}>
           Cut test sheet (PDF)
         </Button>
-        <Button size="small" variant="quiet" disabled={!!g.problem || !trims.length || cutScanBlocked} onClick={() => void openPdf(cutTestPdf(s, project, slots, words), "Cut test sheet.pdf")}>
+        <Button size="small" variant="quiet" disabled={!!g.problem || !trims.length || cutScanBlocked} onClick={() => void testSheet(true)}>
           {canLocalMacPreview() ? "Open in Preview" : "Open"}
         </Button>
         <Button
           size="small"
           variant="outline"
           disabled={!!g.problem || !trims.length}
-          onClick={() => void saveFile(cutTemplateDxfFile(s, project, slots), cutFileName(name, s, "dxf"))}
+          onClick={() => void save("dxf")}
         >
           DXF (Studio Free)
         </Button>
@@ -659,6 +697,7 @@ function CutMatAndFiles({ settings: s, set, project, slots }: { settings: PrintS
       )}
       <fieldset className="pp-cut">
         <legend>Cut offset (from Cut Test Sheet)</legend>
+        <NumberNote group="cut_offset" settings={s} />
         <div className="pp-pair">
           <Num label="Landed right" value={s.cutShiftX} onChange={field("cutShiftX")} min={-3} max={3} step={0.05} />
           <Num label="Landed down" value={s.cutShiftY} onChange={field("cutShiftY")} min={-3} max={3} step={0.05} />
@@ -705,21 +744,23 @@ export function ProfileBar({ settings: s, set, onOpenProfiles }: { settings: Pri
   const save = useMutation({
     mutationKey: PROFILE_SAVE_KEY,
     scope: { id: "print-profile-save" },
-    // A profile holds the printer's settings: the project's own order and empty slots stay the project's.
-    mutationFn: (p: Profile) => putProfile(p.id, { name: p.name, printer: p.printer, paper: p.paper, notes: p.notes, default: p.default, settings: { ...s, sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null, calibrationCorrected: DEFAULT_SETTINGS.calibrationCorrected } }),
+    // Its layout only: what was measured is its printer's, paper's and cutter's, saved on purpose below.
+    mutationFn: (p: Profile) => patchProfile(p.id, layoutOf(s)),
     onSuccess: (saved, p) => {
       keepProfile(qc, saved);
       set((x) => ({ ...x, profileId: p.id }), "profile");
     },
   });
-  const putBack = (p: Profile) => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip, calibrationCorrected: x.calibrationCorrected, profileId: p.id }), "profile");
+  const putBack = (p: Profile) => set((x) => onProfile(x, p), "profile");
+  const kept = base && cleanSettings(base.settings);
+  const laidOutAsBase = !!kept && sameLayout(s, kept);
   if (!q.data) return null;
   return (
     <div className="pp-profile-bar">
-      {same ? (
+      {same || (base && laidOutAsBase) ? (
         <p className="small">
-          <StatusPill tone="good">Profile</StatusPill> <b>{same.name}</b>
-          {same.default ? " (default)" : ""}
+          <StatusPill tone="good">Profile</StatusPill> <b>{(same ?? base)!.name}</b>
+          {(same ?? base)!.default ? " (default)" : ""}
         </p>
       ) : base ? (
         <>
@@ -771,8 +812,85 @@ export function ProfileBar({ settings: s, set, onOpenProfiles }: { settings: Pri
         </div>
       )}
       {save.error && <ErrorText error={save.error} small />}
+      {base && kept && <OwnNumbers settings={s} set={set} profile={base} kept={kept} />}
     </div>
   );
+}
+
+/**
+ * The numbers a project keeps as its own instead of following its profile: every one made before
+ * profiles were followed (28 Dec 2026), and any changed by hand since. Nothing moves until asked.
+ */
+function OwnNumbers({ settings: s, set, profile, kept }: { settings: PrintSettings; set: Update; profile: Profile; kept: PrintSettings }) {
+  const qc = useQueryClient();
+  const groups = NUMBER_GROUPS.filter((g) => !s[LIVE_KEYS[g]] && (s.registration !== "none" || (g !== "cut_offset" && g !== "cut_settings")));
+  const rows = groups.map((g) => ({ g, now: currentNumbers(g, s, profile, kept) })).filter(({ g, now }) => !sameNumbers(g, s, now.value));
+  const follow = () => set((x) => ({ ...x, ...following(true) }), "profile");
+  const save = useMutation({
+    mutationKey: PROFILE_SAVE_KEY,
+    scope: { id: "print-profile-save" },
+    // Where it was when it was shown, and only what differs: the rest may have been measured again since.
+    mutationFn: (job: { on: Profile; from: PrintSettings; given: Partial<PrintSettings> }) => saveNumbers(qc, job.on, job.from, job.given),
+    onSuccess: follow,
+    onError: (e) => reloadMoved(qc, e),
+  });
+  if (!groups.length) return null;
+  const words = rows.map(({ g }) => GROUP_WORDS[g].toLowerCase());
+  const keep = async () => {
+    const shared = rows.some(({ now }) => now.state === "gear" || now.state === "unset");
+    const mine = groupNumbers(rows.map((r) => r.g), s);
+    const theirs = Object.assign({}, ...rows.map((r) => r.now.value)) as Partial<PrintSettings>;
+    const given = Object.fromEntries(Object.entries(mine).filter(([k, v]) => v !== theirs[k as keyof PrintSettings]));
+    if (await ask({ title: `Save this project's ${words.join(", ")}?`, body: shared ? "Every profile with the same printer, paper or cutter uses them too, and so does every project that follows one." : `They replace the ones in "${profile.name}".`, confirm: "Save numbers" })) save.mutate({ on: profile, from: s, given });
+  };
+  return (
+    <div className="pp-own-numbers small">
+      <p>{rows.length ? "This project has numbers of its own:" : "This project has its own copy of the profile's numbers, so measuring again won't change it."}</p>
+      {rows.length > 0 && (
+        <ul>
+          {rows.map(({ g, now }) => (
+            <li key={g}>
+              <b>{GROUP_WORDS[g]}</b>: {numberWords(g, s)}. {now.state === "unset" ? "Not measured in the profile yet." : `The profile's now: ${numberWords(g, now.value)}.`}
+            </li>
+          ))}
+        </ul>
+      )}
+      <ActionBar>
+        <Button size="small" disabled={save.isPending} onClick={follow}>
+          {rows.length ? "Use the profile's" : "Follow the profile"}
+        </Button>
+        {rows.length > 0 && (
+          <Button size="small" variant="quiet" disabled={save.isPending} onClick={() => void keep()}>
+            {save.isPending ? "Saving…" : "Save these to the profile"}
+          </Button>
+        )}
+      </ActionBar>
+      {save.error && <ErrorText error={save.error} small />}
+    </div>
+  );
+}
+
+/** Beside a followed number: whose it is, or that nobody has measured it yet. */
+function NumberNote({ group, settings: s }: { group: NumberGroup; settings: PrintSettings }) {
+  const q = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
+  const p = s[LIVE_KEYS[group]] ? q.data?.profiles.find((x) => x.id === s.profileId) : undefined;
+  if (!p) return null;
+  const { state } = currentNumbers(group, s, p, cleanSettings(p.settings));
+  const calibrate = `/print/calibrate?profile=${encodeURIComponent(p.id)}`;
+  const whose = group === "cut_offset" ? p.cutter : group === "cut_settings" ? [p.paper, p.cutter].filter(Boolean).join(" on ") : [p.printer, p.paper].filter(Boolean).join(" with ");
+  if (state === "unset")
+    return group === "backs" || group === "cut_offset" ? (
+      <p className="small">
+        <StatusPill tone="warn">Not calibrated</StatusPill> {group === "backs" ? `Nothing measured for ${whose} turned this way yet.` : `Nothing measured for ${whose} on this mat yet.`} <Link to={calibrate}>Calibrate</Link>
+      </p>
+    ) : null;
+  if (state === "ask")
+    return (
+      <p className="small">
+        <StatusPill tone="warn">Check</StatusPill> Your profiles disagree on this for {whose}. <Link to={calibrate}>Choose which is right</Link>
+      </p>
+    );
+  return <p className="small dim">{state === "gear" ? `Measured for ${whose}` : `From "${p.name}"`}: it changes here when you measure again. Typed here, it's this project's own.</p>;
 }
 
 /** What the cutting machine's options do, for the ones shown. */
@@ -821,7 +939,7 @@ function CuttingHelp({ settings: s }: { settings: PrintSettings }) {
           </p>
           <p>
             Cut offset &amp; settings: print the plain-paper Cut Test Sheet, read its edge gauges, cut it, then read its scales in Read the cut test sheet to set Landed right / Landed down first (log a few sheets and use the average). Start from Studio's setting for your paper, run Test Cut on a
-            scrap, and raise Force (up to 50 on Cameo 5) or add a pass until it cuts cleanly. Saved with your print profile; log each try in the print log.
+            scrap, and raise Force (up to 50 on Cameo 5) or add a pass until it cuts cleanly. The offset is your cutter's, by mat; the settings are the paper's with that cutter. Log each try in the print log.
           </p>
         </>
       )}
@@ -833,6 +951,7 @@ export function LayoutPanel({
   settings: s,
   set,
   project,
+  projectId,
   initialTab = "sheet",
   tab: tabProp,
   onTabChange,
@@ -840,6 +959,8 @@ export function LayoutPanel({
   settings: PrintSettings;
   set: Update;
   project?: PrintProject;
+  /** The owner's saved project, whose cut files are noted. */
+  projectId?: string;
   initialTab?: LayoutTab;
   tab?: LayoutTab;
   onTabChange?: (tab: LayoutTab) => void;
@@ -1278,7 +1399,7 @@ export function LayoutPanel({
                       Cutting on a Silhouette? Set up Cutter first: choosing Silhouette Card Maker can change how the sheet is turned. Then choose By hand, same end first: both sides
                       are measured from one paper edge, so sheets that feed a little long or short still line up.
                     </li>
-                    <li>Save these settings as a print profile, or update the one this project uses. The profile keeps the calibration log.</li>
+                    <li>Save these settings as a print profile that names your printer and paper: they keep the numbers and the sheets you read.</li>
                     <li>
                       Print two or three calibration sheets on the card stock you use, fed as you feed the cards: print the front, turn the sheet as the diagram shows, and drop the
                       arrow end straight into the rear feed first.
@@ -1287,7 +1408,7 @@ export function LayoutPanel({
                       Hold each sheet to a light from the back, type where each dark line crosses its scale, and press Only add this sheet to the log. Don't change the back settings
                       until every sheet is in: Yama reads each one against the settings as they are now.
                     </li>
-                    <li>Press Use the average, then update your profile. Calibrate again after changing the printer, the paper or how you turn the sheet.</li>
+                    <li>Press Use the average. Calibrate again after changing the printer, the paper or how you turn the sheet.</li>
                   </ol>
                   <p>
                     If your printer turns your card stock over itself, choose By the printer with the edge set in its own print dialog, and calibrate the same way.
@@ -1329,6 +1450,7 @@ export function LayoutPanel({
               <p className="small dim">No card back chosen yet: pick one at the top of Cards to print backs and show the note on fronts.</p>
             )}
             <hr className="pp-rule" />
+            <NumberNote group="backs" settings={s} />
             <div className="pp-pair">
               <Num label="Backs right" value={s.backOffsetX} onChange={field("backOffsetX")} min={-50} max={50} step={0.1} />
               <Num label="Backs down" value={s.backOffsetY} onChange={field("backOffsetY")} min={-50} max={50} step={0.1} />
@@ -1413,7 +1535,7 @@ export function LayoutPanel({
                 </Details>
               </div>
             )}
-            {s.registration !== "none" && <CutMatAndFiles settings={s} set={set} project={project} slots={cutSlots} />}
+            {s.registration !== "none" && <CutMatAndFiles settings={s} set={set} project={project} projectId={projectId} slots={cutSlots} />}
             {s.registration !== "none" && <CutSettings settings={s} set={set} />}
           </>
         )}
@@ -1499,6 +1621,7 @@ export function LayoutPanel({
             </Field>
 
             <hr className="pp-rule" />
+            <NumberNote group="colour" settings={s} />
             <div className="pp-pair">
               <Num label="Brightness" value={s.brightness} onChange={field("brightness")} min={-40} max={40} step={1} unit="%" />
               <Num label="Contrast" value={s.contrast} onChange={field("contrast")} min={-40} max={40} step={1} unit="%" />
@@ -1526,8 +1649,8 @@ export function LayoutPanel({
             title="Print profiles"
             help={
               <p>
-                A profile keeps these settings for one printer and paper: page, grid, bleed, guides, duplex offsets, resolution, upscaling and colour, with the printer's own
-                settings in your words.
+                A profile is a printer, a paper, a cutting machine and a layout. The layout is the profile's own; back alignment, colour, Cut offset and cutter settings belong to the
+                gear, so measuring one again changes every project that follows a profile with it.
               </p>
             }
           />

@@ -245,7 +245,9 @@ async fn list_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, 
     .bind(q.project.as_deref())
     .fetch_one(&st.pool)
     .await?;
-    Ok(Json(json!({"entries": entries, "next": next, "printed": printed, "last_printed": last})))
+    // Cut files on their computer whose offset has changed since: with the newest entries only.
+    let old = if q.before.is_none() { super::cut_files::out_of_date(&st.pool, &user.id, q.project.as_deref()).await? } else { vec![] };
+    Ok(Json(json!({"entries": entries, "next": next, "printed": printed, "last_printed": last, "old_cut_files": old})))
 }
 
 async fn put_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Json(body): Json<Value>) -> AppResult<Json<Value>> {

@@ -1,13 +1,15 @@
 // The colour test sheet (core colourTest.ts): one of the project's cards at eight colour settings,
 // printed once on each foil or other paper, then the best one by eye used on this project or kept
 // in that paper's print profile. Nothing is applied until it's asked for.
-import { cleanSettings, COLOUR_TRIES, colourWords, DEFAULT_SETTINGS, grid, withColour, type PrintProject, type PrintSettings } from "@yama/core/print";
+import { asProfile, COLOUR_TRIES, colourWords, grid, layoutOnly, withColour, type PrintProject, type PrintSettings } from "@yama/core/print";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { ActionBar, Button, Details, ErrorText, Field } from "../components/ui";
 import { canLocalMacPreview, openPdf, openPendingPdfTab, saveFile } from "../download";
-import { listProfiles, profilesKey, putProfile } from "./api";
+import { type At, listProfiles, patchProfile, profilesKey, putProfile } from "./api";
 import { profileWords } from "./ExportDialog";
+import { picksOf } from "./GearFields";
+import { placeOf, reloadMoved, settlePicks } from "./gearNumbers";
 import { keepProfile, newProfileId, PROFILE_SAVE_KEY } from "./profileCache";
 import { colourTestPdf, colourTestSettings } from "./render";
 
@@ -61,39 +63,33 @@ export function ColourTest({ settings: s, set, project }: { settings: PrintSetti
   const save = useMutation({
     mutationKey: PROFILE_SAVE_KEY,
     scope: { id: "print-profile-save" },
-    mutationFn: async (job: { id: string | null; draftId: string; name: string; paper: string; letter: string }) => {
+    mutationFn: async (job: { id: string | null; draftId: string; name: string; paper: string; letter: string; at?: At }) => {
       const colour = COLOUR_TRIES.find((t) => t.letter === job.letter)!.colour;
-      if (job.id) {
-        // As it is now, with only its colour changed: it may have been edited since the list was read.
-        const now = (await listProfiles()).profiles.find((p) => p.id === job.id);
-        if (!now) throw new Error("That profile was deleted.");
-        const { name, printer, paper, notes } = now;
-        return putProfile(now.id, { name, printer, paper, notes, default: now.default, settings: withColour(cleanSettings(now.settings), colour) });
-      }
+      // Only its colour changes: the printer's with that paper, so every profile with both has it.
+      if (job.id) return patchProfile(job.id, colour, job.at);
       const base = list.find((p) => p.id === s.profileId) ?? list.find((p) => p.default);
-      return putProfile(job.draftId, {
-        name: job.name.trim(),
-        printer: base?.printer ?? "",
-        paper: job.paper.trim(),
-        notes: "",
-        default: false,
-        settings: { ...withColour(s, colour), sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null, calibrationCorrected: DEFAULT_SETTINGS.calibrationCorrected },
-      });
+      const paper = job.paper.trim();
+      const ids = await settlePicks(qc, { printer: base ? picksOf(base).printer : { id: "" }, cutter: base ? picksOf(base).cutter : { id: "" }, paper: paper ? { id: job.draftId, add: paper } : { id: "" } });
+      // The layout with that colour: what was measured on the other paper stays with it.
+      return putProfile(job.draftId, { name: job.name.trim(), ...ids, notes: "", default: false, settings: withColour(layoutOnly(asProfile(s)), colour), keep_numbers: true });
     },
+    onError: (e) => reloadMoved(qc, e),
     onSuccess: (p, job) => {
       keepProfile(qc, p);
       if (job.id === null) setDraftId(newProfileId());
       const colour = COLOUR_TRIES.find((t) => t.letter === job.letter)!.colour;
       // A project already on that profile stays on it; any other keeps its own colour.
       const here = job.id !== null && s.profileId === p.id;
-      if (here) set((x) => (x.profileId === p.id ? withColour(x, colour) : x), "colour");
+      // One that follows its colour takes it from the profile kept above; set here it would read as a
+      // colour of the project's own (core `ownWhatChanged`).
+      if (here && !s.liveColour) set((x) => (x.profileId === p.id && !x.liveColour ? { ...withColour(x, colour), liveColour: true } : x), "colour");
       setInto(p.id);
       setSaved(`Saved ${job.letter} (${colourWords(colour)}) in "${p.name}".${here ? "" : ` It's used when you pick that profile.`}`);
     },
   });
   const send = () => {
     if (!pick || qc.isMutating({ mutationKey: PROFILE_SAVE_KEY }) > 0) return;
-    save.mutate({ id: target?.id ?? null, draftId, name, paper: stock, letter: pick.letter });
+    save.mutate({ id: target?.id ?? null, draftId, name, paper: stock, letter: pick.letter, at: target && placeOf(target, pick.colour) });
   };
 
   return (
@@ -175,7 +171,7 @@ export function ColourTest({ settings: s, set, project }: { settings: PrintSetti
             </Button>
           </ActionBar>
           <p className="small dim" aria-live="polite">
-            {saved ?? (target ? "Only its colour changes." : "It takes this project's settings with that colour.")}
+            {saved ?? (target ? "Only its colour changes." : "It takes this project's layout with that colour.")}
           </p>
           {!!save.error && <ErrorText error={save.error} small />}
           {!!profiles.error && <ErrorText error={profiles.error} small />}

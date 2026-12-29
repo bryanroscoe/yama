@@ -980,6 +980,10 @@
               "done"
             ],
             "type": "string"
+          },
+          "use_current_numbers": {
+            "description": "Optional: true to print with its profile's printer, paper and cutter numbers as they are, now and after each change, not its own copy.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1423,6 +1427,11 @@
             "pattern": "^[A-Za-z0-9_-]+$",
             "type": "string"
           },
+          "printer": {
+            "description": "Optional: the printer it was printed on. Refused if the profile has another.",
+            "maxLength": 120,
+            "type": "string"
+          },
           "profile": {
             "description": "Optional: the profile's id or name. Default: their default profile.",
             "maxLength": 200,
@@ -1593,6 +1602,11 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "cutter": {
+            "description": "Optional: the cutter it was cut on. Refused if the profile has another.",
+            "maxLength": 120,
+            "type": "string"
+          },
           "op_id": {
             "description": "Optional: your own id for the sheet, so a retry adds it once.",
             "maxLength": 64,
@@ -1915,7 +1929,7 @@
           },
           "value": {
             "additionalProperties": false,
-            "description": "All of them; one left out is 0 or none.",
+            "description": "The ones to change. One left out stays as it is, or is 0 or none when none are set yet.",
             "properties": {
               "backOffsetX": {
                 "description": "mm, plus is right.",

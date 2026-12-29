@@ -267,7 +267,7 @@ describe("reading the cut test sheet", () => {
     const starts = (label: string) => host.querySelector<HTMLInputElement>(`input[aria-label="Printed with: ${label}"]`)!.value;
     await act(async () => rememberSheet({ ...s, backOffsetX: 0.9 }));
     expect(starts("Backs right")).toBe("0.9");
-    await act(async () => rememberCutFile({ cutShiftX: 0.3, cutShiftY: -0.8 }));
+    await act(async () => rememberCutFile({ ...s, cutShiftX: 0.3, cutShiftY: -0.8 }));
     expect([starts("Backs right"), starts("Landed right"), starts("Landed down")]).toEqual(["0.9", "0.3", "-0.8"]);
     // With readings typed, a newer sheet doesn't change what they were read off.
     await readShift([1]);

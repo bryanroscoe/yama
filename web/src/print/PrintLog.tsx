@@ -5,12 +5,13 @@
 // cutting machine's settings and whether it went through (8 Dec 2026: his first cut, on a print
 // not yet dry, didn't go through everywhere, and only settings that worked had a place).
 import { fmtDate, fmtDateTime } from "@yama/core";
+import { MAT_WORDS, numberWords } from "@yama/core/print";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { HelpPopover } from "../components/HelpPopover";
 import { ActionBar, BackLink, Button, EmptyState, ErrorText, Field, Loading, PageHeader, Segmented, StatusPill } from "../components/ui";
-import { deleteLog, listLog, logKey, putLog, type CutTry, type LogEntry } from "./api";
+import { deleteLog, dropCutFile, listLog, logKey, putLog, type CutTry, type LogEntry, type OldCutFile } from "./api";
 import "./print.css";
 
 export const MODE_WORDS: Record<LogEntry["mode"], string> = { fronts: "Fronts", duplex: "Fronts and backs", backs: "Backs", alignment: "Duplex test sheet" };
@@ -183,6 +184,39 @@ function Entry({ e }: { e: LogEntry }) {
   );
 }
 
+/** Cut files on their computer from before the Cut offset last changed: a file can't change, so it has to be made again. */
+function OldCutFiles({ files }: { files: OldCutFile[] }) {
+  const qc = useQueryClient();
+  const drop = useMutation({ mutationFn: (id: string) => dropCutFile(id), onSuccess: () => void qc.invalidateQueries({ queryKey: ["print-log"] }) });
+  if (!files.length) return null;
+  return (
+    <section className="pp-question" aria-label="Cut files to make again">
+      <p>
+        <StatusPill tone="warn">Make again</StatusPill> {files.length === 1 ? "A cut file you downloaded has" : "Cut files you downloaded have"} an old Cut offset
+      </p>
+      <p className="small dim">You've measured the cutter again since. Open the project and choose Print to make the file with the offset it has now.</p>
+      <ul>
+        {files.map((f) => (
+          <li key={f.id}>
+            <span>
+              <Link to={`/print/${encodeURIComponent(f.project_id)}`}>{f.project_name}</Link>{" "}
+              <span className="small dim">
+                .{f.format} made {fmtDateTime(f.made_at)}
+                {f.cutter ? ` for ${f.cutter}` : ""}, {MAT_WORDS[f.mat].toLowerCase()}: {numberWords("cut_offset", f.offset)}. Now {numberWords("cut_offset", f.now)}.
+                {f.own_offset && " This project keeps its own Cut offset: choose \"Use the profile's\" in its Layout first, or the new file will have the old one too."}
+              </span>
+            </span>
+            <Button size="small" variant="quiet" disabled={drop.isPending} aria-label={`Dismiss the cut file of ${f.project_name}`} onClick={() => drop.mutate(f.id)}>
+              Dismiss
+            </Button>
+          </li>
+        ))}
+      </ul>
+      {drop.error && <ErrorText error={drop.error} small />}
+    </section>
+  );
+}
+
 export function PrintLog() {
   const q = useInfiniteQuery({
     queryKey: logKey(),
@@ -210,11 +244,15 @@ export function PrintLog() {
       ) : q.error ? (
         <ErrorText error={q.error} retry={() => void q.refetch()} />
       ) : !entries.length ? (
-        <EmptyState variant="panel" title="Nothing printed yet">
-          Open a project and choose Print: each PDF you make shows here.
-        </EmptyState>
+        <>
+          <OldCutFiles files={q.data.pages[0]?.old_cut_files ?? []} />
+          <EmptyState variant="panel" title="Nothing printed yet">
+            Open a project and choose Print: each PDF you make shows here.
+          </EmptyState>
+        </>
       ) : (
         <>
+          <OldCutFiles files={q.data.pages[0]?.old_cut_files ?? []} />
           <ul className="pp-rows">
             {entries.map((e) => (
               <Entry key={e.id} e={e} />

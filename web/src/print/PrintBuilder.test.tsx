@@ -9,7 +9,7 @@ const mock = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), api: mock.api }));
 // Holo stamps are looked at on MPC Autofill's image service: here every picture has none.
 vi.mock("./stamps", () => ({ checkStamp: vi.fn(async () => false), knownStamp: () => undefined, useStamp: () => undefined }));
-import { cleanSettings } from "@yama/core/print";
+import { cleanSettings, DEFAULT_SETTINGS } from "@yama/core/print";
 import { PrintBuilder } from "./PrintBuilder";
 import { PrintProjects } from "./PrintProjects";
 import { SharedPrint } from "./SharedPrint";
@@ -129,6 +129,44 @@ describe("the print builder", () => {
     }
   });
 
+  it("takes its profile's new numbers while it follows them, and keeps one typed here as its own", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const at = { created_at: "2026-12-06T10:00:00Z", updated_at: "2026-12-06T10:00:00Z", name: "Matte", printer: "ET-8550", paper: "Matte 250g", notes: "", default: true };
+      const kept = cleanSettings({ page: "letter", flip: "hand", landscape: true, backOffsetY: 0.4, brightness: 5 });
+      const live = { liveBacks: true, liveColour: true, liveCutOffset: true, liveCutSettings: true };
+      const profile = {
+        ...at, id: "matte001", printer_id: "printer1", paper_id: "paperm01", cutter_id: "", cutter: "", settings: kept,
+        numbers: { backs: "gear", colour: "gear", cut_offset: "unset", cut_settings: "unset" }, gear_numbers: { backs: { "hand/landscape": { backOffsetY: 0.4 } }, colour: { "": { brightness: 5 } } },
+      };
+      const answer = mock.api.getMockImplementation()!;
+      mock.api.mockImplementation(async (path: string, init?: { method?: string }) => {
+        if (path === "/api/print/profiles") return { profiles: [profile], max: 50 };
+        // Its own copy of the colour, from before: following only the backs.
+        if (path === "/api/print/projects/p1" && !init?.method) return { ...project, doc: { ...doc, settings: { ...doc.settings, ...live, liveColour: false, flip: "hand", landscape: true, profileId: "matte001", backOffsetY: 0.1, brightness: 12 } } };
+        return answer(path, init);
+      });
+      const saved = () => mock.api.mock.calls.filter(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT").at(-1)?.[1].json.doc.settings;
+      await show("/print/p1");
+      await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+      await act(async () => vi.advanceTimersByTimeAsync(1500));
+      await settled(() => expect(saved()).toMatchObject({ backOffsetY: 0.4, liveBacks: true, brightness: 12, liveColour: false }));
+      // Not a change of the user's to undo.
+      expect(button("Undo").disabled).toBe(true);
+      // The layout's Backs tab, not the preview's Backs side.
+      await act(async () => [...document.querySelectorAll("button")].filter((b) => b.textContent === "Backs").at(-1)!.click());
+      const field = [...document.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Backs down"))!.querySelector("input")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "1");
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(1500));
+      await settled(() => expect(saved()).toMatchObject({ backOffsetY: 1, liveBacks: false, liveCutOffset: true }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("makes quick changes to one count one undo step, and undoes no further", async () => {
     await show("/print/p1");
     await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
@@ -243,6 +281,24 @@ describe("the print builder", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("changes only the card back of the default profile, not the numbers it was read with", async () => {
+    client.setQueryData(["print-mpc-backs"], [{ id: "k".repeat(25), name: "Proxy The Gathering.png", source: "JuxT Cardbacks", dpi: 1210, size: null, ext: "png" }]);
+    const base = mock.api.getMockImplementation()!;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string }) => {
+      if (path === "/api/print/defaults") return { settings: { ...DEFAULT_SETTINGS, profileId: "matte001", cutShiftY: -0.6 } };
+      if (path === "/api/print/profiles/matte001") return { id: "matte001", settings: {} };
+      return base(path, init);
+    });
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+    await act(async () => (host.querySelector(".pp-back .pp-line-pic") as HTMLButtonElement).click());
+    await settled(() => expect(document.body.textContent).toContain("New projects start with the back I pick"));
+    await act(async () => (document.querySelector('[role=dialog] input[type=checkbox]') as HTMLInputElement).click());
+    await act(async () => (document.querySelector("[role=dialog] .pp-choice") as HTMLButtonElement).click());
+    await settled(() => expect(document.body.textContent).toContain("New projects will start with this card back."));
+    expect(mock.api.mock.calls.filter(([p, i]) => i?.method && p.startsWith("/api/print/") && !p.startsWith("/api/print/projects")).map(([p, i]) => [p, i.method, i.json])).toEqual([["/api/print/profiles/matte001", "PATCH", { settings: { cardBack: "magic" } }]]);
   });
 
   it("makes a card back the one new projects start with", async () => {

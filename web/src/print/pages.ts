@@ -5,4 +5,5 @@ export { NewPrintProject, PrintProjects } from "./PrintProjects";
 export { SharedPrint } from "./SharedPrint";
 export { CustomCards } from "./CustomCards";
 export { Calibrate } from "./Calibrate";
+export { GearPage } from "./GearPage";
 export { CustomCardPage } from "./CustomCardStudio";

@@ -186,7 +186,7 @@ describe("the laptop rail", () => {
     await act(async () => new Promise((r) => setTimeout(r, 0)));
     expect(host.querySelector(".nav-heading")?.textContent).toBe("Workshop");
     expect(tabs().map((a) => a.textContent)).toEqual(["Play", "Decks", "Cards", "Scan", "Collection", "Playgroup", "Plans", "Print", "Simulations"]);
-    expect([...host.querySelectorAll(".nav-pages a")].map((a) => a.textContent)).toEqual(["Projects", "Custom cards", "Calibrate", "Print log"]);
+    expect([...host.querySelectorAll(".nav-pages a")].map((a) => a.textContent)).toEqual(["Projects", "Custom cards", "Calibrate", "Equipment", "Print log"]);
     expect(host.querySelector(".tab-sections.for-laptop")?.className).toContain("in-rail");
   });
 

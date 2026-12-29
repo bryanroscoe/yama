@@ -17,6 +17,7 @@ import {
   isSheetMarkedReprint,
   isTwoSidedDfc,
   markSheetReprint,
+  ownWhatChanged,
   paginate,
   placedKey,
   printProblem,
@@ -24,6 +25,7 @@ import {
   settingForBack,
   togglePlacedReprint,
   turnedToPortrait,
+  upToDate,
   type ImageRef,
   type Placed,
   type PrintCard,
@@ -38,7 +40,7 @@ import { HelpPopover } from "../components/HelpPopover";
 import { SITE_FOOT } from "../components/siteFrame";
 import { ActionBar, BackLink, Button, EmptyState, ErrorText, Loading, PageHeader, Pager, Segmented, StatusPill } from "../components/ui";
 import { UnsavedPrompt } from "../unsaved";
-import { defaultsKey, getDefaults, listLog, logKey, profilesKey, projectKey, projectsKey, putDefaults, searchMpc, setStatus, type ProjectFull, type Status } from "./api";
+import { defaultsKey, getDefaults, listLog, listProfiles, logKey, patchProfile, profilesKey, projectKey, projectsKey, putDefaults, searchMpc, setStatus, type ProjectFull, type Status } from "./api";
 import { ArtPicker, mpcKey, seedMpc, type Target } from "./ArtPicker";
 import { BatchDialog } from "./BatchDialog";
 import { addCards, CardsPanel, deckLines } from "./CardsPanel";
@@ -301,6 +303,18 @@ function Builder({ id }: { id: string }) {
     })();
   }, [project, deckId, ed.change, search, setSearch, qc]);
 
+  // The numbers it follows are its profile's as they are now: measured again, in Calibrate or by
+  // Claude, they change here too, saved without an undo step of their own.
+  const profiles = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
+  const settingsNow = project?.settings;
+  useEffect(() => {
+    const p = settingsNow && profiles.data?.profiles.find((x) => x.id === settingsNow.profileId);
+    if (!p) return;
+    const kept = cleanSettings(p.settings);
+    if (upToDate(settingsNow, p, kept) === settingsNow) return;
+    ed.change((x) => (x.settings.profileId === p.id ? { ...x, settings: upToDate(x.settings, p, kept) } : x), null, { quiet: true });
+  }, [settingsNow, profiles.data, ed.change]);
+
   // Undo and redo from the keyboard, outside text fields (they keep their own).
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -365,7 +379,7 @@ function Builder({ id }: { id: string }) {
   const portraitPdf = turnedToPortrait(g, s);
   const sheetRatio = portraitPdf ? g.pageH / g.pageW : g.pageW / g.pageH;
   const guide = !g.problem ? feedGuide(g, s, `PAGE ${2 * Math.max(1, activePages.length)}: ${feedWords(s)}`) : null;
-  const set = (f: (x: PrintSettings) => PrintSettings, group?: string) => ed.change((p) => ({ ...p, settings: cleanSettings(f(p.settings)) }), group ?? null);
+  const set = (f: (x: PrintSettings) => PrintSettings, group?: string) => ed.change((p) => ({ ...p, settings: ownWhatChanged(p.settings, cleanSettings(f(p.settings))) }), group ?? null);
   const hasUploads =
     project.cards.some((c) => c.front?.src === "upload" || c.front?.src === "custom" || c.back?.src === "upload" || c.back?.src === "custom") ||
     project.back?.src === "upload" ||
@@ -406,7 +420,10 @@ function Builder({ id }: { id: string }) {
       // With no profile yet this makes one: the double-faced settings are named, as leaving them
       // out means a saved profile's older ones.
       const { dfcBacks, dfcOwnSheet } = DEFAULT_SETTINGS;
-      await putDefaults({ ...((d.settings as object | null) ?? { dfcBacks, dfcOwnSheet }), cardBack });
+      const profileId = (d.settings as Partial<PrintSettings> | null)?.profileId;
+      // Only the back: its other settings, and its numbers, are the server's.
+      if (profileId) await patchProfile(profileId, { cardBack });
+      else await putDefaults({ ...((d.settings as object | null) ?? { dfcBacks, dfcOwnSheet }), cardBack });
       void qc.invalidateQueries({ queryKey: profilesKey });
       void qc.invalidateQueries({ queryKey: defaultsKey });
       setBackNote(cardBack ? "New projects will start with this card back." : "New projects will start with MPC Autofill's first card back.");
@@ -819,7 +836,7 @@ function Builder({ id }: { id: string }) {
                 </Button>
               </div>
             )}
-            <LayoutPanel settings={s} set={set} project={project} tab={layoutTab} onTabChange={setLayoutTab} />
+            <LayoutPanel settings={s} set={set} project={project} projectId={id} tab={layoutTab} onTabChange={setLayoutTab} />
           </section>
         </div>
       </div>

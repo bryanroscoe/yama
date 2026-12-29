@@ -302,7 +302,7 @@ pub(super) async fn save_numbers(c: Ctx<'_>, args: &Value) -> AppResult<String> 
             if let Some(k) = v.as_object().and_then(|o| o.keys().find(|k| !group.keys().contains(&k.as_str()))) {
                 return Err(AppError::bad(format!("value.{k}: {} takes {}", group.name(), group.keys().join(", "))));
             }
-            Some(gear::clean_numbers(group, v)?)
+            Some(gear::some_given(group, v)?)
         }
         None if clear => None,
         None => return Err(AppError::bad("value: the numbers to set, or clear true for none")),
@@ -323,13 +323,13 @@ pub(super) async fn save_numbers(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         _ => String::new(),
     };
     st.limits.print_saves.check_user(user)?;
-    let (whose, account) = gear::write(&st.pool, &user.id, |a| {
+    let ((whose, value), account) = gear::write(&st.pool, &user.id, |a| {
         let id = |kind: &'static str, w: Option<&str>| w.map(|w| find(a, kind, w).map(|i| (i.id.clone(), i.name.clone()))).transpose();
         let (p, q, r) = (id("printer", printer)?, id("paper", paper)?, id("cutter", cutter)?);
         let whose = [&p, &q, &r].into_iter().flatten().map(|x| x.1.clone()).collect::<Vec<_>>().join(" with ");
         let one = |x: Option<(String, String)>| x.map(|x| x.0).unwrap_or_default();
-        a.set_gear_number(group, &Target { what: group.name().into(), ids: Ids { printer: one(p), paper: one(q), cutter: one(r) }, key: key.clone() }, value.as_ref(), everyone)?;
-        Ok(whose)
+        let value = a.set_gear_number(group, &Target { what: group.name().into(), ids: Ids { printer: one(p), paper: one(q), cutter: one(r) }, key: key.clone() }, value.as_ref(), everyone)?;
+        Ok((whose, value))
     })
     .await?;
     let asks = account.profiles.iter().filter(|p| account.states(p).contains(&(group, "ask"))).map(|p| p.name.as_str()).collect::<Vec<_>>();
@@ -441,4 +441,64 @@ pub(super) async fn record_studio(c: Ctx<'_>, args: &Value) -> AppResult<String>
         if log.len() == 1 { "sheet is" } else { "sheets are" },
         if due.is_empty() { String::new() } else { format!(" A new cut test is needed on: {}.", due.join(", ")) }
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{call, key};
+    use crate::testutil::{app, power_user, send};
+    use axum::http::{Method, StatusCode};
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn measures_follows_and_says_when_a_cut_file_is_old() {
+        let (app, pool) = app().await;
+        let (_, session) = power_user(&pool, "owner@example.com").await;
+        let k = key(&app, &session, Some("mcp")).await;
+        let ok = async |tool: &str, args: serde_json::Value| {
+            let (err, said) = call(&app, &k, tool, args).await;
+            assert!(!err, "{tool}: {said}");
+            said
+        };
+        ok("save_print_gear", json!({"kind": "printer", "name": "Photo printer"})).await;
+        ok("save_print_gear", json!({"kind": "paper", "name": "Matte", "page": "letter", "notes": "Dry overnight"})).await;
+        ok("save_print_gear", json!({"kind": "cutter", "name": "Cameo"})).await;
+        ok("save_printer_preset", json!({"printer": "Photo printer", "paper": "Matte", "name": "ICC matte", "computer": "Studio", "thick": true})).await;
+        ok("save_print_profile", json!({"name": "Matte cards", "printer": "Photo printer", "paper": "Matte", "cutter": "Cameo", "settings": {"cutMat": "electrostatic"}})).await;
+        ok("save_print_numbers", json!({"what": "cut_offset", "cutter": "Cameo", "mat": "electrostatic", "value": {"cutShiftY": -0.6}, "everyone": true})).await;
+        let gear = ok("get_print_gear", json!({})).await;
+        for words in ["Printer \"Photo printer\"", "Dry overnight", "backs not calibrated", "preset \"ICC matte\" on Studio", "thick paper on"] {
+            assert!(gear.contains(words), "{words}: {gear}");
+        }
+        assert!(ok("get_print_profiles", json!({"profile": "Matte cards"})).await.contains("When printing, choose: preset \"ICC matte\" on Studio"));
+
+        // A project with a copy of its own, its cut file made with that.
+        let (_, list) = send(&app, Method::GET, "/api/print/profiles", Some(&session), None).await;
+        let profile = list["profiles"][0]["id"].as_str().unwrap().to_string();
+        let doc = json!({"cards": [{"id": "l1", "name": "Island", "count": 1, "front": null}], "back": null, "settings": {"profileId": profile, "cutMat": "electrostatic", "cutShiftY": -0.6}});
+        let (status, made) = send(&app, Method::PUT, "/api/print/projects/project-0001", Some(&session), Some(json!({"name": "Blue", "version": 0, "doc": doc}))).await;
+        assert_eq!(status, StatusCode::OK, "{made}");
+        let file = json!({"project_id": "project-0001", "profile_id": profile, "mat": "electrostatic", "offset": {"cutShiftX": 0, "cutShiftY": -0.6}, "format": "studio3"});
+        assert_eq!(send(&app, Method::PUT, "/api/print/cut-files/cutfile-01", Some(&session), Some(file)).await.0, StatusCode::OK);
+        // One number of the two: the other stays, and the answer says both.
+        let said = ok("save_print_numbers", json!({"what": "cut_offset", "cutter": "Cameo", "mat": "electrostatic", "value": {"cutShiftX": 0.1}})).await;
+        assert!(said.contains("right +0.10 mm, down -0.60 mm"), "{said}");
+        ok("save_print_numbers", json!({"what": "cut_offset", "cutter": "Cameo", "mat": "electrostatic", "value": {"cutShiftX": 0}})).await;
+        let read = async || ok("get_print_projects", json!({"project": "project-0001"})).await;
+        assert!(!read().await.contains("out of date"));
+        ok("save_print_numbers", json!({"what": "cut_offset", "cutter": "Cameo", "mat": "electrostatic", "value": {"cutShiftY": -0.2}, "everyone": true})).await;
+        let said = read().await;
+        assert!(said.contains("It keeps its own copy of the") && said.contains("out of date") && said.contains("use_current_numbers"), "{said}");
+        assert!(ok("update_print_project", json!({"project": "project-0001", "use_current_numbers": true})).await.contains("it now uses its profile's"));
+        assert!(ok("update_print_project", json!({"project": "project-0001", "use_current_numbers": true})).await.contains("already used"));
+        assert!(read().await.contains("as they are now"));
+        let (_, p) = send(&app, Method::GET, "/api/print/projects/project-0001", Some(&session), None).await;
+        assert_eq!(p["doc"]["settings"]["cutShiftY"], -0.2);
+
+        // Another account finds none of it.
+        let (_, other) = power_user(&pool, "other@example.com").await;
+        let other = key(&app, &other, Some("mcp")).await;
+        assert!(call(&app, &other, "update_print_project", json!({"project": "project-0001", "use_current_numbers": true})).await.0);
+        assert!(call(&app, &other, "get_print_gear", json!({})).await.1.contains("no printers, papers or cutters yet"));
+    }
 }

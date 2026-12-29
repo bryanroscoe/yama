@@ -1,7 +1,7 @@
 // The print project endpoints (server/src/print.rs) and MPC Autofill's image search
 // (server/src/mpc.rs, through the server: mpcfill.com sends no CORS headers).
 import type { MpcImage } from "@yama/core/plan";
-import type { CalibrationRecord, CutRecord, ImageRef, PrintProject, PrintSettings } from "@yama/core/print";
+import type { CalibrationRecord, CutMat, CutRecord, GearProfile, ImageRef, NumberGroup, PageSize, PrintProject, PrintSettings } from "@yama/core/print";
 import { api } from "../api";
 
 export type Visibility = "private" | "link" | "public";
@@ -109,11 +109,18 @@ export const recordBatch = (id: string, body: { batch_id: string; sets: number; 
 
 // ── print profiles: named settings for a printer and its paper ─────────────
 
-export interface Profile {
+export interface Profile extends GearProfile {
   id: string;
   name: string;
   printer: string;
   paper: string;
+  /** The printer, paper and cutter it names, by id ("" for none), and the cutter's name. */
+  printer_id?: string;
+  paper_id?: string;
+  cutter_id?: string;
+  cutter?: string;
+  /** What to choose in the computer's print dialog for its printer and paper. */
+  preset?: Preset | null;
   notes: string;
   default: boolean;
   settings: unknown;
@@ -127,17 +134,28 @@ export interface Profile {
 
 export const profilesKey = ["print-profiles"] as const;
 export const listProfiles = (signal?: AbortSignal) => api<{ profiles: Profile[]; max: number }>("/api/print/profiles", { signal });
-export const putProfile = (id: string, p: { name: string; printer: string; paper: string; notes: string; default: boolean; settings: unknown }) =>
+/** With `printer_id`, `paper_id` and `cutter_id` its numbers are theirs; `keep_numbers` counts the settings' own as measured with them. */
+export type ProfileBody = { name: string; notes: string; default: boolean; settings: unknown; keep_numbers?: boolean } & (
+  | { printer: string; paper: string }
+  | { printer_id: string; paper_id: string; cutter_id: string }
+);
+export const putProfile = (id: string, p: ProfileBody) =>
   api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}`, { method: "PUT", json: p });
-/** Changes only these settings of a profile, on the server's own copy: an edit made elsewhere meanwhile is kept. */
-export const patchProfile = (id: string, settings: Partial<PrintSettings>) =>
-  api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}`, { method: "PATCH", json: { settings } });
+/**
+ * Where a profile was when its numbers were read or typed: whose they are, and the mat or turn. The
+ * server refuses them (409) if it has other gear, another mat or another turn by then.
+ */
+export type At = Partial<Record<NumberGroup, { printer_id?: string; paper_id?: string; cutter_id?: string; key?: string }>>;
+const given = (at?: At) => (at && Object.keys(at).length ? { at } : {});
+/** Changes only these settings of a profile, on the server's own copy: an edit made elsewhere meanwhile is kept. Give `at` with measured numbers. */
+export const patchProfile = (id: string, settings: Partial<PrintSettings>, at?: At) =>
+  api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}`, { method: "PATCH", json: { settings, ...given(at) } });
 /** Changes only these words of a profile (or whether it's the default), likewise: its settings and logs stay as the server has them. */
-export const patchProfileWords = (id: string, words: Partial<Pick<Profile, "name" | "printer" | "paper" | "notes" | "default">>) =>
+export const patchProfileWords = (id: string, words: Partial<Pick<Profile, "name" | "printer_id" | "paper_id" | "cutter_id" | "notes" | "default">> & { settings?: Partial<PrintSettings>; own?: Partial<Record<NumberGroup, "keep" | "follow">> }) =>
   api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}`, { method: "PATCH", json: words });
 /** Adds a calibration sheet to a profile's log (once per record id). */
-export const addCalibration = (id: string, record: CalibrationRecord) =>
-  api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}/calibration`, { method: "POST", json: { record } });
+export const addCalibration = (id: string, record: CalibrationRecord, at?: At) =>
+  api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}/calibration`, { method: "POST", json: { record, ...given(at) } });
 const sheetAt = (id: string, record: string) => `/api/print/profiles/${encodeURIComponent(id)}/calibration/${encodeURIComponent(record)}`;
 /** Leaves one sheet out of the average, or puts it back. */
 export const skipCalibration = (id: string, record: string, skip: boolean) => api<Profile>(sheetAt(id, record), { method: "PUT", json: { skip } });
@@ -145,13 +163,106 @@ export const skipCalibration = (id: string, record: string, skip: boolean) => ap
 export const removeCalibration = (id: string, record: string) => api<Profile>(sheetAt(id, record), { method: "DELETE" });
 
 /** Adds a cut test sheet to a profile's cut log (once per record id). */
-export const addCut = (id: string, record: CutRecord) => api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}/cuts`, { method: "POST", json: { record } });
+export const addCut = (id: string, record: CutRecord, at?: At) => api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}/cuts`, { method: "POST", json: { record, ...given(at) } });
 const cutAt = (id: string, record: string) => `/api/print/profiles/${encodeURIComponent(id)}/cuts/${encodeURIComponent(record)}`;
 /** Leaves a cut sheet out of the average, or puts it back. */
 export const skipCut = (id: string, record: string, skip: boolean) => api<Profile>(cutAt(id, record), { method: "PUT", json: { skip } });
 /** Takes a cut sheet out of the log. */
 export const removeCut = (id: string, record: string) => api<Profile>(cutAt(id, record), { method: "DELETE" });
 export const deleteProfile = (id: string) => api<{ deleted: string }>(`/api/print/profiles/${encodeURIComponent(id)}`, { method: "DELETE" });
+
+// ── printers, papers and cutters, and the numbers that belong to them ─────
+
+export type GearKind = "printer" | "paper" | "cutter";
+
+/** What to choose in the computer's print dialog, in the owner's words. Yama only shows it. */
+export interface Preset {
+  id: string;
+  /** The one to use; the others are alternatives. */
+  chosen: boolean;
+  name?: string;
+  computer?: string;
+  media?: string;
+  icc?: string;
+  quality?: string;
+  feed?: string;
+  thick?: boolean;
+  drying?: string;
+  colour_management?: string;
+  scale?: string;
+  notes?: string;
+}
+
+export interface GearItem {
+  id: string;
+  name: string;
+  notes: string;
+  profiles: { id: string; name: string }[];
+}
+export interface Paper extends GearItem {
+  page: PageSize | null;
+  page_w: number | null;
+  page_h: number | null;
+}
+/** A day the owner calibrated the cutter's own Print & Cut in Silhouette Studio: cuts from before it aren't in the average. */
+export interface StudioChange {
+  id: string;
+  date: string;
+  time: string | null;
+  note: string;
+  after: string[];
+}
+export interface Cutter extends GearItem {
+  offsets: Partial<Record<CutMat, Partial<PrintSettings>>>;
+  cut_log: unknown;
+  studio: StudioChange[];
+  /** Mats with no cut test since it was last calibrated in Studio. */
+  needs_test: CutMat[];
+}
+/** A printer with a paper: its back alignment by turn (core `sheetTurn`), colour, sheets and presets. */
+export interface Setup {
+  printer_id: string;
+  paper_id: string;
+  backs: Record<string, Partial<PrintSettings>>;
+  colour: Partial<PrintSettings> | null;
+  calibration_log: unknown;
+  presets: Preset[];
+}
+/** A number that profiles sharing a printer, paper or cutter disagree on, for the owner to settle. */
+export interface GearQuestion {
+  what: NumberGroup;
+  printer_id: string;
+  paper_id: string;
+  cutter_id: string;
+  key: string;
+  current: Partial<PrintSettings> | null;
+  choices: { value: Partial<PrintSettings>; profiles: { id: string; name: string }[] }[];
+}
+export interface Gear {
+  printers: GearItem[];
+  papers: Paper[];
+  cutters: Cutter[];
+  setups: Setup[];
+  cut_settings: { paper_id: string; cutter_id: string; value: Partial<PrintSettings> }[];
+  questions: GearQuestion[];
+  max: number;
+}
+
+export const gearKey = ["print-gear"] as const;
+export const getGear = (signal?: AbortSignal) => api<Gear>("/api/print/gear", { signal });
+const gearAt = (id: string) => `/api/print/gear/${encodeURIComponent(id)}`;
+/** Make a printer, paper or cutter, or change what's given. */
+export const putGear = (id: string, item: { kind?: GearKind; name?: string; notes?: string; page?: PageSize | null; page_w?: number; page_h?: number }) => api<Gear>(gearAt(id), { method: "PUT", json: item });
+export const deleteGear = (id: string) => api<Gear>(gearAt(id), { method: "DELETE" });
+/** Makes two of a kind one: `into` stays, with both ones' sheets. */
+export const mergeGear = (id: string, into: string) => api<Gear>(`${gearAt(id)}/merge`, { method: "POST", json: { into } });
+export const addStudio = (cutter: string, change: { id: string; date: string; time?: string; note?: string; after?: string[] }) => api<Gear>(`${gearAt(cutter)}/studio`, { method: "POST", json: change });
+export const removeStudio = (cutter: string, change: string) => api<Gear>(`${gearAt(cutter)}/studio/${encodeURIComponent(change)}`, { method: "DELETE" });
+/** Sets numbers on what they belong to; with `everyone`, every profile with it uses them. */
+export const putNumbers = (n: Pick<GearQuestion, "what" | "printer_id" | "paper_id" | "cutter_id" | "key"> & { value: Partial<PrintSettings> | null; everyone?: boolean }) =>
+  api<Gear>("/api/print/numbers", { method: "PUT", json: n });
+export const putPreset = (id: string, preset: Record<string, unknown>) => api<Gear>(`/api/print/presets/${encodeURIComponent(id)}`, { method: "PUT", json: preset });
+export const deletePreset = (id: string) => api<Gear>(`/api/print/presets/${encodeURIComponent(id)}`, { method: "DELETE" });
 
 // ── the print log ───────────────────────────────────────────────────────────
 
@@ -187,13 +298,33 @@ export interface LogEntry {
   printed_at: string;
 }
 
+/** A cut file on their computer whose Cut offset has changed since it was made. */
+export interface OldCutFile {
+  id: string;
+  project_id: string;
+  project_name: string;
+  cutter: string | null;
+  mat: CutMat;
+  format: CutFormat;
+  made_at: string;
+  offset: Partial<PrintSettings>;
+  now: Partial<PrintSettings>;
+  /** The project keeps a Cut offset of its own, so a file made as it is would have the old one again. */
+  own_offset?: boolean;
+}
+export type CutFormat = "studio3" | "dxf" | "svg";
+/** Notes a cut file made from a project, once per id. */
+export const putCutFile = (id: string, f: { project_id: string; profile_id: string; mat: CutMat; offset: Partial<PrintSettings>; format: CutFormat }) =>
+  api<{ noted: string }>(`/api/print/cut-files/${encodeURIComponent(id)}`, { method: "PUT", json: f });
+export const dropCutFile = (id: string) => api<{ deleted: string }>(`/api/print/cut-files/${encodeURIComponent(id)}`, { method: "DELETE" });
+
 export const logKey = (project?: string) => ["print-log", project ?? "all"] as const;
 /** A page of the log, newest first (`before`: the last page's `next`), and the whole log's print count and last print. */
 export const listLog = (project?: string, signal?: AbortSignal, before?: string) => {
   const q = new URLSearchParams();
   if (project) q.set("project", project);
   if (before) q.set("before", before);
-  return api<{ entries: LogEntry[]; next: string | null; printed: number; last_printed: string | null }>(`/api/print/log${q.size ? `?${q}` : ""}`, { signal });
+  return api<{ entries: LogEntry[]; next: string | null; printed: number; last_printed: string | null; old_cut_files?: OldCutFile[] }>(`/api/print/log${q.size ? `?${q}` : ""}`, { signal });
 };
 export const putLog = (
   id: string,

@@ -293,6 +293,196 @@ async fn a_new_paper_gets_the_cutters_offset_and_never_another_papers_backs() {
     assert_eq!(api.send(Method::PUT, "gear/paper-again", json!({"kind": "paper", "name": "Matte"})).await.0, StatusCode::CONFLICT);
 }
 
+fn nums(p: &Value, keys: &[&str]) -> Vec<f64> {
+    keys.iter().map(|k| p["settings"][*k].as_f64().unwrap_or(0.0)).collect()
+}
+const SHIFT: [&str; 2] = ["cutShiftX", "cutShiftY"];
+const BACK: [&str; 3] = ["backRotate", "backOffsetX", "backOffsetY"];
+
+#[tokio::test]
+async fn one_number_given_with_another_mat_or_turn_leaves_the_rest_as_measured_there() {
+    let (api, ..) = api("gear-partial@example.com").await;
+    bench(&api).await;
+    let set = |what: &str, key: &str, paper: &str, value: Value| {
+        let mut v = json!({"what": what, "key": key, "value": value});
+        if what != "cut_offset" { v["paper_id"] = json!(paper); }
+        if what == "cut_offset" || what == "cut_settings" { v["cutter_id"] = json!("cutter-1"); } else { v["printer_id"] = json!("printer-1"); }
+        api.put("numbers", v)
+    };
+    let patch = |v: Value| api.ok(Method::PATCH, "profiles/profile-matte", v);
+    let both = |v: Value| async { api.put("profiles/profile-matte", named("Matte", "paper-matte", layout(json!({"cutMat": "sticky"})))).await; patch(v).await };
+    api.put("profiles/profile-other", named("Other", "paper-gloss", layout(json!({})))).await;
+    set("cut_offset", "sticky", "", shift(0.2, 0.8)).await;
+    set("cut_offset", ES, "", shift(0.4, -0.6)).await;
+    // The mat it goes to has its own: only what was given changes there, for every profile on it.
+    let p = both(json!({"settings": {"cutMat": ES, "cutShiftX": 0.5}})).await;
+    assert_eq!((nums(&p, &SHIFT), state(&p, "cut_offset")), (vec![0.5, -0.6], "gear".into()));
+    assert_eq!(nums(&api.profile("profile-other").await, &SHIFT), [0.5, -0.6]);
+    assert_eq!(p["gear_numbers"]["cut_offset"]["sticky"], shift(0.2, 0.8), "the mat it leaves keeps its own");
+    // Not measured there: what wasn't given is 0, never the other mat's.
+    api.put("numbers", json!({"what": "cut_offset", "cutter_id": "cutter-1", "key": ES, "value": null})).await;
+    assert_eq!(nums(&both(json!({"settings": {"cutMat": ES, "cutShiftX": 0.5}})).await, &SHIFT), [0.5, 0.0]);
+
+    // Backs, by the turn and by the paper.
+    set("backs", "hand-same/landscape", "paper-matte", back(0.1, 0.2, 0.3)).await;
+    set("backs", "hand/landscape", "paper-matte", back(0.4, 0.5, 0.6)).await;
+    set("backs", "hand-same/landscape", "paper-gloss", back(-0.1, -0.2, -0.3)).await;
+    assert_eq!(nums(&both(json!({"settings": {"flip": "hand", "backOffsetX": 1}})).await, &BACK), [0.4, 1.0, 0.6]);
+    assert_eq!(nums(&both(json!({"settings": {"flip": "long", "backOffsetX": 1}})).await, &BACK), [0.0, 1.0, 0.0]);
+    assert_eq!(nums(&both(json!({"paper_id": "paper-gloss", "settings": {"backOffsetX": 1}})).await, &BACK), [-0.1, 1.0, -0.3]);
+    api.put("gear/paper-new", json!({"kind": "paper", "name": "Never printed on"})).await;
+    assert_eq!(nums(&both(json!({"paper_id": "paper-new", "settings": {"backOffsetX": 1}})).await, &BACK), [0.0, 1.0, 0.0]);
+    assert_eq!(nums(&both(json!({"settings": {"backOffsetX": 1}})).await, &BACK), [0.1, 1.0, 0.3], "nothing else changed: the rest stays");
+
+    // Colour and the cutting machine's settings, by the paper.
+    set("colour", "", "paper-matte", json!({"brightness": 5, "gamma": 1.2})).await;
+    set("colour", "", "paper-gloss", json!({"brightness": 9, "contrast": 7})).await;
+    set("cut_settings", "", "paper-matte", json!({"cutDepth": 3, "cutForce": 20})).await;
+    set("cut_settings", "", "paper-gloss", json!({"cutDepth": 7, "cutForce": 30, "cutSpeed": 2})).await;
+    let p = both(json!({"paper_id": "paper-gloss", "settings": {"contrast": 1, "cutForce": 31, "cutSpeed": null}})).await;
+    assert_eq!(nums(&p, &["brightness", "contrast", "gamma", "cutDepth", "cutForce"]), [9.0, 1.0, 1.0, 7.0, 31.0]);
+    assert_eq!(p["settings"]["cutSpeed"], Value::Null, "one taken away is none");
+
+    // On the gear itself too; and one that names nothing isn't a change.
+    set("cut_offset", "sticky", "", json!({"cutShiftX": 0.1})).await;
+    assert_eq!(api.gear().await["cutters"][0]["offsets"]["sticky"], shift(0.1, 0.8));
+    for empty in [json!({}), json!({"brightness": 3})] {
+        assert_eq!(api.send(Method::PUT, "numbers", json!({"what": "cut_offset", "cutter_id": "cutter-1", "key": "sticky", "value": empty})).await.0, StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
+async fn numbers_from_before_a_cutter_was_named_are_not_passed_off_as_another_mats() {
+    let (api, ..) = api("gear-free@example.com").await;
+    bench(&api).await;
+    api.put("numbers", json!({"what": "cut_offset", "cutter_id": "cutter-1", "key": ES, "value": null})).await;
+    let mut p = named("Matte", "paper-matte", layout(json!({"cutMat": "sticky", "cutShiftX": 0.2, "cutShiftY": 0.8})));
+    (p["cutter_id"], p["keep_numbers"]) = (json!(""), json!(true));
+    let start = || async { api.send(Method::DELETE, "profiles/profile-free", Value::Null).await; assert_eq!(state(&api.put("profiles/profile-free", p.clone()).await, "cut_offset"), "free") };
+    let patch = |v: Value| api.ok(Method::PATCH, "profiles/profile-free", v);
+    start().await;
+    let moved = patch(json!({"cutter_id": "cutter-1", "settings": {"cutMat": ES}})).await;
+    assert_eq!((state(&moved, "cut_offset"), nums(&moved, &SHIFT)), ("ask".into(), vec![0.2, 0.8]), "kept, and asked about");
+    start().await;
+    let moved = patch(json!({"cutter_id": "cutter-1", "settings": {"cutMat": ES, "cutShiftX": 0.5}})).await;
+    assert_eq!(nums(&moved, &SHIFT), [0.5, 0.0]);
+    start().await;
+    let named = patch(json!({"cutter_id": "cutter-1", "settings": {"cutShiftX": 0.5}})).await;
+    assert_eq!((state(&named, "cut_offset"), nums(&named, &SHIFT)), ("gear".into(), vec![0.5, 0.8]), "the same mat: its own come with it");
+}
+
+#[tokio::test]
+async fn numbers_read_for_gear_the_profile_no_longer_has_are_refused() {
+    let (api, ..) = api("gear-moved@example.com").await;
+    bench(&api).await;
+    api.put("gear/cutter-2", json!({"kind": "cutter", "name": "Old cutter"})).await;
+    let path = "profiles/profile-matte";
+    let start = |mat: &'static str, cutter: &'static str| { let api = &api; async move {
+        let mut p = named("Matte", "paper-matte", layout(json!({"cutMat": mat})));
+        p["cutter_id"] = json!(cutter);
+        api.put(path, p).await
+    } };
+    let (sticky, electro) = (json!({"cut_offset": {"cutter_id": "cutter-1", "key": "sticky"}}), json!({"cut_offset": {"cutter_id": "cutter-1", "key": ES}}));
+    let backs = |paper: &str, key: &str| json!({"backs": {"printer_id": "printer-1", "paper_id": paper, "key": key}});
+    // Read on the standard mat; meanwhile the profile was switched.
+    start(ES, "cutter-1").await;
+    let was = (api.gear().await, api.profile("profile-matte").await);
+    for (at, settings, says) in [
+        (&sticky, json!({"cutShiftX": 0.5}), "electrostatic mat now"),
+        // Even one that sets the mat: it says where the page last saw it.
+        (&sticky, json!({"cutShiftX": 0.5, "cutMat": "sticky"}), "electrostatic mat now"),
+        (&json!({"cut_offset": {"cutter_id": "cutter-2", "key": ES}}), json!({"cutShiftX": 0.5}), "its cutter is \"Cameo\" now"),
+        (&json!({"cut_offset": {"cutter_id": ""}}), json!({"cutShiftX": 0.5}), "its cutter is \"Cameo\" now"),
+        (&backs("paper-gloss", "hand-same/landscape"), json!({"backOffsetX": 1}), "its paper is \"Matte\" now"),
+        (&backs("paper-matte", "hand/landscape"), json!({"backOffsetX": 1}), "another way now"),
+    ] {
+        let (s, v) = api.send(Method::PATCH, path, json!({"settings": settings, "at": at})).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{v}");
+        assert!(v["error"].as_str().unwrap().contains(says), "{v}");
+    }
+    assert_eq!((api.gear().await, api.profile("profile-matte").await), was, "nothing changed");
+    // From where it is, a change of mat, turn, paper or cutter goes through, with its number.
+    let p = api.ok(Method::PATCH, path, json!({"settings": {"cutMat": "sticky", "cutShiftX": 0.5}, "at": electro})).await;
+    assert_eq!(p["gear_numbers"]["cut_offset"], json!({"sticky": {"cutShiftX": 0.5, "cutShiftY": 0}, ES: shift(0.0, -0.2)}));
+    let p = api.ok(Method::PATCH, path, json!({"cutter_id": "cutter-2", "settings": {"cutShiftY": 0.3}, "at": sticky})).await;
+    assert_eq!(p["gear_numbers"]["cut_offset"], json!({"sticky": {"cutShiftX": 0, "cutShiftY": 0.3}}));
+    let p = api.ok(Method::PATCH, path, json!({"paper_id": "paper-gloss", "settings": {"flip": "hand", "backOffsetX": 1}, "at": backs("paper-matte", "hand-same/landscape")})).await;
+    assert_eq!(p["gear_numbers"]["backs"], json!({"hand/landscape": {"backRotate": 0, "backOffsetX": 1, "backOffsetY": 0}}));
+    // One that doesn't say saves as before, and one merged into another is that one.
+    start(ES, "cutter-1").await;
+    api.ok(Method::PATCH, path, json!({"settings": {"cutShiftX": 0.1}})).await;
+    api.ok(Method::POST, "gear/cutter-1/merge", json!({"into": "cutter-2"})).await;
+    api.ok(Method::PATCH, path, json!({"settings": {"cutShiftX": 0.2}, "at": electro})).await;
+    for bad in [json!({"cut_offset": 1}), json!({"cutter": {}}), json!({"cut_offset": {"key": 1}}), json!([])] {
+        assert_eq!(api.send(Method::PATCH, path, json!({"settings": {"cutShiftX": 0.5}, "at": bad})).await.0, StatusCode::BAD_REQUEST, "{bad}");
+    }
+
+    // The logs too: a sheet goes in no log of gear the page didn't show, and sets nothing of another mat or turn.
+    api.put("gear/cutter-3", json!({"kind": "cutter", "name": "Third"})).await;
+    start(ES, "cutter-3").await;
+    let logs = |p: &Value| (used(&p["cut_log"]).len(), p["calibration_log"].as_array().unwrap().len());
+    let was = (api.gear().await, logs(&api.profile("profile-matte").await));
+    let (c, s) = (cut("c1", "2026-12-28", ES, (0.0, -0.4)), sheet("s1", "2026-12-28", back(0.0, 0.0, 0.7), Some(("hand-same", true))));
+    let other = (cut("c2", "2026-12-28", "sticky", (0.0, -0.4)), sheet("s2", "2026-12-28", back(0.0, 0.0, 0.7), Some(("hand", true))));
+    for (to, body) in [
+        ("cuts", json!({"record": c, "at": {"cut_offset": {"cutter_id": "cutter-2"}}})),
+        ("cuts", json!({"record": c, "shift": shift(0.0, -0.4), "at": {"cut_offset": {"cutter_id": "cutter-3", "key": "sticky"}}})),
+        ("cuts", json!({"record": other.0, "shift": shift(0.0, -0.4)})),
+        ("calibration", json!({"record": s, "at": {"backs": {"printer_id": "printer-1", "paper_id": "paper-gloss"}}})),
+        ("calibration", json!({"record": other.1, "back": back(0.0, 0.0, 0.7)})),
+    ] {
+        let (code, v) = api.send(Method::POST, &format!("{path}/{to}"), body.clone()).await;
+        assert_eq!(code, StatusCode::CONFLICT, "{body}: {v}");
+    }
+    assert_eq!((api.gear().await, logs(&api.profile("profile-matte").await)), was);
+    // Where it is, it goes in; sent again after the profile moved, it's already there.
+    let first = json!({"record": c, "shift": shift(0.0, -0.4), "at": {"cut_offset": {"cutter_id": "cutter-3", "key": ES}}});
+    assert_eq!(nums(&api.ok(Method::POST, &format!("{path}/cuts"), first.clone()).await, &SHIFT), [0.0, -0.4]);
+    api.ok(Method::PATCH, path, json!({"cutter_id": "cutter-2"})).await;
+    assert_eq!(api.send(Method::POST, &format!("{path}/cuts"), first).await.0, StatusCode::OK);
+    api.ok(Method::POST, &format!("{path}/cuts"), json!({"record": other.0})).await;
+}
+
+#[tokio::test]
+async fn an_old_copy_saved_whole_never_replaces_a_newer_measured_number() {
+    let (api, ..) = api("gear-stale@example.com").await;
+    let old = |settings: &Value| json!({"name": "Matte", "printer": "Inkjet", "paper": "Matte", "notes": "", "default": true, "settings": settings});
+    let read = api.put("profiles/legacy-matte", old(&layout(json!({"backOffsetY": 0.4, "cutShiftY": -0.2})))).await;
+    // Measured again on another device; then the first saves its whole profile, as it read it.
+    let measure = || async { api.ok(Method::PATCH, "profiles/legacy-matte", json!({"settings": {"cutShiftY": -0.5, "backOffsetY": 0.9}})).await };
+    let gear_has = |p: &Value| (p["gear_numbers"]["cut_offset"][ES]["cutShiftY"].as_f64(), p["gear_numbers"]["backs"]["hand-same/landscape"]["backOffsetY"].as_f64());
+    let follow = || async { api.ok(Method::PATCH, "profiles/legacy-matte", json!({"own": {"cut_offset": "follow", "backs": "follow"}})).await };
+    measure().await;
+    let p = api.put("profiles/legacy-matte", old(&read["settings"])).await;
+    assert_eq!(gear_has(&p), (Some(-0.5), Some(0.9)), "the newer numbers stay the cutter's and the paper's");
+    assert_eq!((state(&p, "cut_offset"), state(&p, "backs"), p["settings"]["cutShiftY"].as_f64()), ("ask".into(), "ask".into(), Some(-0.2)));
+    assert_eq!(api.gear().await["questions"].as_array().unwrap().len(), 2);
+    // Answered, it is as it was; the same save by the page's own first save, sent again late, asks too.
+    assert_eq!(nums(&follow().await, &["cutShiftY", "backOffsetY"]), [-0.5, 0.9]);
+    let mut late = old(&read["settings"]);
+    for (k, v) in [("printer_id", &read["printer_id"]), ("paper_id", &read["paper_id"]), ("cutter_id", &read["cutter_id"]), ("keep_numbers", &json!(true))] {
+        late[k] = v.clone();
+    }
+    let p = api.put("profiles/legacy-matte", late).await;
+    assert_eq!((gear_has(&p), state(&p, "cut_offset")), ((Some(-0.5), Some(0.9)), "ask".into()));
+    follow().await;
+    // The old way to save defaults writes the default profile whole.
+    api.put("defaults", json!({"settings": read["settings"]})).await;
+    let p = api.profile("legacy-matte").await;
+    assert_eq!((gear_has(&p), state(&p, "cut_offset"), p["settings"]["cutShiftY"].as_f64()), ((Some(-0.5), Some(0.9)), "ask".into(), Some(-0.2)));
+    follow().await;
+    // Nothing of its own changed: a new name, whole, asks nothing. Sheets it logs, and numbers it sets by name, land as before.
+    let now = api.profile("legacy-matte").await;
+    let p = api.put("profiles/legacy-matte", old(&now["settings"])).await;
+    assert_eq!((state(&p, "cut_offset"), state(&p, "backs")), ("gear".into(), "gear".into()));
+    let p = api.ok(Method::POST, "profiles/legacy-matte/cuts", json!({"record": cut("late", "2026-12-28", ES, (0.0, -0.4))})).await;
+    assert_eq!((used(&p["cut_log"]), gear_has(&p)), (vec!["late"], (Some(-0.5), Some(0.9))));
+    let p = api.ok(Method::POST, "profiles/legacy-matte/calibration", json!({"record": sheet("s1", "2026-12-28", back(0.0, 0.0, 0.7), Some(("hand-same", true))), "back": back(0.0, 0.0, 0.7)})).await;
+    assert_eq!((gear_has(&p), state(&p, "backs")), ((Some(-0.5), Some(0.7)), "gear".into()));
+    let p = api.ok(Method::PATCH, "profiles/legacy-matte", json!({"settings": {"cutShiftY": -0.4}})).await;
+    assert_eq!((gear_has(&p).0, state(&p, "cut_offset")), (Some(-0.4), "gear".into()));
+}
+
 #[tokio::test]
 async fn an_app_that_knows_no_gear_still_saves_profiles() {
     let (api, ..) = api("gear-legacy@example.com").await;
@@ -409,6 +599,79 @@ async fn cuts_from_before_a_studio_calibration_leave_the_average() {
     let mut bad = cut("bad-time", "2026-12-28", ES, (0.0, 0.0));
     bad["time"] = json!("25:00");
     assert_eq!(api.send(Method::POST, "profiles/profile-matte/cuts", json!({"record": bad})).await.0, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn two_sheets_that_read_the_same_at_other_times_are_two() {
+    let (api, ..) = api("gear-studio-times@example.com").await;
+    bench(&api).await;
+    api.put("profiles/profile-matte", named("Matte", "paper-matte", layout(json!({})))).await;
+    let at = |id: &str, time: Option<&str>| {
+        let mut v = cut(id, "2026-12-28", ES, (0.0, -0.4));
+        if let Some(t) = time { v["time"] = json!(t); }
+        v
+    };
+    let add = |v: Value| api.ok(Method::POST, "profiles/profile-matte/cuts", json!({"record": v}));
+    let flags = |p: &Value| -> Vec<(String, bool, bool)> { p["cut_log"].as_array().unwrap().iter().map(|r| (r["id"].as_str().unwrap().into(), r["beforeStudio"] == true, r["copy"] == true)).collect() };
+    let row = |id: &str, before: bool, copy: bool| (id.to_string(), before, copy);
+    add(at("morning", Some("09:00"))).await;
+    let p = add(at("afternoon", Some("16:00"))).await;
+    assert_eq!(used(&p["cut_log"]), ["morning", "afternoon"]);
+    api.ok(Method::POST, "gear/cutter-1/studio", json!({"id": "studio-0001", "date": "2026-12-28", "time": "12:00"})).await;
+    let p = api.profile("profile-matte").await;
+    assert_eq!(flags(&p), [row("morning", true, false), row("afternoon", false, false)]);
+    // One with no time is a copy of the first it matches. It joins no two that differ, and doesn't
+    // move that sheet over the change though it was logged after it.
+    add(at("untimed", None)).await;
+    let p = add(at("afternoon-2", Some("16:00"))).await;
+    assert_eq!(flags(&p), [row("morning", true, false), row("afternoon", false, false), row("untimed", true, true), row("afternoon-2", false, true)]);
+    assert_eq!(used(&p["cut_log"]), ["afternoon"]);
+    // Leaving one out leaves the other in, both ways.
+    let skip = |id: &str, on: bool| { let path = format!("profiles/profile-matte/cuts/{id}"); let api = &api; async move { api.put(&path, json!({"skip": on})).await } };
+    assert_eq!(used(&skip("morning", true).await["cut_log"]), ["afternoon"]);
+    assert_eq!(used(&skip("afternoon", true).await["cut_log"]), Vec::<&str>::new());
+    skip("morning", false).await;
+    api.ok(Method::DELETE, "gear/cutter-1/studio/studio-0001", Value::Null).await;
+    assert_eq!(used(&api.profile("profile-matte").await["cut_log"]), ["morning"], "the afternoon's stays left out");
+}
+
+#[tokio::test]
+async fn each_studio_calibration_of_a_day_is_judged_on_its_own() {
+    let at = |id: &str, time: Option<&str>| {
+        let mut v = cut(id, "2026-12-28", ES, (0.0, -0.4));
+        if let Some(t) = time { v["time"] = json!(t); }
+        v
+    };
+    // A sheet logged twice, with its time and without; then calibrations as (time, what the owner says was after).
+    for (n, (first, second, changes, before)) in [
+        // The clock puts it before the first; nothing said of the second changes that, either way round.
+        (("timed", Some("10:00")), ("plain", None), vec![(Some("12:00"), vec![]), (None, vec!["plain"])], true),
+        (("timed", Some("10:00")), ("plain", None), vec![(None, vec!["plain"]), (Some("12:00"), vec![])], true),
+        // After the first by the clock. The second has no time, so the log's order puts it before that one.
+        (("timed", Some("16:00")), ("plain", None), vec![(Some("12:00"), vec![]), (None, vec![])], true),
+        // The owner's word for the second, said of the copy with no time: not undone by the first's clock.
+        (("timed", Some("16:00")), ("plain", None), vec![(Some("12:00"), vec![]), (None, vec!["plain"])], false),
+        (("plain", None), ("timed", Some("16:00")), vec![(None, vec!["plain"]), (Some("12:00"), vec![])], false),
+        // Nor by the same one's clock, whichever record it's said of.
+        (("timed", Some("10:00")), ("plain", None), vec![(Some("12:00"), vec!["plain"])], false),
+        (("timed", Some("10:00")), ("plain", None), vec![(Some("12:00"), vec!["timed"])], false),
+        (("timed", Some("10:00")), ("plain", None), vec![(Some("12:00"), vec!["plain"]), (Some("13:00"), vec![])], true),
+    ].into_iter().enumerate() {
+        let (api, ..) = api(&format!("gear-studio-many-{n}@example.com")).await;
+        bench(&api).await;
+        api.put("profiles/profile-matte", named("Matte", "paper-matte", layout(json!({})))).await;
+        for (id, time) in [first, second] {
+            api.ok(Method::POST, "profiles/profile-matte/cuts", json!({"record": at(id, time)})).await;
+        }
+        for (k, (time, after)) in changes.iter().enumerate() {
+            let mut v = json!({"id": format!("studio-000{k}"), "date": "2026-12-28", "after": after});
+            if let Some(t) = time { v["time"] = json!(t); }
+            api.ok(Method::POST, "gear/cutter-1/studio", v).await;
+        }
+        let p = api.profile("profile-matte").await;
+        let said: Vec<bool> = p["cut_log"].as_array().unwrap().iter().map(|r| r["beforeStudio"] == true).collect();
+        assert_eq!(said, [before, before], "{n}: {}", p["cut_log"]);
+    }
 }
 
 #[tokio::test]
@@ -625,6 +888,135 @@ async fn nobody_reaches_another_accounts_gear() {
         assert_eq!(n, 0, "{table}");
     }
     assert_eq!(b.gear().await["papers"].as_array().unwrap().len(), 1);
+}
+
+const PID: &str = "project-0001";
+
+fn project(settings: Value, version: i64) -> Value {
+    json!({"name": "Blue", "version": version, "doc": {"cards": [{"id": "l1", "name": "Island", "count": 1, "front": null}], "back": null, "settings": settings}})
+}
+
+const LIVE: [&str; 4] = ["liveBacks", "liveColour", "liveCutOffset", "liveCutSettings"];
+
+#[tokio::test]
+async fn a_project_follows_its_gear_only_once_it_says_so() {
+    let (api, pool, owner) = api("gear-project@example.com").await;
+    bench(&api).await;
+    api.put("profiles/profile-matte", { let mut p = named("Matte", "paper-matte", layout(json!({}))); p["default"] = json!(true); p }).await;
+    let read = || api.ok(Method::GET, "projects/project-0001", Value::Null);
+    // One made before: a copy of its numbers, whatever the cutter does since.
+    api.put("projects/project-0001", project(layout(json!({"profileId": "profile-matte", "cutShiftY": -0.6, "backOffsetY": 0.4})), 0)).await;
+    api.put("numbers", json!({"what": "cut_offset", "cutter_id": "cutter-1", "key": ES, "value": shift(-0.1, -0.25)})).await;
+    let p = read().await;
+    assert_eq!((&p["doc"]["settings"]["cutShiftY"], p["doc"]["settings"].get("cutShiftX")), (&json!(-0.6), None));
+    // Asked to: as they are now, and again after the next change, on the mat and turn it has itself.
+    assert!(use_current_numbers(&pool, &owner, PID).await.unwrap());
+    assert!(!use_current_numbers(&pool, &owner, PID).await.unwrap(), "a retry changes nothing");
+    let p = read().await;
+    assert_eq!((&p["doc"]["settings"]["cutShiftX"], &p["doc"]["settings"]["cutShiftY"], &p["version"]), (&json!(-0.1), &json!(-0.25), &json!(2)));
+    api.put("numbers", json!({"what": "cut_offset", "cutter_id": "cutter-1", "key": ES, "value": shift(0.3, 0.0)})).await;
+    assert_eq!(read().await["doc"]["settings"]["cutShiftX"], 0.3);
+    let mut s = read().await["doc"]["settings"].clone();
+    (s["cutMat"], s["flip"]) = (json!("sticky"), json!("hand"));
+    api.put("projects/project-0001", project(s, 2)).await;
+    let s = read().await["doc"]["settings"].clone();
+    assert_eq!((s["cutShiftX"].as_f64(), s["backOffsetY"].as_f64()), (Some(0.0), Some(0.0)), "never the other mat's or the other turn's: {s}");
+    // One group of its own stays its own.
+    let mut s = s;
+    (s["liveBacks"], s["backOffsetY"], s["cutMat"]) = (json!(false), json!(0.9), json!(ES));
+    api.put("projects/project-0001", project(s, 3)).await;
+    let s = read().await["doc"]["settings"].clone();
+    assert_eq!((s["backOffsetY"].as_f64(), s["cutShiftX"].as_f64()), (Some(0.9), Some(0.3)));
+    // A profile keeping its own number gives that one.
+    api.ok(Method::PATCH, "profiles/profile-matte", json!({"own": {"cut_offset": "keep"}})).await;
+    api.ok(Method::PATCH, "profiles/profile-matte", json!({"settings": {"cutShiftX": 1.0}})).await;
+    assert_eq!(read().await["doc"]["settings"]["cutShiftX"], 1.0);
+    // New ones follow; a profile never holds the marks that say so; one whose profile goes keeps what it has.
+    let d = api.ok(Method::GET, "defaults", Value::Null).await;
+    assert!(LIVE.iter().all(|k| d["settings"][k] == true), "{d}");
+    api.put("defaults", json!({"settings": d["settings"]})).await;
+    let p = api.profile("profile-matte").await;
+    assert!(LIVE.iter().all(|k| p["settings"].get(k).is_none()), "{p}");
+    api.ok(Method::DELETE, "profiles/profile-matte", Value::Null).await;
+    assert_eq!(read().await["doc"]["settings"]["backOffsetY"], 0.9);
+    assert!(use_current_numbers(&pool, &owner, PID).await.is_err());
+}
+
+#[tokio::test]
+async fn a_shared_project_says_nothing_of_the_gear() {
+    let (api, ..) = api("gear-shared@example.com").await;
+    bench(&api).await;
+    api.put("gear/printer-1", json!({"notes": "SECRET"})).await;
+    api.put("presets/preset-0001", json!({"printer_id": "printer-1", "paper_id": "paper-matte", "name": "SECRET", "computer": "SECRET"})).await;
+    api.put("profiles/profile-matte", { let mut p = named("SECRET", "paper-matte", layout(json!({}))); p["default"] = json!(true); p["notes"] = json!("SECRET"); p }).await;
+    let d = api.ok(Method::GET, "defaults", Value::Null).await;
+    api.put("projects/project-0001", project(d["settings"].clone(), 0)).await;
+    let made = api.ok(Method::POST, "projects/project-0001/share", json!({"visibility": "public"})).await;
+    let (s, seen) = testutil::send(&api.app, Method::GET, &format!("/api/public/print/{}", made["share_token"].as_str().unwrap()), None, None).await;
+    assert_eq!(s, StatusCode::OK, "{seen}");
+    let text = seen.to_string();
+    for word in ["SECRET", "paper-matte", "printer-1", "cutter-1", "profile-matte", "live"] {
+        assert!(!text.contains(word), "{word}: {text}");
+    }
+    for k in gear::GROUPS.iter().flat_map(|g| g.keys()) {
+        assert!(seen["doc"]["settings"].get(k).is_none(), "{k}");
+    }
+    assert_eq!(seen["doc"]["settings"]["cutMat"], ES, "the layout is what's shared");
+}
+
+#[tokio::test]
+async fn says_when_a_cut_file_has_an_old_offset() {
+    let (api, pool, _) = api("gear-cutfile@example.com").await;
+    let (_, other) = testutil::user(&pool, "gear-cutfile-b@example.com").await;
+    bench(&api).await;
+    api.put("profiles/profile-matte", named("Matte", "paper-matte", layout(json!({})))).await;
+    api.put("projects/project-0001", project(layout(json!({"profileId": "profile-matte"})), 0)).await;
+    let file = |mat: &str, x: f64, y: f64| json!({"project_id": PID, "profile_id": "profile-matte", "mat": mat, "offset": shift(x, y), "format": "studio3"});
+    let old = || async { api.ok(Method::GET, "log", Value::Null).await["old_cut_files"].clone() };
+    api.put("cut-files/cutfile-01", file(ES, 0.0, -0.2)).await;
+    // Never measured on that mat: nothing to say it is wrong.
+    api.put("cut-files/cutfile-02", file("sticky", 0.0, 0.0)).await;
+    assert_eq!(old().await, json!([]));
+    api.put("numbers", json!({"what": "cut_offset", "cutter_id": "cutter-1", "key": ES, "value": shift(-0.1, -0.2)})).await;
+    let said = old().await;
+    assert_eq!(said.as_array().unwrap().len(), 1, "{said}");
+    assert_eq!(said[0]["own_offset"], true, "the project has a copy of its own, so the same old file would be made again");
+    api.put("projects/project-0001", project(layout(json!({"profileId": "profile-matte", "liveCutOffset": true})), 1)).await;
+    assert_eq!(old().await[0]["own_offset"], false, "it follows the cutter now");
+    assert_eq!((&said[0]["id"], &said[0]["offset"], &said[0]["now"], &said[0]["cutter"], &said[0]["project_name"]), (&json!("cutfile-01"), &shift(0.0, -0.2), &shift(-0.1, -0.2), &json!("Cameo"), &json!("Blue")));
+    // Sent again, the first stays; downloaded again, the notice goes.
+    api.put("cut-files/cutfile-01", file(ES, -0.1, -0.2)).await;
+    assert_eq!(old().await.as_array().unwrap().len(), 1);
+    api.put("cut-files/cutfile-03", file(ES, -0.1, -0.2)).await;
+    assert_eq!(old().await, json!([]));
+    api.put("numbers", json!({"what": "cut_offset", "cutter_id": "cutter-1", "key": ES, "value": shift(0.5, 0.0)})).await;
+    // Another account can't note one for this project, or take a notice away; its owner can.
+    let b = Api { app: api.app.clone(), token: other };
+    assert_eq!(b.send(Method::PUT, "cut-files/cutfile-09", file(ES, 0.0, 0.0)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(b.send(Method::DELETE, "cut-files/cutfile-03", Value::Null).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(b.ok(Method::GET, "log", Value::Null).await["old_cut_files"], json!([]));
+    assert_eq!(old().await.as_array().unwrap().len(), 1);
+    api.ok(Method::DELETE, "cut-files/cutfile-03", Value::Null).await;
+    assert_eq!(old().await, json!([]), "and the older file isn't brought up instead");
+    for wrong in [json!({"mat": "cork"}), json!({"format": "exe"}), json!({"offset": {"cutShiftX": 9}})] {
+        let mut f = file(ES, 0.0, 0.0);
+        f.as_object_mut().unwrap().extend(wrong.as_object().unwrap().clone());
+        assert_eq!(api.send(Method::PUT, "cut-files/cutfile-10", f).await.0, StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
+async fn a_first_profile_keeps_the_numbers_its_project_was_measured_with() {
+    let (api, ..) = api("gear-first@example.com").await;
+    for (id, kind, name) in [("printer-1", "printer", "Inkjet"), ("paper-matte", "paper", "Matte"), ("paper-gloss", "paper", "Gloss"), ("cutter-1", "cutter", "Cameo")] {
+        api.put(&format!("gear/{id}"), json!({"kind": kind, "name": name})).await;
+    }
+    let mut p = named("Matte", "paper-matte", layout(json!({"backOffsetY": 0.4, "cutShiftY": -0.2})));
+    p["keep_numbers"] = json!(true);
+    let p = api.put("profiles/profile-matte", p).await;
+    assert_eq!((state(&p, "backs"), p["settings"]["backOffsetY"].as_f64(), p["settings"]["cutShiftY"].as_f64()), ("gear".into(), Some(0.4), Some(-0.2)));
+    assert_eq!(p["gear_numbers"]["cut_offset"][ES]["cutShiftY"], -0.2);
+    assert_eq!(p["gear_numbers"]["backs"]["hand-same/landscape"]["backOffsetY"], 0.4);
 }
 
 #[test]

@@ -368,6 +368,15 @@ export interface PrintSettings {
    * "Need to be able to set the default back easily".
    */
   cardBack: string | null;
+  /**
+   * Whether this project prints with its profile's numbers as they are now (gear.ts), group by
+   * group, or with a copy of its own: the back alignment, colour, Cut offset and the cutting
+   * machine's settings. A project made before 28 Dec 2026 has copies. Never kept in a profile.
+   */
+  liveBacks: boolean;
+  liveColour: boolean;
+  liveCutOffset: boolean;
+  liveCutSettings: boolean;
 }
 
 /**
@@ -458,6 +467,10 @@ export const DEFAULT_SETTINGS: PrintSettings = {
   pageLabels: true,
   feedNotes: true,
   cardBack: null,
+  liveBacks: false,
+  liveColour: false,
+  liveCutOffset: false,
+  liveCutSettings: false,
 };
 
 export function newProject(name = "Untitled proxies"): PrintProject {
@@ -617,6 +630,10 @@ export function cleanSettings(v: unknown): PrintSettings {
           : isYamaPictureId(o.cardBack) || isDriveId(o.cardBack)
             ? o.cardBack
             : null,
+    liveBacks: o.liveBacks === true,
+    liveColour: o.liveColour === true,
+    liveCutOffset: o.liveCutOffset === true,
+    liveCutSettings: o.liveCutSettings === true,
   };
 }
 

@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/print/
   - packages/core/src/print/
-looked: 2026-12-27 b5209f5e209f 1440, 1100, 900, phone; made-up project, the cut reader and every tab
+looked: 2026-12-29 2660dfa34f2e laptop and phone, local copy with made-up data
 worked: never
 ---
 
@@ -17,6 +17,8 @@ One project: its cards, the sheet and the layout, down to the PDF and the cut fi
 - Each Layout tab's settings show on the sheet at once.
 - Make the PDF: its pages match the preview, and the numbers match the paper chosen.
 - Use, edit, make and delete a profile.
+- On a project that follows its profile, measure again on Calibrate: its numbers change by themselves. Type one: it says the project has its own, and Use the profile's puts it back.
+- A project made before profiles had equipment keeps its numbers, and Layout says so.
 - Reload: everything is as it was left.
 
 ## Look for

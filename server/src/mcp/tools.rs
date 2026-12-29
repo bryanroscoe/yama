@@ -438,6 +438,7 @@ pub(super) const TOOLS: &[Tool] = &[
                 "project":{"type":"string","maxLength":200,"description":"The project's id or name."},
                 "status":{"type":"string","enum":["in_progress","done"]},
                 "name":{"type":"string","maxLength":200,"description":"Optional: a new name."},
+                "use_current_numbers":{"type":"boolean","description":"Optional: true to print with its profile's printer, paper and cutter numbers as they are, now and after each change, not its own copy."},
                 "print":{"type":"string","maxLength":64,"description":"Optional: which print the cut or note is on, by its print log entry id (get_print_projects lists them). Default: the project's newest print."},
                 "cut":{"type":"object","description":"Optional: a cut tried on that print, as Silhouette Studio's Send panel had it.","properties":{
                     "result":{"type":"string","enum":["through","partly","not_through"],"description":"Whether it cut through: every card, only in places, or not at all."},
@@ -643,6 +644,7 @@ pub(super) const TOOLS: &[Tool] = &[
             printed["properties"]["corrected"] = json!({"type":"boolean","description":"Printed with the corrections on (default true)."});
             json!({"type":"object","properties":{
                 "profile":{"type":"string","maxLength":200,"description":"Optional: the profile's id or name. Default: their default profile."},
+                "printer":{"type":"string","maxLength":120,"description":"Optional: the printer it was printed on. Refused if the profile has another."},
                 "sheet":{"type":"object","properties":{
                     "date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$","description":"The day it was read."},
                     "printed_with":printed,
@@ -685,6 +687,7 @@ pub(super) const TOOLS: &[Tool] = &[
             },"required":["cutShiftX","cutShiftY"],"additionalProperties":false});
             json!({"type":"object","properties":{
                 "profile":{"type":"string","maxLength":200,"description":"Optional: the profile's id or name. Default: their default profile."},
+                "cutter":{"type":"string","maxLength":120,"description":"Optional: the cutter it was cut on. Refused if the profile has another."},
                 "sheet":{"type":"object","properties":{
                     "date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$","description":"The day it was cut."},
                     "time":{"type":"string","pattern":"^\\d{2}:\\d{2}$","description":"Optional: when, 24 hour."},
@@ -776,7 +779,7 @@ pub(super) const TOOLS: &[Tool] = &[
                 "mat":{"type":"string","enum":["sticky","electrostatic"]},
                 "flip":{"type":"string","enum":["long","short","hand","hand-same"],"description":"How the sheet is turned for its backs."},
                 "landscape":{"type":"boolean","description":"With flip: a landscape page (default false)."},
-                "value":{"type":"object","description":"All of them; one left out is 0 or none.","properties":{
+                "value":{"type":"object","description":"The ones to change. One left out stays as it is, or is 0 or none when none are set yet.","properties":{
                     "cutShiftX":{"type":"number","minimum":-3,"maximum":3,"description":"mm, plus is the cut landed right."},
                     "cutShiftY":{"type":"number","minimum":-3,"maximum":3,"description":"mm, plus is the cut landed down."},
                     "backRotate":{"type":"number","minimum":-3,"maximum":3,"description":"Degrees clockwise as the back reads."},

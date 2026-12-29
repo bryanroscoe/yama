@@ -23,6 +23,7 @@
 
 pub mod batch;
 pub mod custom;
+pub mod cut_files;
 pub mod gear;
 #[cfg(test)]
 mod gear_tests;
@@ -76,6 +77,7 @@ pub fn router() -> Router<AppState> {
         .merge(custom::router())
         .merge(profiles::router())
         .merge(gear::router())
+        .merge(cut_files::router())
         .merge(log::router())
         .layer(DefaultBodyLimit::max(MAX_BODY))
 }
@@ -336,7 +338,7 @@ pub const SETTINGS: &[&str] = &[
     "bleed", "bleedFill", "guides", "marginMarks", "guideStyle", "guideColor", "guideWidth", "guideLength", "guidesOnBacks", "backMarginGuides", "registration", "scmMarks", "scmBorderless", "scmClearCorners",
     "registrationInset", "registrationLength", "cutMat", "cutShiftX", "cutShiftY", "flip", "backRotate", "calibrationCorrected", "backOuterBleed", "cutMaterial", "cutDepth", "cutForce", "cutSpeed", "cutPasses", "dfcBacks", "dfcOwnSheet", "dpi", "upscale",
     "prefer", "imageOrder", "avoidStamp", "coverStamp", "brightness", "contrast", "saturation", "gamma", "pictureQuality", "profileId", "sort", "skip",
-    "roundCorners", "cornerRadius", "pageLabels", "feedNotes", "cardBack",
+    "roundCorners", "cornerRadius", "pageLabels", "feedNotes", "cardBack", "liveBacks", "liveColour", "liveCutOffset", "liveCutSettings",
 ];
 
 /// Settings as stored: Yama's own settings only, each flat, short and plain (numbers, booleans,
@@ -651,9 +653,36 @@ pub async fn picks(pool: &SqlitePool, ids: &[String]) -> AppResult<std::collecti
     Ok(rows.into_iter().collect())
 }
 
-/// One project with its document.
+/// One project with its document, the numbers it follows as they are now (gear.rs).
 pub async fn read(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<Value> {
-    Ok(row(pool, owner, id).await?.ok_or(AppError::NotFound("print project"))?.to_json())
+    let mut p = row(pool, owner, id).await?.ok_or(AppError::NotFound("print project"))?.to_json();
+    if let Some(settings) = p["doc"]["settings"].as_object_mut()
+        && gear::LIVE_KEYS.iter().any(|(_, k)| settings.get(*k) == Some(&json!(true)))
+    {
+        gear::read(pool, owner).await?.bring_up_to_date(settings);
+    }
+    Ok(p)
+}
+
+/// Makes a project use its profile's printer, paper and cutter numbers as they are now, instead of
+/// the copy it was made with. False when it did already.
+pub async fn use_current_numbers(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<bool> {
+    let p = read(pool, owner, id).await?;
+    let mut doc = p["doc"].clone();
+    let account = gear::read(pool, owner).await?;
+    let settings = doc["settings"].as_object_mut().ok_or_else(|| bad("This project has no settings."))?;
+    if !settings.get("profileId").and_then(Value::as_str).is_some_and(|id| account.profiles.iter().any(|p| p.id == id)) {
+        return Err(bad("This project uses no print profile: they choose one in its Layout, Profiles."));
+    }
+    if gear::LIVE_KEYS.iter().all(|(_, k)| settings.get(*k) == Some(&json!(true))) {
+        return Ok(false);
+    }
+    for (_, k) in gear::LIVE_KEYS {
+        settings.insert(k.into(), json!(true));
+    }
+    account.bring_up_to_date(settings);
+    save(pool, owner, id, p["name"].as_str().unwrap_or("Proxies"), &doc, p["copies"].as_i64().unwrap_or(0), Base::Version(p["version"].as_i64().unwrap_or(0)), None).await?;
+    Ok(true)
 }
 
 /// What a save says it was made from.
@@ -1034,8 +1063,10 @@ pub async fn shared(pool: &SqlitePool, token: &str) -> AppResult<Value> {
     filter_image(&mut doc["back"]);
     // Yama's own settings only (an older document may hold others), words through the filter.
     if let Some(settings) = doc.get_mut("settings").and_then(Value::as_object_mut) {
-        // The owner's print profile is theirs: its id would tie their shared projects together.
-        settings.retain(|k, _| SETTINGS.contains(&k.as_str()) && k != "profileId");
+        // The owner's print profile is theirs: its id would tie their shared projects together. So
+        // are the numbers measured on their printer, paper and cutter: another's need their own.
+        let theirs = |k: &str| k == "profileId" || gear::LIVE_KEYS.iter().any(|(g, live)| k == *live || g.keys().contains(&k));
+        settings.retain(|k, _| SETTINGS.contains(&k.as_str()) && !theirs(k));
         for v in settings.values_mut() {
             if let Some(t) = v.as_str().map(shown) {
                 *v = json!(t);

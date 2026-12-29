@@ -49,6 +49,10 @@ pub async fn default_settings(pool: &SqlitePool, owner: &str) -> AppResult<Optio
         let mut settings = gear.settings(p);
         if p.id.len() <= 32 {
             settings.insert("profileId".into(), json!(p.id));
+            // A project made from it uses its numbers as they are when it's printed.
+            for (_, k) in gear::LIVE_KEYS {
+                settings.insert(k.into(), json!(true));
+            }
         }
         Value::Object(settings)
     }))
@@ -67,6 +71,12 @@ pub struct Profile {
     pub gear: Option<Ids>,
     /// The cutter, by id, when the others come as words (the MCP); None leaves it as it is.
     pub cutter_id: Option<String>,
+    /// With `gear`: the settings' own numbers count, as measured with it; without this they are the gear's.
+    pub keep_numbers: bool,
+    /// Groups its settings name only some numbers of: the others are as they are on its gear.
+    pub partial: Vec<gear::Group>,
+    /// Groups asked for by name: their numbers count as measured, a 0 too. In any other, all 0 is as if not said.
+    pub given: Vec<gear::Group>,
 }
 
 fn words(v: Option<&Value>, max: usize) -> String {
@@ -89,6 +99,9 @@ impl Profile {
                 Ids { printer: id("printer_id"), paper: id("paper_id"), cutter: id("cutter_id") }
             }),
             cutter_id: None,
+            keep_numbers: v["keep_numbers"] == true,
+            partial: vec![],
+            given: vec![],
         })
     }
 }
@@ -189,6 +202,9 @@ pub struct ProfilePatch {
     pub cutter_id: Option<String>,
     /// Which numbers it keeps as its own: a group's name to "keep" or "follow" (gear.rs).
     pub own: Map<String, Value>,
+    /// Where the profile was for each group of numbers when they were read or typed (gear.rs
+    /// `still_at`): refused if it has other gear, another mat or another turn now.
+    pub at: Map<String, Value>,
 }
 
 impl ProfilePatch {
@@ -209,7 +225,7 @@ impl ProfilePatch {
         };
         let p = ProfilePatch {
             name: words("name")?, printer: words("printer")?, paper: words("paper")?, notes: words("notes")?, default, settings: object("settings")?,
-            printer_id: words("printer_id")?, paper_id: words("paper_id")?, cutter_id: words("cutter_id")?, own: object("own")?,
+            printer_id: words("printer_id")?, paper_id: words("paper_id")?, cutter_id: words("cutter_id")?, own: object("own")?, at: object("at")?,
         };
         let said = [&p.name, &p.printer, &p.paper, &p.notes, &p.printer_id, &p.paper_id, &p.cutter_id];
         if said.iter().all(|w| w.is_none()) && p.default.is_none() && p.settings.is_empty() && p.own.is_empty() {
@@ -247,7 +263,7 @@ pub async fn set_defaults(pool: &SqlitePool, owner: &str, settings: Option<Value
     let current: Option<(String, String, String, String, String)> =
         sqlx::query_as("SELECT id, name, printer, paper, notes FROM print_profiles WHERE owner_id = ? AND is_default = 1").bind(owner).fetch_optional(pool).await?;
     let (id, name, printer, paper, notes) = current.unwrap_or_else(|| (uuid::Uuid::new_v4().simple().to_string(), "My defaults".into(), String::new(), String::new(), String::new()));
-    let saved = put(pool, owner, &id, &Profile { name, settings, printer, paper, notes, default: true, gear: None, cutter_id: None }).await?;
+    let saved = put(pool, owner, &id, &Profile { name, settings, printer, paper, notes, default: true, gear: None, cutter_id: None, keep_numbers: false, partial: vec![], given: vec![] }).await?;
     Ok(Some(saved["settings"].clone()))
 }
 
@@ -387,12 +403,34 @@ pub fn clean_back(v: &Value) -> AppResult<Value> {
     }))
 }
 
+/// Where the profile was when a sheet was read, if the page says (gear.rs `still_at`).
+fn read_at(body: &Value) -> AppResult<Map<String, Value>> {
+    match body.get("at") {
+        None | Some(Value::Null) => Ok(Map::new()),
+        Some(v) => v.as_object().cloned().ok_or_else(|| bad("at: where the numbers are for")),
+    }
+}
+
+/// Refuses numbers a sheet sets when it was cut on another mat, or turned another way, than the
+/// profile does now: they'd be saved as that one's.
+pub fn set_from(record: &Value, settings: &Value, value: Option<Value>) -> AppResult<Option<Value>> {
+    let other = match record["mat"].as_str() {
+        Some(mat) => mat != gear::mat(settings),
+        None => !record["fed"].is_null() && !fed_like(record, settings),
+    };
+    if value.is_some() && other {
+        let how = if record["mat"].is_string() { "cut on the other mat than this profile cuts on" } else { "turned another way than this profile turns it" };
+        return Err(AppError::Conflict(format!("This sheet was {how} now, so its numbers aren't for it. Nothing was saved. Add the sheet without setting numbers, or change the profile first.")));
+    }
+    Ok(value)
+}
+
 /// Adds a sheet to the log of a profile's printer and paper (once: with a record whose id is
 /// already there, nothing at all changes) and sets the back alignment `back` picks from the log
 /// with the sheet in it and the settings, if any, in one transaction. A sheet that says it was
 /// printed on another paper goes to that paper's log.
-pub async fn add_calibration(pool: &SqlitePool, owner: &str, id: &str, record: &Value, back: impl FnOnce(&[Value], &Value) -> AppResult<Option<Value>>) -> AppResult<(Value, Added)> {
-    let (added, account) = gear::write(pool, owner, |a| a.add_reading(id, "back", record, back)).await?;
+pub async fn add_calibration(pool: &SqlitePool, owner: &str, id: &str, record: &Value, at: &Map<String, Value>, back: impl FnOnce(&[Value], &Value) -> AppResult<Option<Value>>) -> AppResult<(Value, Added)> {
+    let (added, account) = gear::write(pool, owner, |a| a.add_reading(id, "back", record, at, back)).await?;
     Ok((account.profile_by_id(id)?, added))
 }
 
@@ -552,8 +590,8 @@ pub fn clean_cut_shift(v: &Value) -> AppResult<Value> {
 
 /// Adds a cut sheet to the log of a profile's cutter, as [`add_calibration`] does, and sets the Cut
 /// offset `shift` picks, if any.
-pub async fn add_cut(pool: &SqlitePool, owner: &str, id: &str, record: &Value, shift: impl FnOnce(&[Value], &Value) -> AppResult<Option<Value>>) -> AppResult<(Value, Added)> {
-    let (added, account) = gear::write(pool, owner, |a| a.add_reading(id, "cut", record, shift)).await?;
+pub async fn add_cut(pool: &SqlitePool, owner: &str, id: &str, record: &Value, at: &Map<String, Value>, shift: impl FnOnce(&[Value], &Value) -> AppResult<Option<Value>>) -> AppResult<(Value, Added)> {
+    let (added, account) = gear::write(pool, owner, |a| a.add_reading(id, "cut", record, at, shift)).await?;
     Ok((account.profile_by_id(id)?, added))
 }
 
@@ -569,7 +607,7 @@ async fn add_cut_route(State(st): State<AppState>, CurrentUser(user): CurrentUse
         record["id"] = json!(uuid::Uuid::new_v4().simple().to_string());
     }
     let shift = body.get("shift").filter(|b| !b.is_null()).map(clean_cut_shift).transpose()?;
-    Ok(Json(add_cut(&st.pool, &user.id, &id, &record, |_, _| Ok(shift)).await?.0))
+    Ok(Json(add_cut(&st.pool, &user.id, &id, &record, &read_at(&body)?, |_, settings| set_from(&record, settings, shift)).await?.0))
 }
 
 async fn skip_cut_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path((id, record)): Path<(String, String)>, Json(body): Json<Value>) -> AppResult<Json<Value>> {
@@ -590,7 +628,7 @@ async fn add_calibration_route(State(st): State<AppState>, CurrentUser(user): Cu
         record["id"] = json!(uuid::Uuid::new_v4().simple().to_string());
     }
     let back = body.get("back").filter(|b| !b.is_null()).map(clean_back).transpose()?;
-    Ok(Json(add_calibration(&st.pool, &user.id, &id, &record, |_, _| Ok(back)).await?.0))
+    Ok(Json(add_calibration(&st.pool, &user.id, &id, &record, &read_at(&body)?, |_, settings| set_from(&record, settings, back)).await?.0))
 }
 
 async fn skip_calibration_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path((id, record)): Path<(String, String)>, Json(body): Json<Value>) -> AppResult<Json<Value>> {

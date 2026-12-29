@@ -247,6 +247,9 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
         }
     }
     out.push_str(".\n");
+    if let Some(words) = live_words(pool, owner, s).await? {
+        let _ = writeln!(out, "{words}");
+    }
     let mut tiers = [0usize; 5];
     let mut missing: Vec<String> = Vec::new();
     let mut low: Vec<String> = Vec::new();
@@ -376,6 +379,18 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
     } else {
         let _ = write!(out, "Printed (newest first):\n{log}");
     }
+    for f in print::cut_files::out_of_date(pool, owner, Some(id)).await? {
+        let _ = writeln!(
+            out,
+            "Their cut file (.{}) of {} was made with Cut offset {}, which is out of date: the cutter's is now {} on the {}. {}",
+            f["format"].as_str().unwrap_or(""), f["made_at"].as_str().unwrap_or(""), offset_words(&f["offset"]), offset_words(&f["now"]), mat_words(f["mat"].as_str().unwrap_or("sticky")),
+            if f["own_offset"] == true {
+                "The project keeps its own Cut offset, so a new file would have the old one too: use_current_numbers (update_print_project), then they download it again before cutting."
+            } else {
+                "They download it again before cutting."
+            },
+        );
+    }
     let batches = print::batch::list(pool, owner, id).await?;
     if batches.is_empty() {
         out.push_str("No finished batch recorded in their collection.\n");
@@ -386,6 +401,28 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
         }
     }
     Ok(out)
+}
+
+/// Whether a project uses its profile's printer, paper and cutter numbers as they are, or a copy, and what they are now.
+async fn live_words(pool: &SqlitePool, owner: &str, s: &Value) -> AppResult<Option<String>> {
+    let account = print::gear::read(pool, owner).await?;
+    let Some(p) = s["profileId"].as_str().and_then(|id| account.profiles.iter().find(|p| p.id == id)) else { return Ok(None) };
+    let copies: Vec<_> = print::gear::LIVE_KEYS.iter().filter(|(_, k)| s[*k] != true).map(|(g, _)| *g).collect();
+    if copies.is_empty() {
+        return Ok(Some(format!("Its measured numbers are profile \"{}\"'s, as they are now.", p.name)));
+    }
+    let now: Vec<String> = copies.iter().filter_map(|g| {
+        let (v, state) = account.current(p, *g, s);
+        let differs = g.keys().iter().any(|k| s.get(*k).filter(|x| !x.is_null()).is_some_and(|x| x != &v[*k] && x.as_f64().zip(v[*k].as_f64()).is_none_or(|(a, b)| (a - b).abs() > 1e-9)));
+        differs.then(|| match (g, state) {
+            (_, "unset") => format!("{} not measured", g.words()),
+            (print::gear::Group::Backs, _) => format!("backs {}", fit_words(&v)),
+            (print::gear::Group::CutOffset, _) => format!("Cut offset {}", offset_words(&v)),
+            _ => g.words().to_string(),
+        })
+    }).collect();
+    let differ = if now.is_empty() { "the same as they are now".into() } else { format!("and profile \"{}\" now has {}", p.name, now.join("; ")) };
+    Ok(Some(format!("It keeps its own copy of the {}, {differ} (update_print_project's use_current_numbers to follow the profile).", copies.iter().map(|g| g.words()).collect::<Vec<_>>().join(", "))))
 }
 
 /// How a project's common card back is described: its picture, or whether card-specific backs still print.
@@ -1312,8 +1349,9 @@ pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     let print_note = arg::opt_text(args, "print_note", 1000)?;
     let print_outcome = arg::opt_text(args, "print_outcome", 20)?;
     let cut = args.get("cut").filter(|c| !c.is_null());
-    if status.is_none() && name.is_none() && print_note.is_none() && print_outcome.is_none() && cut.is_none() {
-        return Err(AppError::bad("Give status (in_progress or done), name, or for one of its prints a cut, print_note or print_outcome."));
+    let current = args["use_current_numbers"] == true;
+    if status.is_none() && name.is_none() && print_note.is_none() && print_outcome.is_none() && cut.is_none() && !current {
+        return Err(AppError::bad("Give status (in_progress or done), name, use_current_numbers, or for one of its prints a cut, print_note or print_outcome."));
     }
     // Checked before anything is written, so a bad status doesn't leave a rename half done.
     if let Some(s) = status
@@ -1369,6 +1407,10 @@ pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     };
     st.limits.print_saves.check_user(user)?;
     let mut said = Vec::new();
+    if current {
+        let changed = print::use_current_numbers(pool, &user.id, &id).await?;
+        said.push(if changed { "it now uses its profile's printer, paper and cutter numbers as they are" } else { "it already used its profile's numbers as they are" }.to_string());
+    }
     if let Some(n) = name {
         // A rename is a change to the project: an open page with older changes is asked which to keep.
         sqlx::query("UPDATE print_projects SET name = ?, version = version + 1, updated_at = ? WHERE id = ? AND owner_id = ?").bind(n).bind(crate::util::now()).bind(&id).bind(&user.id).execute(pool).await?;
@@ -1913,6 +1955,9 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         ));
     }
     let mut cutter = cutter_arg.clone();
+    // Groups given here in part: what isn't said is as it is on the profile's gear, unless the copy brings it.
+    let mut partial: Vec<_> = print::gear::GROUPS.into_iter().filter(|g| g.keys().iter().any(|k| patch_settings.contains_key(*k))).collect();
+    let given = partial.clone();
     let (mut printer, mut settings) = if let Some(src_wanted) = copy_from {
         let all = print::profiles::list(pool, &user.id).await?;
         let src_id = profile_id(pool, &user.id, Some(src_wanted)).await?;
@@ -1933,6 +1978,8 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
             };
             if elsewhere {
                 settings.retain(|k, _| !group.keys().contains(&k.as_str()));
+            } else {
+                partial.retain(|g| *g != group);
             }
         }
         (src["printer"].as_str().unwrap_or("").to_string(), settings)
@@ -1959,6 +2006,7 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         "settings": Value::Object(settings),
     }))?;
     profile.cutter_id = cutter;
+    (profile.partial, profile.given) = (partial, given);
     let (saved, replayed) = print::profiles::put_with_op(pool, &user.id, &id, &profile, op, &request_hash).await?;
     if replayed {
         return Ok(format!(
@@ -2001,12 +2049,16 @@ pub(super) async fn record_calibration(c: Ctx<'_>, args: &Value) -> AppResult<St
     if use_average && set_back.is_some() {
         return Err(AppError::bad("Give use_average or set_back, not both."));
     }
+    let at = match arg::opt_text(args, "printer", 120)? {
+        Some(name) => serde_json::Map::from_iter([("backs".into(), json!({"printer_id": super::print_gear::find(&print::gear::read(pool, &user.id).await?, "printer", name)?.id}))]),
+        None => serde_json::Map::new(),
+    };
     st.limits.print_saves.check_user(user)?;
     // The average is taken in the same transaction as the sheet goes in, so a sheet skipped or
     // removed on the page meanwhile can't slip into it.
-    let (saved, added) = print::profiles::add_calibration(pool, &user.id, &id, &record, |log, settings| {
+    let (saved, added) = print::profiles::add_calibration(pool, &user.id, &id, &record, &at, |log, settings| {
         if !use_average {
-            return Ok(set_back.clone());
+            return print::profiles::set_from(&record, settings, set_back.clone());
         }
         let applies = fed_this_way(log, settings);
         if applies.is_empty() {
@@ -2081,12 +2133,21 @@ pub(super) async fn record_cut(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     if use_average && set_shift.is_some() {
         return Err(AppError::bad("Give use_average or set_cut_shift, not both."));
     }
+    // What the sheet doesn't say was read off the profile above, so the profile must still be there.
+    let cutter = match arg::opt_text(args, "cutter", 120)? {
+        Some(name) => json!(super::print_gear::find(&print::gear::read(pool, &user.id).await?, "cutter", name)?.id),
+        None => current["cutter_id"].clone(),
+    };
+    let mut at = serde_json::Map::from_iter([("cut_offset".to_string(), json!({"cutter_id": cutter}))]);
+    if ["mat", "cut_with"].iter().any(|k| sheet.get(*k).is_none_or(Value::is_null)) {
+        at["cut_offset"]["key"] = json!(profile_mat);
+    }
     st.limits.print_saves.check_user(user)?;
     // The average is taken in the same transaction as the sheet goes in, so a sheet skipped or
     // removed on the page meanwhile can't slip into it.
-    let (saved, added) = print::profiles::add_cut(pool, &user.id, &id, &record, |log, settings| {
+    let (saved, added) = print::profiles::add_cut(pool, &user.id, &id, &record, &at, |log, settings| {
         if !use_average {
-            return Ok(set_shift.clone());
+            return print::profiles::set_from(&record, settings, set_shift.clone());
         }
         let mat = if settings["cutMat"].as_str() == Some("electrostatic") { "electrostatic" } else { "sticky" };
         let (_, avg, _, _, _) = cut_summary(log, mat).ok_or_else(|| AppError::bad(format!("No sheet in the cut log was cut on the {} this profile cuts on (or every one is left out): nothing to average.", mat_words(mat).to_lowercase())))?;
@@ -3114,6 +3175,9 @@ mod tests {
             ("Another paper", json!({"paper": "Glossy"}), (-0.6, 0.0, 0.0, 0.0)),
             ("Another printer", json!({"paper": "Matte", "printer": "Office printer"}), (-0.6, 5.0, 0.0, 0.0)),
             ("Measured there", json!({"paper": "Matte", "cutter": "New cutter", "cut_shift": {"cutShiftY": 0.1}}), (0.1, 0.0, 0.2, 12.0)),
+            // One number of a group: the rest is as it is on the gear it goes to (just measured), or as copied.
+            ("One of two there", json!({"paper": "Matte", "cutter": "New cutter", "cut_shift": {"cutShiftX": 0.3}}), (0.1, 0.0, 0.2, 12.0)),
+            ("One of two here", json!({"paper": "Matte", "cut_shift": {"cutShiftX": 0.3}}), (-0.6, 5.0, 0.2, 12.0)),
         ] {
             let mut args = json!({"copy_from": "prof-clone-1", "name": name});
             args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
@@ -3127,6 +3191,85 @@ mod tests {
             let from = &all.iter().find(|p| p["id"] == json!("prof-clone-1")).unwrap()["settings"];
             assert_eq!((from["cutShiftY"].as_f64(), from["backOffsetX"].as_f64()), (Some(-0.6), Some(0.2)), "{name}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_zero_said_for_a_new_profile_is_a_number_like_any_other() {
+        let (app, pool) = app().await;
+        let (owner, session) = power_user(&pool, "zero-mcp@example.com").await;
+        let key = super::super::tests::key(&app, &session, Some("mcp")).await;
+        let ok = async |tool: &str, args: Value| {
+            let (err, said) = call(&app, &key, tool, args).await;
+            assert!(!err, "{tool}: {said}");
+            said
+        };
+        ok("save_print_gear", json!({"kind": "cutter", "name": "Cameo"})).await;
+        ok("save_print_gear", json!({"kind": "cutter", "name": "Never tested"})).await;
+        ok("save_print_profile", json!({"name": "Matte", "printer": "Photo printer", "paper": "Matte", "cutter": "Cameo", "cut_mat": "sticky"})).await;
+        ok("save_print_numbers", json!({"what": "cut_offset", "cutter": "Cameo", "mat": "sticky", "value": {"cutShiftX": 0.4}})).await;
+        ok("save_print_numbers", json!({"what": "backs", "printer": "Photo printer", "paper": "Matte", "flip": "long", "value": {"backOffsetX": 0.2}})).await;
+        // On a cutter at 0.4 and 0: what is said, the copy's or a new one's Cut offset and how it has it, and its backs right.
+        for (n, (more, want)) in [
+            (json!({"cut_shift": {"cutShiftX": 0}}), (0.0, "ask", 0.2, "gear")),
+            (json!({"cut_shift": {"cutShiftX": 0.1}}), (0.1, "ask", 0.2, "gear")),
+            (json!({"back": {"backOffsetX": 0}}), (0.4, "gear", 0.0, "ask")),
+            (json!({}), (0.4, "gear", 0.2, "gear")),
+            (json!({"cut_shift": {"cutShiftY": 0}}), (0.4, "gear", 0.2, "gear")),
+            // Where nothing is measured, a 0 said is measured.
+            (json!({"cutter": "Never tested", "cut_shift": {"cutShiftX": 0}}), (0.0, "gear", 0.2, "gear")),
+        ].into_iter().enumerate() {
+            for (how, base) in [("copy", json!({"copy_from": "Matte", "paper": "Matte"})), ("new", json!({"printer": "Photo printer", "paper": "Matte", "cutter": "Cameo", "cut_mat": "sticky"}))] {
+                let name = format!("{how} {n}");
+                let mut args = json!({"name": name});
+                for part in [&base, &more] {
+                    args.as_object_mut().unwrap().extend(part.as_object().unwrap().clone());
+                }
+                if more.get("cutter").is_some() {
+                    ok("save_print_numbers", json!({"what": "cut_offset", "cutter": "Never tested", "mat": "sticky", "clear": true})).await;
+                }
+                ok("save_print_profile", args).await;
+                let all = crate::print::profiles::list(&pool, &owner).await.unwrap();
+                let p = all.iter().find(|p| p["name"] == json!(name)).unwrap();
+                let of = |k: &str| p["settings"][k].as_f64().unwrap_or(0.0);
+                assert_eq!((of("cutShiftX"), p["numbers"]["cut_offset"].as_str().unwrap(), of("backOffsetX"), p["numbers"]["backs"].as_str().unwrap()), want, "{name}: {p}");
+                assert_eq!(all.iter().find(|p| p["name"] == "Matte").unwrap()["settings"]["cutShiftX"], json!(0.4), "{name}");
+                sqlx::query("DELETE FROM print_profiles WHERE owner_id = ? AND name = ?").bind(&owner).bind(&name).execute(&pool).await.unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sheet_sets_no_number_of_another_mat_turn_or_machine() {
+        let (app, pool) = app().await;
+        let (owner, session) = power_user(&pool, "other-mat-mcp@example.com").await;
+        let key = super::super::tests::key(&app, &session, Some("mcp")).await;
+        for (tool, args) in [
+            ("save_print_gear", json!({"kind": "cutter", "name": "Cameo"})),
+            ("save_print_gear", json!({"kind": "cutter", "name": "Old cutter"})),
+            ("save_print_profile", json!({"name": "Matte", "printer": "Photo printer", "paper": "Matte", "cutter": "Cameo", "cut_mat": "electrostatic", "flip": "hand", "landscape": true})),
+            ("save_print_profile", json!({"name": "Office", "printer": "Office printer", "paper": "Plain"})),
+        ] {
+            let (err, said) = call(&app, &key, tool, args).await;
+            assert!(!err, "{said}");
+        }
+        let before = crate::print::gear::read(&pool, &owner).await.unwrap().to_json();
+        let cut = |mat: &str| json!({"date": "2026-12-28", "mat": mat, "readings": {"1-left": 0.3, "1-top": 0.1}});
+        let mut back = sheet("2026-12-28", 0.0, 0.2, -0.3);
+        back["fed"] = json!({"flip": "long", "landscape": true});
+        let set = json!({"backRotate": 0, "backOffsetX": 0.2, "backOffsetY": -0.3});
+        for (tool, args, says) in [
+            ("record_cut_check", json!({"profile": "Matte", "sheet": cut("sticky"), "set_cut_shift": {"cutShiftX": 0.3, "cutShiftY": 0.1}}), "cut on the other mat"),
+            ("record_cut_check", json!({"profile": "Matte", "cutter": "Old cutter", "sheet": cut("electrostatic"), "use_average": true}), "its cutter is \"Cameo\" now"),
+            ("record_print_calibration", json!({"profile": "Matte", "sheet": back, "set_back": set}), "turned another way"),
+            ("record_print_calibration", json!({"profile": "Matte", "printer": "Office printer", "sheet": sheet("2026-12-28", 0.0, 0.2, -0.3), "set_back": set}), "its printer is \"Photo printer\" now"),
+        ] {
+            let (err, said) = call(&app, &key, tool, args).await;
+            assert!(err && said.contains(says), "{said}");
+        }
+        assert_eq!(crate::print::gear::read(&pool, &owner).await.unwrap().to_json(), before, "nothing was saved");
+        // Without a number to set, the sheet goes in the log under its own mat.
+        let (err, said) = call(&app, &key, "record_cut_check", json!({"profile": "Matte", "cutter": "Cameo", "sheet": cut("sticky")})).await;
+        assert!(!err, "{said}");
     }
 
     #[tokio::test]
