@@ -1299,7 +1299,7 @@ export function ExportDialog({
         <ActionBar>
           <Button
             disabled={!!busy || !activeProject.cards.some((c) => (c.besideFace === "back" ? c.back : c.front)) || lostUploads.length > 0 || lostCustomArt.length > 0}
-            onClick={() => void run("Making the pictures", (signal, onProgress) => buildZip(activeProject, { signal, onProgress, backs: zipBacks }), fileName(activeProject, "zip"))}
+            onClick={() => void run("Making the pictures", (signal, onProgress, now) => buildZip(now(activeProject), { signal, onProgress, backs: zipBacks }), fileName(activeProject, "zip"))}
           >
             Card pictures (ZIP)
           </Button>

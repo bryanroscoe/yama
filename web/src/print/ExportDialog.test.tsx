@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   buildPdf: vi.fn(),
+  buildZip: vi.fn(),
   cutTemplateStudio3File: vi.fn(),
   saveFile: vi.fn(),
   loadFrontScanFile: vi.fn(),
@@ -19,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./render", async (orig) => ({
   ...(await orig<typeof import("./render")>()),
   buildPdf: mocks.buildPdf,
+  buildZip: mocks.buildZip,
   cutTemplateStudio3File: mocks.cutTemplateStudio3File,
 }));
 
@@ -361,6 +363,23 @@ describe("ExportDialog one-time back adjustment", () => {
     await vi.waitFor(() => expect(mocks.putCutFile).toHaveBeenCalled());
     expect(mocks.cutTemplateStudio3File.mock.calls[0]![0]).toMatchObject({ cutShiftY: -0.2 });
     expect(mocks.putCutFile.mock.calls[0]![1]).toEqual({ project_id: "project-0001", profile_id: "matte001", mat: base.settings.cutMat, offset: { cutShiftX: 0, cutShiftY: -0.2 }, format: "studio3" });
+  });
+
+  it("makes the pictures with the profile's colour as it is now", async () => {
+    client.setQueryData(["me"], { id: "u1", email: "pat@example.com", display_name: "Pat", is_admin: false });
+    const base = makeProject(8);
+    const project = { ...base, settings: { ...base.settings, profileId: "matte001", liveColour: true, brightness: 5 } };
+    const profile = (brightness: number) => ({
+      id: "matte001", name: "Matte", printer: "ET-8550", paper: "Matte 250g", notes: "", default: true, settings: { ...base.settings, brightness }, numbers: { colour: "gear" }, gear_numbers: { colour: { "": { brightness, contrast: 0, saturation: 0, gamma: 1 } } },
+      created_at: "2026-12-06T10:00:00Z", updated_at: "2026-12-06T10:00:00Z",
+    });
+    client.setQueryData(["print-profiles"], { profiles: [profile(5)], max: 50 }, { updatedAt: Date.now() - 5000 });
+    mocks.listProfiles.mockResolvedValue({ profiles: [profile(12)], max: 50 });
+    mocks.buildZip.mockResolvedValue(new Blob(["zip"]));
+    await show(project, { projectId: "project-0001" });
+    await act(async () => [...document.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Card pictures (ZIP)"))!.click());
+    await vi.waitFor(() => expect(mocks.buildZip).toHaveBeenCalled());
+    expect(mocks.buildZip.mock.calls[0]![0].settings).toMatchObject({ brightness: 12 });
   });
 
   it("offers one-time opposite-face back pairing for already-printed split DFC sheets, per slot, composable with back alignment", async () => {
