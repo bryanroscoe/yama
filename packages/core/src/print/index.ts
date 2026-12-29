@@ -4,6 +4,7 @@
 export * from "./types";
 export * from "./gear";
 export * from "./layout";
+export * from "./paperSize";
 export * from "./pdf";
 export * from "./sheet";
 export * from "./list";

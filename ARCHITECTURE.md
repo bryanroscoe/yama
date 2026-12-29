@@ -5221,6 +5221,9 @@ follow the paper).
   (flip and orientation), with its calibration sheets; colour; what to choose in the computer's print
   dialog. Paper and cutter: material, depth, force, speed and passes. Paper: its page size. Each has
   notes. A **print profile** is a printer, a paper, a cutter and a sheet layout.
+  (29 Dec 2026: the size is the paper's, the layout the profile's or project's. Add a paper lays the
+  new profile out for the paper's size, `paperSize.ts`; where a saved profile or a project has another
+  page than its paper, the pages say so and never change it.)
 - **Not set is not 0.** A number nobody measured has no row. A profile on a new paper gets the
   cutter's offset at once, and its backs say `unset` ("not calibrated for this paper yet"). Another
   paper's numbers are never filled in; when an app that knows no gear copies them along with a

@@ -15,6 +15,16 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-29-paper-size-layout",
+    date: "2026-12-29",
+    title: "A new paper is laid out for its own size",
+    items: [
+      "On Calibrate, Add a paper lists the papers you already have and lays the new profile out for the paper's size, not the last one's. It says the layout before you add it.",
+      "Calibrate and a project's Layout now say when a profile's page isn't the size its paper is saved as.",
+    ],
+    link: { to: "/print/calibrate", label: "Open Calibrate" },
+  },
+  {
     id: "2026-12-29-a4-studio-files",
     date: "2026-12-29",
     title: "Silhouette Studio cut files for A4",

@@ -2,7 +2,7 @@
 // "Can we save these different offsets to the concept of a printer, cutter, and/or paper"). Each
 // with its notes and what was measured for it; for a printer with a paper, what to choose in the
 // computer's print dialog too. Measuring is the Calibrate page's.
-import { cleanCalibrationLog, cleanCutLog, MAT_WORDS, numberWords, PAGE_SIZES, type CutMat, type PageSize } from "@yama/core/print";
+import { cleanCalibrationLog, cleanCutLog, MAT_WORDS, numberWords, PAGE_SIZES, type CutMat } from "@yama/core/print";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { ask } from "../components/confirm";
@@ -10,6 +10,7 @@ import { HelpPopover } from "../components/HelpPopover";
 import { MoreMenu } from "../components/MoreMenu";
 import { ActionBar, BackLink, Button, ButtonLink, CheckRow, Details, EmptyState, ErrorText, Field, Loading, PageHeader, StatusPill } from "../components/ui";
 import { deleteGear, deletePreset, mergeGear, putGear, putPreset, type Cutter, type Gear, type GearItem, type GearKind, type Paper, type Preset, type Setup } from "./api";
+import { SizeFields, sizeOf, sizeSent, sizeTyped } from "./GearFields";
 import { keepGear, useGear } from "./gearNumbers";
 import { keyWords, NeedsTest, Question, StudioChanges } from "./GearParts";
 import { PRESET_FIELDS, PresetFacts } from "./Presets";
@@ -107,22 +108,17 @@ function Section({ kind, gear }: { kind: GearKind; gear: Gear }) {
 function ItemForm({ kind, id, item, onDone }: { kind: GearKind; id: string; item?: GearItem; onDone: () => void }) {
   const qc = useQueryClient();
   const was = item as Paper | undefined;
-  const [d, setD] = useState({ name: item?.name ?? "", notes: item?.notes ?? "", page: was?.page ?? "", w: String(was?.page_w ?? ""), h: String(was?.page_h ?? "") });
+  const [d, setD] = useState({ name: item?.name ?? "", notes: item?.notes ?? "", size: sizeOf(was) });
   const save = useMutation({
     mutationFn: () => {
-      const page =
-        kind !== "paper" || (d.page === (was?.page ?? "") && d.w === String(was?.page_w ?? "") && d.h === String(was?.page_h ?? ""))
-          ? {}
-          : d.page === "custom"
-            ? { page: "custom" as PageSize, page_w: Number(d.w), page_h: Number(d.h) }
-            : { page: (d.page || null) as PageSize | null };
+      const page = kind !== "paper" || JSON.stringify(d.size) === JSON.stringify(sizeOf(was)) ? {} : sizeSent(d.size);
       // Only what was changed here: Claude or another device may have changed the rest.
       return putGear(id, { ...(item ? {} : { kind }), ...(d.name !== item?.name && { name: d.name.trim() }), ...(d.notes !== (item?.notes ?? "") && { notes: d.notes }), ...page });
     },
     onSuccess: (g) => (keepGear(qc, g), onDone()),
   });
   const { one, example } = WORDS[kind];
-  const sized = d.page !== "custom" || [d.w, d.h].every((v) => Number(v) >= 50 && Number(v) <= 1500);
+  const sized = sizeTyped(d.size);
   return (
     <form
       className="pp-profile-form"
@@ -135,29 +131,7 @@ function ItemForm({ kind, id, item, onDone }: { kind: GearKind; id: string; item
       <Field label="Name">
         <input autoFocus value={d.name} maxLength={120} placeholder={example} disabled={save.isPending} onChange={(e) => setD({ ...d, name: e.target.value })} />
       </Field>
-      {kind === "paper" && (
-        <Field label="Size (optional)">
-          <select value={d.page} disabled={save.isPending} onChange={(e) => setD({ ...d, page: e.target.value as PageSize | "" })}>
-            <option value="">Not noted</option>
-            {(Object.keys(PAGE_SIZES) as (keyof typeof PAGE_SIZES)[]).map((k) => (
-              <option key={k} value={k}>
-                {PAGE_SIZES[k].label}
-              </option>
-            ))}
-            <option value="custom">Another size</option>
-          </select>
-        </Field>
-      )}
-      {kind === "paper" && d.page === "custom" && (
-        <div className="pp-pair">
-          <Field label="Width (mm)" className="pp-num">
-            <input type="number" min={50} max={1500} step={0.1} value={d.w} disabled={save.isPending} onChange={(e) => setD({ ...d, w: e.target.value })} />
-          </Field>
-          <Field label="Height (mm)" className="pp-num">
-            <input type="number" min={50} max={1500} step={0.1} value={d.h} disabled={save.isPending} onChange={(e) => setD({ ...d, h: e.target.value })} />
-          </Field>
-        </div>
-      )}
+      {kind === "paper" && <SizeFields label="Size (optional)" none="Not noted" size={d.size} disabled={save.isPending} onChange={(size) => setD({ ...d, size })} />}
       <Field label="Notes (optional)">
         <textarea rows={3} value={d.notes} maxLength={2000} disabled={save.isPending} onChange={(e) => setD({ ...d, notes: e.target.value })} />
       </Field>

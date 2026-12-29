@@ -1,11 +1,12 @@
 // What the Calibrate page and Equipment both show: a number the profiles
-// disagree on, and the days a cutter was calibrated in Silhouette Studio.
+// disagree on, and the days a cutter was calibrated in Silhouette Studio. And, with Layout, a paper
+// that isn't the size its profile is laid out for.
 import { fmtDate } from "@yama/core";
-import { cleanCutLog, GROUP_WORDS, MAT_WORDS, numberWords } from "@yama/core/print";
+import { cleanCutLog, GROUP_WORDS, MAT_WORDS, numberWords, sizeClash, type SheetSize } from "@yama/core/print";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ActionBar, Button, CheckRow, ErrorText, Field, StatusPill } from "../components/ui";
-import { addStudio, gearKey, patchProfileWords, profilesKey, putNumbers, removeStudio, type Cutter, type Gear, type GearQuestion, type StudioChange } from "./api";
+import { addStudio, gearKey, patchProfileWords, profilesKey, putNumbers, removeStudio, type Cutter, type Gear, type GearQuestion, type Paper, type StudioChange } from "./api";
 import { gearNames, keepGear } from "./gearNumbers";
 import { newProfileId } from "./profileCache";
 
@@ -16,6 +17,17 @@ export function keyWords(what: GearQuestion["what"], key: string): string {
   if (what !== "backs") return "";
   const [turn = "", page = ""] = key.split("/");
   return `${TURNS[turn] ?? turn}, ${page}`;
+}
+
+/** A paper saved as another size than `what` is laid out for: said before a sheet is made, and never put right by itself. The children say what to do. */
+export function SizeNote({ paper, settings, what, children }: { paper: Paper | undefined; settings: SheetSize; what: string; children?: ReactNode }) {
+  const clash = sizeClash(paper, settings);
+  if (!paper || !clash) return null;
+  return (
+    <p className="small pp-layout-warn">
+      <StatusPill tone="warn">Check</StatusPill> {what} is laid out for {clash.page}, but {paper.name} is saved as {clash.paper}. {children}
+    </p>
+  );
 }
 
 /** A number the owner has to settle. Until then each profile uses its own, so nothing moves. */

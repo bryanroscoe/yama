@@ -653,8 +653,15 @@ included. Marking changes no setting.
   the backs against a light and then the cut, and see both logs. Use these numbers saves the backs,
   Cut offset or both straight to the profile, and they can be typed in by hand there too, with the
   cutting mat. The same readers stay in a project's Layout. Each paper has its own: `Add a paper`
-  makes a profile for it with the layout of the one shown, the cutter's offset and backs that say
-  "Not calibrated for this paper yet"; the list names each profile's paper, `Edit details` changes
+  makes a profile for one of your papers that has none with this printer, or a new one with its size
+  (the open profile's to start), with the cutter's offset and backs that say "Not calibrated for this
+  paper yet". Since 29 Dec 2026 it is laid out for the paper's own size (`paperSize.ts`): the form
+  says the layout before you add it. The same size keeps the open profile's layout. On another, a
+  Silhouette Card Maker layout becomes its standard one for that paper (A4: 8 Magic cards, 4 × 2
+  landscape), keeping the card, mat, turn, bleed and quality, with borderless off, and 3 marks where
+  4 don't fit; any other layout keeps its grid, as changing the Page in Layout does. A size with no
+  layout says why and isn't saved. A paper with no size saved gets the open profile's layout, and the
+  form asks for its size. The list names each profile's paper, `Edit details` changes
   it, and the page says when no sheet has been logged on that paper. Another mat shows that mat's own
   offset. A sheet read on another of your papers sets that paper's numbers, and says so.
   What's typed for one paper stays with it while another is shown, and a cut is read from the last
@@ -676,6 +683,9 @@ included. Marking changes no setting.
   computer's print dialog: the preset and which computer it's on, media type, ICC profile, quality,
   feed, thick paper, drying time, colour management, scale and notes, with alternatives and one to
   use. The one to use shows on Calibrate and in the Print dialog. Yama changes nothing on the computer.
+  When a profile or project is laid out for another size than its paper is saved as, Calibrate and
+  Layout say so before a sheet is made (29 Dec 2026), and change neither. Sizes within 1 mm are the
+  same, either way up, and a paper with no size says nothing.
 - **Projects follow the profile** (28 Dec 2026). A new project uses its profile's numbers as they
   are, so measuring again corrects its next PDF and cut file. A project made before keeps its own
   copy until you press "Use the profile's" in its Layout; a number typed there is that project's own,

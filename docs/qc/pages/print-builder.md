@@ -17,6 +17,7 @@ One project: its cards, the sheet and the layout, down to the PDF and the cut fi
 - Each Layout tab's settings show on the sheet at once.
 - Make the PDF: its pages match the preview, and the numbers match the paper chosen.
 - Use, edit, make and delete a profile.
+- The project, a profile or a form's paper isn't the size it's laid out for: Layout says so and changes nothing.
 - On a project that follows its profile, measure again on Calibrate: its numbers change by themselves. Type one: it says the project has its own, and Use the profile's puts it back.
 - A project made before profiles had equipment keeps its numbers, and Layout says so.
 - Reload: everything is as it was left.

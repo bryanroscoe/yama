@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { DEFAULT_SETTINGS, scmSettings } from "@yama/core/print";
+import { cleanSettings, DEFAULT_SETTINGS, PAGE_SIZES, type PageSize, type PrintSettings, scmSettings, studio3Problem } from "@yama/core/print";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -166,7 +166,7 @@ describe("calibrating without a project", () => {
     await press("Add paper");
     expect(writes).toHaveLength(2);
     const id = gear.papers.at(-1)!.id;
-    expect(writes[0]).toEqual({ path: `/api/print/gear/${id}`, method: "PUT", json: { kind: "paper", name: "Crown 300g" } });
+    expect(writes[0]).toEqual({ path: `/api/print/gear/${id}`, method: "PUT", json: { kind: "paper", name: "Crown 300g", page: "letter" } });
     // The cutter's offset comes with the cutter: nothing measured is copied from the other paper.
     expect(writes[1]).toMatchObject({ method: "PUT", json: { name: "ET-8550, Crown 300g", printer_id: "printer1", paper_id: id, cutter_id: "cutter01", notes: "", default: false, settings: { bleed: 2, backOffsetY: 0, brightness: 0 } } });
     expect(writes[1]!.path).not.toContain("matte001");
@@ -180,6 +180,178 @@ describe("calibrating without a project", () => {
     expect(writes[2]!.path).toBe(writes[1]!.path);
     // Only what was typed: another device may have measured the rest since.
     expect(writes[2]!.json).toEqual({ settings: { backOffsetY: -0.6 }, at: { backs: { printer_id: "printer1", paper_id: id, key: "hand-same/landscape" } } });
+  });
+
+  describe("a paper's own size", () => {
+    const sized = (id: string, name: string, page: PageSize | null, w: number | null = null, h: number | null = null) => {
+      gear.papers.push({ ...gear.papers[0]!, id, name, page, page_w: w, page_h: h });
+    };
+    const size = () => [...addPaper().querySelectorAll("label")].find((l) => l.textContent?.startsWith("Paper size"))?.querySelector("select");
+    const papersOffered = () => [...addPaper().querySelector("select")!.options].map((o) => o.textContent);
+    const addButton = () => addPaper().querySelector<HTMLButtonElement>("button[type=submit]")!;
+    const made = () => writes.filter((w) => w.path.startsWith("/api/print/profiles/")).at(-1)!.json as { paper_id: string; settings: PrintSettings };
+    const note = () => bench().querySelector(".pp-cal-steps > .pp-layout-warn")?.textContent ?? "";
+    const A4 = { page: "a4", pageW: 210, pageH: 297, landscape: true, columns: 4, rows: 2, registration: "scm", scmMarks: 3, scmBorderless: false, cutMat: "electrostatic", flip: "hand-same", bleed: 0.625 };
+
+    it("lays an A4 paper picked from the list out for A4, from a Letter profile", async () => {
+      sized("papera41", "Koala 300g", "a4");
+      sized("papernone", "Plain", null);
+      await show();
+      await press("Add a paper");
+      // Only the ones with no profile on this printer.
+      expect(papersOffered()).toEqual(["Choose a paper", "Koala 300g (A4)", "Plain", "A new paper…"]);
+      expect(addButton().disabled).toBe(true);
+      await pickIn("Paper or card stock", "papera41");
+      expect(size()).toBeUndefined();
+      expect(addPaper().textContent).toContain("Layout: A4, landscape, 4 × 2 (8 cards a sheet), Silhouette Card Maker's 3 marks 10 mm from the edges. \"Matte\" is Letter, so this one is laid out again for A4.");
+      await press("Add paper");
+      // The paper is there already, with its size: nothing about it is written.
+      expect(writes.map((w) => w.method + w.path.split("/")[3])).toEqual(["PUTprofiles"]);
+      expect(made()).toMatchObject({ name: "ET-8550, Koala 300g", printer_id: "printer1", paper_id: "papera41", cutter_id: "cutter01", settings: { ...A4, cutShiftX: 0, cutShiftY: 0, backOffsetY: 0 } });
+      expect(studio3Problem(cleanSettings(made().settings))).toBeNull();
+      expect(step("Print the calibration sheet").textContent).toContain("A4, landscape");
+      expect(numbers().textContent).toContain("Not calibrated for this paper yet");
+      expect(note()).toBe("");
+    });
+
+    it("does the same when that paper's name is typed", async () => {
+      sized("papera41", "Koala 300g", "a4");
+      await show();
+      await press("Add a paper");
+      await pickIn("Paper or card stock", "new");
+      expect(size()!.value).toBe("letter");
+      await type(field("New paper's name"), "koala 300G ");
+      expect(size()).toBeUndefined();
+      expect(addPaper().textContent).toContain("You already have this paper, saved as A4.");
+      await press("Add paper");
+      expect(writes).toHaveLength(1);
+      expect(made()).toMatchObject({ name: "ET-8550, Koala 300g", paper_id: "papera41", settings: A4 });
+    });
+
+    it("saves a new paper's size on it, and lays it out for that", async () => {
+      await show();
+      await press("Add a paper");
+      await type(addPaper().querySelector("input")!, "Koala");
+      expect(addPaper().textContent).toContain("Layout: Letter, landscape, 4 × 2 (8 cards a sheet)");
+      await pickIn("Paper size", "a4");
+      expect(addPaper().textContent).toContain("so this one is laid out again for A4");
+      await press("Add paper");
+      expect(writes[0]!.json).toEqual({ kind: "paper", name: "Koala", page: "a4" });
+      expect(made().settings).toMatchObject(A4);
+    });
+
+    it("copies the layout for a paper with no size saved and says so, or saves the size he gives", async () => {
+      sized("papernone", "Plain", null);
+      await show();
+      await press("Add a paper");
+      await pickIn("Paper or card stock", "papernone");
+      expect(size()!.value).toBe("");
+      expect(addPaper().textContent).toContain("Layout: Letter, landscape");
+      expect(addPaper().textContent).toContain("this paper has no size saved");
+      await pickIn("Paper size", "a4");
+      expect(addPaper().textContent).toContain("Layout: A4, landscape");
+      await pickIn("Paper size", "");
+      await press("Add paper");
+      expect(writes).toHaveLength(1);
+      expect(made().settings).toMatchObject({ page: "letter", landscape: true });
+      expect(note()).toBe("");
+      await act(async () => root.unmount());
+      client.clear();
+      root = createRoot(host);
+      profiles = [matte, glossy];
+      writes = [];
+      await show();
+      await press("Add a paper");
+      await pickIn("Paper or card stock", "papernone");
+      await pickIn("Paper size", "a4");
+      await press("Add paper");
+      expect(writes[0]).toEqual({ path: "/api/print/gear/papernone", method: "PUT", json: { page: "a4" } });
+      expect(made().settings).toMatchObject(A4);
+    });
+
+    it("won't save a size with no layout, and says why", async () => {
+      sized("papersb1", "Koala big", "superb");
+      await show();
+      await press("Add a paper");
+      await pickIn("Paper or card stock", "papersb1");
+      expect(addPaper().textContent).toContain("its layout can't be made for Super B: Silhouette Card Maker's templates are for Letter, Legal, Tabloid, A4, A3 and Arch B paper.");
+      expect(addButton().disabled).toBe(true);
+      await act(async () => addPaper().requestSubmit());
+      expect(writes).toEqual([]);
+    });
+
+    it("makes nothing when the paper's size was changed elsewhere, and shows the new layout", async () => {
+      sized("papera41", "Koala 300g", null);
+      await show();
+      await press("Add a paper");
+      await pickIn("Paper or card stock", "papera41");
+      gear.papers = gear.papers.map((p) => (p.id === "papera41" ? { ...p, page: "a4" } : p));
+      await press("Add paper");
+      expect(writes).toEqual([]);
+      expect(addPaper().textContent).toContain("was just changed somewhere else");
+      expect(addPaper().textContent).toContain("Layout: A4, landscape");
+      await press("Add paper");
+      expect(made().settings).toMatchObject(A4);
+    });
+
+    it("keeps a new paper's name in the form when only the paper was saved", async () => {
+      await show();
+      await press("Add a paper");
+      await type(addPaper().querySelector("input")!, "Koala");
+      await pickIn("Paper size", "a4");
+      const answer = mock.api.getMockImplementation()!;
+      mock.api.mockImplementation(async (path: string, init?: { method?: string }) => {
+        if (init?.method && path.startsWith("/api/print/profiles/")) throw new Error("No connection");
+        return answer(path, init);
+      });
+      await press("Add paper");
+      expect(addPaper().querySelector("input")!.value).toBe("Koala");
+      expect(addPaper().textContent).toContain("You already have this paper, saved as A4.");
+      // Another name now is another paper, not that one again.
+      mock.api.mockImplementation(answer);
+      await type(addPaper().querySelector("input")!, "Koala thick");
+      await press("Add paper");
+      expect(gear.papers.slice(2).map((p) => p.name)).toEqual(["Koala", "Koala thick"]);
+      expect(made().paper_id).toBe(gear.papers.at(-1)!.id);
+    });
+
+    it("says when a profile isn't laid out for its paper's size, and only then", async () => {
+      const set = (page: PageSize | null, w: number | null = null, h: number | null = null) => (gear.papers = gear.papers.map((p) => (p.id === "paperm01" ? { ...p, page, page_w: w, page_h: h } : p)));
+      const seen = async () => {
+        await act(async () => root.unmount());
+        client.clear();
+        root = createRoot(host);
+        await show();
+        await tick();
+        return note();
+      };
+      set("a4");
+      expect(await seen()).toContain("This profile is laid out for Letter, but Matte 250g is saved as A4. Its calibration sheet and cut file would be for the wrong page.");
+      expect(writes).toEqual([]);
+      for (const [page, w, h] of [["letter"], [null], ["custom", 216, 279], ["custom", 279.4, 215.9]] as [PageSize | null, number?, number?][]) {
+        set(page, w, h);
+        expect(await seen()).toBe("");
+      }
+      set("custom", 216, 330);
+      expect(await seen()).toContain("saved as 216 × 330 mm");
+      // And a custom page on the profile's side.
+      set("a4");
+      profiles = [{ ...matte, settings: { ...DEFAULT_SETTINGS, page: "custom", pageW: PAGE_SIZES.a4.w, pageH: PAGE_SIZES.a4.h } }];
+      expect(await seen()).toBe("");
+    });
+
+    it("says so in Edit details as the paper is chosen", async () => {
+      sized("papera41", "Koala 300g", "a4");
+      await show();
+      await press("Edit details");
+      const form = () => host.querySelector(".pp-profile-form")!.textContent;
+      expect(form()).not.toContain("saved as");
+      await pickIn("Paper or card stock", "papera41");
+      expect(form()).toContain("This profile is laid out for Letter, but Koala 300g is saved as A4. Choosing the paper doesn't change the layout.");
+      await press("Save profile");
+      expect(writes.map((w) => w.json)).toEqual([{ paper_id: "papera41" }]);
+      expect(note()).toContain("saved as A4");
+    });
   });
 
   it("keeps what was typed when a paper couldn't be added, and sends the same one again", async () => {

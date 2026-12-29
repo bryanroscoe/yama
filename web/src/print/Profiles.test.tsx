@@ -213,6 +213,39 @@ describe("print profiles", () => {
     expect(saves.at(-1)!.json).toMatchObject({ name: "Koala", printer_id: "printer1", paper_id: gear.papers[1]!.id });
   });
 
+  it("says when the project or a profile isn't laid out for its paper's size, and changes neither", async () => {
+    gear.papers = gear.papers.map((p) => ({ ...p, page: "a4" }));
+    profiles = START.map((p) => ({ ...p, paper_id: "paperg01" }));
+    const set = vi.fn();
+    await show({ ...HOME, profileId: "home0001" }, set);
+    await settle();
+    const name = gear.papers[0]!.name;
+    expect(host.querySelector(".pp-profile-bar")!.textContent).toContain(`This project is laid out for Letter, but ${name} is saved as A4.`);
+    expect(rows()[0]!.textContent).toContain(`This profile is laid out for Letter, but ${name} is saved as A4.`);
+    // A new profile from this project, on that paper.
+    await press("New profile");
+    await settle();
+    expect(host.querySelector(".pp-profile-form")!.textContent).not.toContain("saved as");
+    await choose("Paper or card stock", gear.papers[0]!.id);
+    expect(host.querySelector(".pp-profile-form")!.textContent).toContain("This project is laid out for Letter");
+    expect(set).not.toHaveBeenCalled();
+    expect(writes).toEqual([]);
+  });
+
+  it("says nothing about size when the paper has none saved, or it's the page's", async () => {
+    profiles = START.map((p) => ({ ...p, paper_id: "paperg01" }));
+    await show({ ...HOME, profileId: "home0001" });
+    await settle();
+    expect(host.textContent).not.toContain("is saved as");
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    client.clear();
+    gear.papers = gear.papers.map((p) => ({ ...p, page: "custom", page_w: 216, page_h: 279 }));
+    await show({ ...HOME, profileId: "home0001" });
+    await settle();
+    expect(host.textContent).not.toContain("is saved as");
+  });
+
   it("says when a project's number is its own, and puts it back or saves it to the profile", async () => {
     const numbers = { backs: "gear", colour: "unset", cut_offset: "unset", cut_settings: "unset" };
     profiles = [{ ...START[0]!, numbers, gear_numbers: { backs: { "hand/landscape": { backOffsetY: 0.4 } } }, settings: { ...HOME, backOffsetY: 0.4 } }];
