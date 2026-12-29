@@ -12,7 +12,7 @@ files:
   - web/src/print/FeedGuide.tsx
   - web/src/print/Fold.tsx
   - web/src/print/print.css
-looked: 2026-12-29 b7d3fc911001 laptop and phone, local server with made-up data: a number and a sheet refused after a change elsewhere
+looked: 2026-12-29 103eac142f6b laptop and phone, a real server with made-up data: A4 and Letter profiles, the sheet and its cut file downloaded from each; the rest of Works not done again
 worked: 2026-12-29 c94e388b2bca laptop and phone, local copy with made-up data
 ---
 

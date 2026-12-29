@@ -89,7 +89,7 @@ export function ScmSteps({ s, slots }: { s: PrintSettings; slots?: number[] }) {
                   {found.template}
                 </a>
               </>
-            )}
+            )}{" "}
             — and open only that in Silhouette Studio (any edition, the free one too). Don't place or import the PDF in Studio: the cut file already has the cut lines, and the PDF
             goes to the printer.
             {untried && <> {untried}</>}

@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/print/
   - packages/core/src/print/
-looked: 2026-12-29 2660dfa34f2e laptop and phone, local copy with made-up data
+looked: 2026-12-29 60d5c72a645d laptop and phone, a real server with made-up data: Cutter, its steps and Print on A4, A4 with 4 marks and Letter, cut files downloaded
 worked: never
 ---
 
