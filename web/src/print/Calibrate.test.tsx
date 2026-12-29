@@ -434,6 +434,30 @@ describe("calibrating without a project", () => {
     ]);
   });
 
+  it("saves the paper named last when an earlier one was made and the profile wasn't", async () => {
+    await show();
+    await press("Edit details");
+    await pickIn("Paper or card stock", "new");
+    await type(field("New paper's name"), "Koala");
+    const answer = mock.api.getMockImplementation()!;
+    const refuse = async (path: string, init?: { method?: string }) => {
+      if (init?.method && path.startsWith("/api/print/profiles/")) throw new Error("No connection");
+      return answer(path, init);
+    };
+    mock.api.mockImplementation(refuse);
+    await press("Save profile");
+    // A new one, not Koala again.
+    await type(field("New paper's name"), "Thick");
+    await press("Save profile");
+    expect(gear.papers.slice(2).map((p) => p.name)).toEqual(["Koala", "Thick"]);
+    // And one there already.
+    mock.api.mockImplementation(answer);
+    await type(field("New paper's name"), "glossy");
+    await press("Save profile");
+    expect(writes.at(-1)).toEqual({ path: "/api/print/profiles/matte001", method: "PATCH", json: { paper_id: "paperg01" } });
+    expect(gear.papers).toHaveLength(4);
+  });
+
   it("changes only the words edited, on the profile as the server has it now", async () => {
     await show();
     await press("Edit details");

@@ -108,9 +108,11 @@ export async function settlePicks(qc: QueryClient, picks: Picks): Promise<{ prin
     if (add === undefined) ids[kind] = id;
     else if (name) {
       gear ??= await getGear();
-      const same = gear[`${kind}s`].find((x) => x.id === id) ?? named<{ id: string; name: string }>(gear[`${kind}s`], name);
-      if (!same) gear = await putGear(id, { kind, name });
-      ids[kind] = same?.id ?? id;
+      const list: { id: string; name: string }[] = gear[`${kind}s`];
+      const same = named(list, name);
+      // An earlier try may have made one under this id by another name: that one stays as it is.
+      ids[kind] = same?.id ?? (list.some((x) => x.id === id) ? newProfileId() : id);
+      if (!same) gear = await putGear(ids[kind], { kind, name });
     }
   }
   if (gear) qc.setQueryData(gearKey, gear);
