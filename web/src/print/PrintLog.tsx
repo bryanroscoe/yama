@@ -203,6 +203,7 @@ function OldCutFiles({ files }: { files: OldCutFile[] }) {
               <span className="small dim">
                 .{f.format} made {fmtDateTime(f.made_at)}
                 {f.cutter ? ` for ${f.cutter}` : ""}, {MAT_WORDS[f.mat].toLowerCase()}: {numberWords("cut_offset", f.offset)}. Now {numberWords("cut_offset", f.now)}.
+                {f.own_offset && " This project keeps its own Cut offset: choose \"Use the profile's\" in its Layout first, or the new file will have the old one too."}
               </span>
             </span>
             <Button size="small" variant="quiet" disabled={drop.isPending} aria-label={`Dismiss the cut file of ${f.project_name}`} onClick={() => drop.mutate(f.id)}>

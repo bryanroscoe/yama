@@ -303,6 +303,8 @@ export interface OldCutFile {
   made_at: string;
   offset: Partial<PrintSettings>;
   now: Partial<PrintSettings>;
+  /** The project keeps a Cut offset of its own, so a file made as it is would have the old one again. */
+  own_offset?: boolean;
 }
 export type CutFormat = "studio3" | "dxf" | "svg";
 /** Notes a cut file made from a project, once per id. */

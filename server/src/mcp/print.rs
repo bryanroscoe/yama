@@ -382,8 +382,13 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
     for f in print::cut_files::out_of_date(pool, owner, Some(id)).await? {
         let _ = writeln!(
             out,
-            "Their cut file (.{}) of {} was made with Cut offset {}, which is out of date: the cutter's is now {} on the {}. They download it again before cutting.",
+            "Their cut file (.{}) of {} was made with Cut offset {}, which is out of date: the cutter's is now {} on the {}. {}",
             f["format"].as_str().unwrap_or(""), f["made_at"].as_str().unwrap_or(""), offset_words(&f["offset"]), offset_words(&f["now"]), mat_words(f["mat"].as_str().unwrap_or("sticky")),
+            if f["own_offset"] == true {
+                "The project keeps its own Cut offset, so a new file would have the old one too: use_current_numbers (update_print_project), then they download it again before cutting."
+            } else {
+                "They download it again before cutting."
+            },
         );
     }
     let batches = print::batch::list(pool, owner, id).await?;

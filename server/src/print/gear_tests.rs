@@ -717,6 +717,9 @@ async fn says_when_a_cut_file_has_an_old_offset() {
     api.put("numbers", json!({"what": "cut_offset", "cutter_id": "cutter-1", "key": ES, "value": shift(-0.1, -0.2)})).await;
     let said = old().await;
     assert_eq!(said.as_array().unwrap().len(), 1, "{said}");
+    assert_eq!(said[0]["own_offset"], true, "the project has a copy of its own, so the same old file would be made again");
+    api.put("projects/project-0001", project(layout(json!({"profileId": "profile-matte", "liveCutOffset": true})), 1)).await;
+    assert_eq!(old().await[0]["own_offset"], false, "it follows the cutter now");
     assert_eq!((&said[0]["id"], &said[0]["offset"], &said[0]["now"], &said[0]["cutter"], &said[0]["project_name"]), (&json!("cutfile-01"), &shift(0.0, -0.2), &shift(-0.1, -0.2), &json!("Cameo"), &json!("Blue")));
     // Sent again, the first stays; downloaded again, the notice goes.
     api.put("cut-files/cutfile-01", file(ES, -0.1, -0.2)).await;

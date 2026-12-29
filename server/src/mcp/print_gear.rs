@@ -484,7 +484,7 @@ mod tests {
         assert!(!read().await.contains("out of date"));
         ok("save_print_numbers", json!({"what": "cut_offset", "cutter": "Cameo", "mat": "electrostatic", "value": {"cutShiftY": -0.2}, "everyone": true})).await;
         let said = read().await;
-        assert!(said.contains("It keeps its own copy of the") && said.contains("out of date"), "{said}");
+        assert!(said.contains("It keeps its own copy of the") && said.contains("out of date") && said.contains("use_current_numbers"), "{said}");
         assert!(ok("update_print_project", json!({"project": "project-0001", "use_current_numbers": true})).await.contains("it now uses its profile's"));
         assert!(ok("update_print_project", json!({"project": "project-0001", "use_current_numbers": true})).await.contains("already used"));
         assert!(read().await.contains("as they are now"));

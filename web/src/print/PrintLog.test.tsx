@@ -83,7 +83,7 @@ describe("the print log's cuts", () => {
   });
 
   it("lists cut files made with an offset that's out of date, until they're dismissed", async () => {
-    let old = [{ id: "file0001", project_id: "p1", project_name: "Blue tricks", format: "studio3", made_at: "2026-12-20T18:00:00Z", cutter: "CAMEO 5 Alpha", mat: "electrostatic", offset: { cutShiftX: 0, cutShiftY: -0.6 }, now: { cutShiftX: 0, cutShiftY: -0.2 } }];
+    let old = [{ id: "file0001", project_id: "p1", project_name: "Blue tricks", format: "studio3", made_at: "2026-12-20T18:00:00Z", cutter: "CAMEO 5 Alpha", mat: "electrostatic", offset: { cutShiftX: 0, cutShiftY: -0.6 }, now: { cutShiftX: 0, cutShiftY: -0.2 }, own_offset: true }];
     mock.api.mockImplementation(async (path: string, init?: { method?: string }) => {
       if (path === "/api/print/cut-files/file0001" && init?.method === "DELETE") return (old = []), {};
       if (path.startsWith("/api/print/log")) return { entries: [entry], next: null, old_cut_files: old };
@@ -93,7 +93,7 @@ describe("the print log's cuts", () => {
     await act(async () => root.render(<QueryClientProvider client={client}>{<RouterProvider router={router} />}</QueryClientProvider>));
     await settle();
     const said = () => host.querySelector("section[aria-label='Cut files to make again']");
-    for (const words of ["Blue tricks", ".studio3", "CAMEO 5 Alpha", "−0.6", "Now", "−0.2"]) expect(said()!.textContent).toContain(words);
+    for (const words of ["Blue tricks", ".studio3", "CAMEO 5 Alpha", "−0.6", "Now", "−0.2", "choose \"Use the profile's\" in its Layout first"]) expect(said()!.textContent).toContain(words);
     await act(async () => button("Dismiss").click());
     await settle();
     expect(said()).toBeNull();

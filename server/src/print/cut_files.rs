@@ -35,6 +35,16 @@ struct Row {
     shift_y: f64,
     format: String,
     made_at: String,
+    /// The project's settings as they are now; none once it is deleted.
+    settings: Option<String>,
+}
+
+/// Whether the project keeps a Cut offset of its own that isn't `current`: made again as it is, its
+/// file would have the old one again.
+fn keeps_own(f: &Row, current: &Value) -> bool {
+    let Some(s) = f.settings.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok()) else { return false };
+    let own = json!({"cutShiftX": s["cutShiftX"].as_f64().unwrap_or(0.0), "cutShiftY": s["cutShiftY"].as_f64().unwrap_or(0.0)});
+    s["liveCutOffset"] != true && !gear::same_offset(&own, current)
 }
 
 /// Notes a file made from the owner's project. Sent again, the first stays.
@@ -78,7 +88,9 @@ fn offset_now(account: &Account, f: &Row) -> Option<Value> {
 /// The projects whose newest cut file for a mat has an offset that is out of date, newest first.
 pub async fn out_of_date(pool: &SqlitePool, owner: &str, project: Option<&str>) -> AppResult<Vec<Value>> {
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT id, project_id, project_name, profile_id, cutter_id, mat, shift_x, shift_y, format, made_at FROM print_cut_files WHERE owner_id = ? AND (? IS NULL OR project_id = ?) ORDER BY made_at DESC, id DESC",
+        "SELECT f.id, f.project_id, f.project_name, f.profile_id, f.cutter_id, f.mat, f.shift_x, f.shift_y, f.format, f.made_at, json_extract(p.doc, '$.settings') AS settings
+         FROM print_cut_files f LEFT JOIN print_projects p ON p.id = f.project_id AND p.owner_id = f.owner_id
+         WHERE f.owner_id = ? AND (? IS NULL OR f.project_id = ?) ORDER BY f.made_at DESC, f.id DESC",
     )
     .bind(owner).bind(project).bind(project)
     .fetch_all(pool).await?;
@@ -96,7 +108,7 @@ pub async fn out_of_date(pool: &SqlitePool, owner: &str, project: Option<&str>) 
         let made = json!({"cutShiftX": f.shift_x, "cutShiftY": f.shift_y});
         if let Some(current) = offset_now(&account, f).filter(|v| !gear::same_offset(v, &made)) {
             let cutter = account.item("cutter", &f.cutter_id).map(|i| i.name.clone());
-            out.push(json!({"id": f.id, "project_id": f.project_id, "project_name": f.project_name, "cutter": cutter, "mat": f.mat, "format": f.format, "made_at": f.made_at, "offset": made, "now": current}));
+            out.push(json!({"id": f.id, "project_id": f.project_id, "project_name": f.project_name, "cutter": cutter, "mat": f.mat, "format": f.format, "made_at": f.made_at, "offset": made, "own_offset": keeps_own(f, &current), "now": current}));
         }
     }
     Ok(out)
