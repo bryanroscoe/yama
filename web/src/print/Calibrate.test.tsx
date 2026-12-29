@@ -132,9 +132,9 @@ describe("calibrating without a project", () => {
     await type(host.querySelector<HTMLInputElement>("form[aria-label='Add a paper'] input")!, " Crown 300g ");
     await press("Add paper");
     expect(writes).toHaveLength(1);
-    expect(writes[0]).toMatchObject({ method: "PUT", json: { name: "ET-8550 · Crown 300g", printer: "ET-8550", paper: "Crown 300g", notes: "", default: false, settings: { backOffsetY: 0.5 } } });
+    expect(writes[0]).toMatchObject({ method: "PUT", json: { name: "ET-8550, Crown 300g", printer: "ET-8550", paper: "Crown 300g", notes: "", default: false, settings: { backOffsetY: 0.5 } } });
     expect(writes[0]!.path).not.toContain("matte001");
-    expect(host.querySelector("select")!.selectedOptions[0]!.textContent).toBe("ET-8550 · Crown 300g");
+    expect(host.querySelector("select")!.selectedOptions[0]!.textContent).toBe("ET-8550, Crown 300g");
     expect(number("Backs down").value).toBe("0.5");
     expect(numbers().textContent).toContain("No sheet logged yet for the backs or the cut");
     // The numbers saved next are this paper's alone.

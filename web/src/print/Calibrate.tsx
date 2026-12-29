@@ -174,7 +174,7 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
             {
               id: adding.id,
               from: profile.id,
-              words: (now) => ({ name: [...[now.printer.trim(), paper].filter(Boolean).join(" · ")].slice(0, 80).join(""), printer: now.printer, paper, notes: "", default: false }),
+              words: (now) => ({ name: [...[now.printer.trim(), paper].filter(Boolean).join(", ")].slice(0, 80).join(""), printer: now.printer, paper, notes: "", default: false }),
             },
             done,
           );
