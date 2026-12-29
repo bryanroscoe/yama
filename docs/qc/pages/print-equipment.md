@@ -7,8 +7,8 @@ files:
   - web/src/print/GearParts.tsx
   - web/src/print/Presets.tsx
   - web/src/print/print.css
-looked: 2026-12-29 8e0025652e66 laptop and phone, local copy with made-up data
-worked: 2026-12-29 8e0025652e66 laptop and phone, local copy with made-up data
+looked: 2026-12-29 f24d6e9d8c5f every step on a real server with made-up data, laptop and phone
+worked: 2026-12-29 f24d6e9d8c5f every step on a real server with made-up data, laptop and phone
 ---
 
 The printers, papers and cutters print profiles are made of: notes, what was measured, and what to choose in the computer's print dialog.

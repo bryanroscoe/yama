@@ -40,6 +40,7 @@ import {
   sheetTrims,
   slotsInAlphaBands,
   slotsUnderMarks,
+  sizeWords,
   studio3Problem,
   studio3SquarePage,
   studio3Untried,
@@ -58,6 +59,7 @@ import {
   LIVE_KEYS,
   NUMBER_GROUPS,
   numberWords,
+  onPage,
   sameLayout,
   sameNumbers,
   type NumberGroup,
@@ -83,7 +85,8 @@ import { defaultsKey, deleteProfile, listProfiles, patchProfile, patchProfileWor
 import { matchingProfile, profileWords } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
 import { GearFields, noPicks, picksOf, unnamed } from "./GearFields";
-import { groupNumbers, noteCutFile, numbersNow, reloadMoved, saveNumbers, settlePicks, type Picks } from "./gearNumbers";
+import { groupNumbers, named, noteCutFile, numbersNow, reloadMoved, saveNumbers, settlePicks, useGear, type Picks } from "./gearNumbers";
+import { SizeNote } from "./GearParts";
 import { keepProfile, newProfileId, PROFILE_SAVE_KEY } from "./profileCache";
 import { ProfileCalibration, ProfileCutCheck } from "./ProfileReaders";
 import { cutFileName, cutTemplateDxfFile, cutTemplateStudio3File, cutTestPdf, studio3FileName } from "./render";
@@ -255,6 +258,10 @@ export function ProfileForm({
   // It opens from a menu that closes, in place of the profile it edits: focus and the scroll follow it.
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => form.current?.focus(), []);
+  const gear = useGear();
+  const { id, add } = d.gear.paper;
+  // A name typed for one there already is that one, as when it's saved (settlePicks).
+  const paper = add === undefined ? gear.data?.papers.find((p) => p.id === id) : named(gear.data?.papers ?? [], add);
   return (
     <form
       ref={form}
@@ -271,6 +278,9 @@ export function ProfileForm({
         <input value={d.name} maxLength={80} disabled={saving} onChange={(e) => setD({ ...d, name: e.target.value })} />
       </Field>
       <GearFields picks={d.gear} disabled={saving} onChange={(gear) => setD({ ...d, gear })} />
+      <SizeNote paper={paper} settings={cleanSettings(d.settings)} what={d.was ? "This profile" : "This project"}>
+        {d.was ? "Choosing the paper doesn't change the layout." : "Set its Page (Layout, Sheet) for this paper before you save it as a profile."}
+      </SizeNote>
       <Field label="Notes">
         <textarea rows={4} placeholder="Printer settings, color, what worked" value={d.notes} maxLength={2000} disabled={saving} onChange={(e) => setD({ ...d, notes: e.target.value })} />
       </Field>
@@ -294,14 +304,12 @@ export function ProfileForm({
 export function profileFacts(p: Profile): [string, string | null][] {
   const s = cleanSettings(p.settings);
   const { pageW, pageH } = grid(s);
-  const mm = (v: number) => Math.round(v * 10) / 10;
-  const page = s.page === "custom" ? `${mm(pageW)} × ${mm(pageH)} mm` : PAGE_SIZES[s.page].label.replace(/ \(.*/, "");
   return [
     ["Printer", p.printer || null],
     ["Paper", p.paper || null],
     // Said only of one that cuts, or that names one.
     ...(p.cutter || s.registration !== "none" ? ([["Cutter", p.cutter || null]] as [string, string | null][]) : []),
-    ["Page", `${page}, ${pageW > pageH ? "landscape" : "portrait"}`],
+    ["Page", `${sizeWords(s)}, ${pageW > pageH ? "landscape" : "portrait"}`],
     ["Backs", turnedByHand(s) ? `By hand, ${s.flip === "hand-same" ? "same" : "other"} end first` : `Duplex, ${s.flip} edge`],
     ["Colour", colourWords(s).replace(/^./, (c) => c.toUpperCase())],
   ];
@@ -333,6 +341,7 @@ export async function saveDraft(qc: QueryClient, d: Draft): Promise<Profile> {
 function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
+  const gear = useGear();
   const [draft, setDraft] = useState<Draft | null>(null);
   const anySaving = useIsMutating({ mutationKey: PROFILE_SAVE_KEY }) > 0;
   const save = useMutation({
@@ -420,6 +429,7 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
                       </div>
                     ))}
                   </dl>
+                  <SizeNote paper={gear.data?.papers.find((x) => x.id === p.paper_id)} settings={cleanSettings(p.settings)} what="This profile" />
                   {p.notes.trim() && (
                     <Details label="Notes">
                       <p className="small pp-profile-notes">{p.notes.trim()}</p>
@@ -759,6 +769,8 @@ export function ProfileBar({ settings: s, set, onOpenProfiles }: { settings: Pri
   const putBack = (p: Profile) => set((x) => onProfile(x, p), "profile");
   const kept = base && cleanSettings(base.settings);
   const laidOutAsBase = !!kept && sameLayout(s, kept);
+  const paperId = (base ?? same)?.paper_id;
+  const gear = useGear(!!paperId);
   if (!q.data) return null;
   return (
     <div className="pp-profile-bar">
@@ -817,6 +829,11 @@ export function ProfileBar({ settings: s, set, onOpenProfiles }: { settings: Pri
         </div>
       )}
       {save.error && <ErrorText error={save.error} small />}
+      {paperId && (
+        <SizeNote paper={gear.data?.papers.find((x) => x.id === paperId)} settings={s} what="This project">
+          Set the Page for the paper you're printing on (Sheet), or use that paper's profile (Profiles).
+        </SizeNote>
+      )}
       {base && kept && <OwnNumbers settings={s} set={set} profile={base} kept={kept} />}
     </div>
   );
@@ -1142,10 +1159,7 @@ export function LayoutPanel({
                 value={s.page}
                 onChange={(e) => {
                   const page = e.target.value as PageSize;
-                  set((x) => {
-                    const next = page === "custom" ? { ...x, page } : { ...x, page, pageW: PAGE_SIZES[page].w, pageH: PAGE_SIZES[page].h };
-                    return next.registration === "scm" ? scmSettings(next) : next;
-                  });
+                  set((x) => onPage(x, page === "custom" ? { page, pageW: x.pageW, pageH: x.pageH } : { page, pageW: PAGE_SIZES[page].w, pageH: PAGE_SIZES[page].h }));
                 }}
               >
                 {Object.entries(PAGE_SIZES).map(([k, v]) => (

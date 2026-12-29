@@ -680,6 +680,10 @@ button.pp-zoom-button.quiet.is-small {
   max-width: 420px;
 }
 
+.pp-calibrate .pp-cal-profile p {
+  margin: 0;
+}
+
 /* Short numbers: two to a row on a phone too. */
 .pp-calibrate .pp-pair {
   grid-template-columns: repeat(2, minmax(0, 1fr));

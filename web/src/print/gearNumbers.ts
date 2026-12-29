@@ -92,6 +92,12 @@ export async function saveNumbers(qc: QueryClient, p: Profile, s: PrintSettings,
 export type Pick = { id: string; add?: string };
 export type Picks = Record<GearKind, Pick>;
 
+/** The one a typed name is: spelled just so, else in another case ("Koala" and "koala" can be two papers). */
+export function named<T extends { name: string }>(list: T[], typed: string): T | undefined {
+  const name = typed.trim();
+  return name ? (list.find((x) => x.name === name) ?? list.find((x) => x.name.toLowerCase() === name.toLowerCase())) : undefined;
+}
+
 /** The ids to save, making what was typed new first. One already called that is used as it is. */
 export async function settlePicks(qc: QueryClient, picks: Picks): Promise<{ printer_id: string; paper_id: string; cutter_id: string }> {
   const ids = { printer: "", paper: "", cutter: "" };
@@ -102,9 +108,11 @@ export async function settlePicks(qc: QueryClient, picks: Picks): Promise<{ prin
     if (add === undefined) ids[kind] = id;
     else if (name) {
       gear ??= await getGear();
-      const same = gear[`${kind}s`].find((x) => x.id === id || x.name.toLowerCase() === name.toLowerCase());
-      if (!same) gear = await putGear(id, { kind, name });
-      ids[kind] = same?.id ?? id;
+      const list: { id: string; name: string }[] = gear[`${kind}s`];
+      const same = named(list, name);
+      // An earlier try may have made one under this id by another name: that one stays as it is.
+      ids[kind] = same?.id ?? (list.some((x) => x.id === id) ? newProfileId() : id);
+      if (!same) gear = await putGear(ids[kind], { kind, name });
     }
   }
   if (gear) qc.setQueryData(gearKey, gear);

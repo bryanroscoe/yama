@@ -11,7 +11,7 @@ files:
   - web/src/print/customRender.ts
   - web/src/print/customEmbed.worker.ts
   - web/src/print/customScanSync.ts
-looked: 2026-12-29 1faea205a573 the empty list and a new card; laptop and phone, local copy with made-up data
+looked: 2026-12-29 2cd9db5341b2 the empty list and a new card; laptop and phone, made-up data
 worked: never
 ---
 

@@ -12,8 +12,8 @@ files:
   - web/src/print/FeedGuide.tsx
   - web/src/print/Fold.tsx
   - web/src/print/print.css
-looked: 2026-12-29 103eac142f6b laptop and phone, a real server with made-up data: A4 and Letter profiles, the sheet and its cut file downloaded from each
-worked: 2026-12-29 103eac142f6b laptop and phone, a real server with made-up data: every step, on A4 and Letter profiles
+looked: 2026-12-29 a61a92b28b86 every step on a real server with made-up data, laptop and phone; an A4 paper added from a Letter profile, and the size note shown and not shown; no A4 sheet opened in Studio or cut
+worked: 2026-12-29 a61a92b28b86 every step on a real server with made-up data, laptop and phone; an A4 paper added from a Letter profile, and the size note shown and not shown; no A4 sheet opened in Studio or cut
 ---
 
 Line the backs up with the fronts, and the cuts with the print, for one print profile, with no project open.
@@ -25,7 +25,9 @@ Line the backs up with the fronts, and the cuts with the print, for one print pr
 - Backs: type readings and press Use these numbers. They show under Saved in this profile, the sheet is in the log, and a reload keeps both.
 - Cut: the same for where the cut landed, starting from the sheet you just made.
 - Type a number by hand: nothing is saved until Save, and the page says so.
-- Add a paper: name it, and it opens with the last one's layout, the cutter's offset, backs that say Not calibrated for this paper yet, and no sheets in its calibration log. The cut log is the cutter's, so its sheets are there.
+- Add a paper: it offers your papers that have no profile with this printer, and a new one. The form says the layout first. One saved as another size is laid out for that size (Letter to A4: 8 cards, 4 × 2 landscape, 3 marks), a new one keeps the size chosen, one with no size saved says it copies the layout, and a size with no layout can't be added.
+- The paper's saved size isn't the profile's page: the page says so above the steps and changes nothing. With no size saved, or the same size, it says nothing.
+- The added paper opens with the cutter's offset, backs that say Not calibrated for this paper yet, and no sheets in its calibration log. The cut log is the cutter's, so its sheets are there.
 - Change the Cut offset on one paper: another paper with the same cutter and mat has it too. Change the backs: the other paper's stay.
 - Choose the other mat: its own offset shows, or Not tested on this mat yet.
 - Read a sheet with another of your papers named on it: that paper gets the numbers, and this one's stay.

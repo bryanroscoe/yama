@@ -5,8 +5,8 @@ routes:
 files:
   - web/src/pages/WhatsNew.tsx
   - web/src/whatsNew.ts
-looked: 2026-12-29 bff1bc500024 laptop and phone, a real server with made-up data
-worked: 2026-12-29 bff1bc500024 laptop and phone
+looked: 2026-12-29 77103eb2c228 every step, laptop and phone
+worked: 2026-12-29 77103eb2c228 every step, laptop and phone
 ---
 
 What shipped, in plain sentences.

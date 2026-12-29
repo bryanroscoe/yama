@@ -34,7 +34,7 @@ export function answerGear(gear: Gear, path: string, init?: { method?: string; j
       const all = gear[list] as { id: string }[];
       if (init.method === "DELETE" || what === "merge") (gear[list] as unknown) = all.filter((x) => x.id !== id);
       else if (all.some((x) => x.id === id)) (gear[list] as unknown) = all.map((x) => (x.id === id ? { ...x, ...json } : x));
-      else if (list === `${json.kind as string}s`) (gear[list] as unknown) = [...all, ...(fakeGear({ [json.kind as GearKind]: { [id!]: json.name as string } })[list] as unknown[])];
+      else if (list === `${json.kind as string}s`) (gear[list] as unknown) = [...all, ...(fakeGear({ [json.kind as GearKind]: { [id!]: json.name as string } })[list] as object[]).map((x) => ({ ...x, ...json }))];
     }
     return { ...gear };
   }

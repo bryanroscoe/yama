@@ -15,27 +15,33 @@ import {
   feedWords,
   grid,
   GROUP_KEYS,
+  layoutForPaper,
   layoutOnly,
+  layoutWords,
   numbersOf,
+  paperSize,
+  sheetSize,
   sheetTrims,
+  sizeWords,
   slotsInAlphaBands,
   slotsUnderMarks,
   turnedByHand,
   type CutMat,
   type PrintSettings,
+  type SheetSize,
 } from "@yama/core/print";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { HelpPopover } from "../components/HelpPopover";
 import { ActionBar, Button, ButtonLink, EmptyState, ErrorText, Field, Loading, PageHeader, Segmented, StatusPill } from "../components/ui";
-import { type At, listProfiles, patchProfile, profilesKey, putProfile, type Profile } from "./api";
+import { type At, gearKey, getGear, listProfiles, patchProfile, profilesKey, putGear, putProfile, type Gear, type Paper, type Profile } from "./api";
 import { CalibrationSheet } from "./CalibrationReader";
 import { profileWords } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
-import { picksOf } from "./GearFields";
-import { placeOf, reloadMoved, saveNumbers, settlePicks, useGear } from "./gearNumbers";
-import { NeedsTest, Question, StudioChanges } from "./GearParts";
+import { picksOf, SizeFields, sizeOf, sizeSent, sizeTyped, type SizeDraft } from "./GearFields";
+import { named, placeOf, reloadMoved, saveNumbers, useGear } from "./gearNumbers";
+import { NeedsTest, Question, SizeNote, StudioChanges } from "./GearParts";
 import { Num, ProfileForm, profileFacts, saveDraft, type Draft } from "./LayoutPanel";
 import { PresetFacts } from "./Presets";
 import { keepProfile, newProfileId, PROFILE_SAVE_KEY } from "./profileCache";
@@ -104,14 +110,42 @@ const paperName = (p: Profile) => {
   return paper && !p.name.toLowerCase().includes(paper.toLowerCase()) ? `${p.name}: ${paper}` : p.name;
 };
 
+/** A paper being added: one there already, by id, or a new one by name. `size` is what was chosen for one with none saved, null until then. */
+interface Adding {
+  id: string;
+  pick: string;
+  name: string;
+  size: SizeDraft | null;
+}
+const NEW = "new";
+
+/** What a form for adding a paper comes to, with the papers and the profile it starts from as they are. */
+function planPaper(a: Adding, profile: Profile, papers: Paper[], offered: boolean) {
+  const typed = !offered || a.pick === NEW;
+  const name = typed ? a.name.trim() : "";
+  // One typed that's there already is that one.
+  const found = typed ? named(papers, name) : papers.find((p) => p.id === a.pick);
+  const saved = paperSize(found);
+  const from = asProfile(cleanSettings(profile.settings));
+  // A new paper starts at the open profile's page; one there without a size stays so until he says.
+  // "Not noted" is a choice only for one that's there.
+  const size = (found || a.size?.page ? a.size : null) ?? sizeOf(found ? undefined : { page: from.page, page_w: from.page === "custom" ? from.pageW : null, page_h: from.page === "custom" ? from.pageH : null });
+  const ok = !!saved || sizeTyped(size);
+  const said: SheetSize | null = saved ?? (ok && size.page ? sheetSize(size.page, Number(size.w), Number(size.h)) : null);
+  const layout = layoutForPaper(from, said);
+  return { typed, name: found?.name ?? name, found, saved, size, ok, said, layout, words: layoutWords(layout.settings) };
+}
+
 /**
  * Which paper this is: choose one, add one, or change what it's called. Each paper lands its backs
- * differently (28 Dec 2026: 1.1 mm between two of Bryan's), so each has a profile of its own.
+ * differently (28 Dec 2026: 1.1 mm between two of Bryan's), so each has a profile of its own, laid
+ * out for that paper's own size.
  */
 function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profile[]; open: (id: string) => void }) {
   const qc = useQueryClient();
+  const gear = useGear();
   // One id per form: sent again after a lost answer, it's the same profile.
-  const [adding, setAdding] = useState<{ id: string; paper: string } | null>(null);
+  const [adding, setAdding] = useState<Adding | null>(null);
   const [editing, setEditing] = useState<Draft | null>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
@@ -129,8 +163,11 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
     scope: { id: "print-profile-save" },
     mutationFn: (send: () => Promise<Profile>) => send(),
     onSuccess: (saved) => keepProfile(qc, saved),
-    // It may have been saved and only the answer lost: the list says.
-    onError: () => void qc.invalidateQueries({ queryKey: profilesKey }),
+    // It may have been saved and only the answer lost: the lists say.
+    onError: () => {
+      void qc.invalidateQueries({ queryKey: profilesKey });
+      void qc.invalidateQueries({ queryKey: gearKey });
+    },
   });
   // Given to mutate, not the mutation: it mustn't run once this page has been left.
   const done = {
@@ -140,8 +177,6 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
       open(saved.id);
     },
   };
-  const paper = adding?.paper.trim() ?? "";
-  const same = paper && profiles.find((p) => p.id !== adding?.id && p.printer.trim() === profile.printer.trim() && p.paper.trim().toLowerCase() === paper.toLowerCase());
   const close = () => (save.reset(), setAdding(null), setEditing(null));
   if (editing)
     return (
@@ -157,36 +192,112 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
         />
       </div>
     );
-  if (adding)
+  if (adding) {
+    const papers = gear.data?.papers ?? [];
+    const here = (p: Profile) => p.id !== adding.id && (p.printer_id ?? "") === (profile.printer_id ?? "");
+    const offers = papers.filter((x) => !profiles.some((p) => here(p) && p.paper_id === x.id));
+    const plan = planPaper(adding, profile, papers, offers.length > 0);
+    const { typed, found, saved, layout } = plan;
+    const same = found && profiles.find((p) => here(p) && p.paper_id === found.id);
+    const change = (next: Partial<Adding>) => setAdding({ ...adding, ...next });
+    const add = async () => {
+      // The one it starts from, and the papers, as the server has them now.
+      const [list, now] = await Promise.all([listProfiles(), getGear()]);
+      const base = list.profiles.find((p) => p.id === profile.id);
+      if (!base) throw new Error("That profile was deleted.");
+      const latest = planPaper(adding, base, now.papers, !typed);
+      if (!typed && !latest.found) throw new Error("That paper was deleted.");
+      // It's made as this form said it would be, or not at all.
+      if (latest.layout.problem || latest.words !== plan.words) throw new Error("This paper or profile was just changed somewhere else. Look at the layout here again, then press Add paper.");
+      // An earlier try may have landed, all of it or only the paper, before another was named here:
+      // that one stays as it is, and this is a new one from now on.
+      const made = list.profiles.find((p) => p.id === adding.id);
+      const taken = made ? made.paper_id !== latest.found?.id : !latest.found && now.papers.some((p) => p.id === adding.id);
+      const own = taken ? newProfileId() : adding.id;
+      if (taken) setAdding((a) => a && { ...a, id: own });
+      let all: Gear = now;
+      let id = latest.found?.id;
+      if (!id) {
+        id = own;
+        all = await putGear(id, { kind: "paper", name: latest.name, ...sizeSent(latest.size) });
+      } else if (!latest.saved && latest.said) all = await putGear(id, sizeSent(latest.size));
+      qc.setQueryData(gearKey, all);
+      const name = [base.printer.trim(), latest.name].filter(Boolean).join(", ");
+      const { printer, cutter } = picksOf(base);
+      // What was measured on the other paper stays with it.
+      return putProfile(own, { name: [...name].slice(0, 80).join(""), printer_id: printer.id, paper_id: id, cutter_id: cutter.id, notes: "", default: false, settings: layoutOnly(latest.layout.settings) });
+    };
+    const ready = !!plan.name && plan.ok && !layout.problem;
     return (
       <form
         className="pp-profile-form pp-cal-profile"
         aria-label="Add a paper"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!paper || saving) return;
-          save.mutate(async () => {
-            // The one it starts from as the server has it now.
-            const now = (await listProfiles()).profiles.find((p) => p.id === profile.id);
-            if (!now) throw new Error("That profile was deleted.");
-            const name = [now.printer.trim(), paper].filter(Boolean).join(", ");
-            const ids = await settlePicks(qc, { ...picksOf(now), paper: { id: adding.id, add: paper } });
-            // The same layout. What was measured on the other paper stays with it.
-            return putProfile(adding.id, { name: [...name].slice(0, 80).join(""), ...ids, notes: "", default: false, settings: layoutOnly(asProfile(cleanSettings(now.settings))) });
-          }, done);
+          if (ready && !saving) save.mutate(add, done);
         }}
       >
-        <Field label="Paper or card stock">
-          <input autoFocus value={adding.paper} maxLength={120} disabled={save.isPending} onChange={(e) => setAdding({ ...adding, paper: e.target.value })} />
-        </Field>
+        {!gear.data ? (
+          gear.error ? (
+            <ErrorText error={gear.error} retry={() => void gear.refetch()} small />
+          ) : (
+            <Loading>Loading your papers…</Loading>
+          )
+        ) : (
+          <>
+            {offers.length > 0 && (
+              <Field label="Paper or card stock">
+                <select autoFocus value={adding.pick} disabled={save.isPending} onChange={(e) => change({ pick: e.target.value, size: null })}>
+                  <option value="">Choose a paper</option>
+                  {offers.map((p) => {
+                    const size = paperSize(p);
+                    return (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                        {size ? ` (${sizeWords(size)})` : ""}
+                      </option>
+                    );
+                  })}
+                  <option value={NEW}>A new paper…</option>
+                </select>
+              </Field>
+            )}
+            {typed && (
+              <Field label={offers.length > 0 ? "New paper's name" : "Paper or card stock"}>
+                <input autoFocus value={adding.name} maxLength={120} disabled={save.isPending} onChange={(e) => change({ pick: NEW, name: e.target.value })} />
+              </Field>
+            )}
+            {found && typed && <p className="small">{same ? `You already have this paper: "${same.name}".` : `You already have this paper${saved ? `, saved as ${sizeWords(saved)}` : ""}.`}</p>}
+            {(typed || found) && !saved && <SizeFields label="Paper size" none={found ? "Not noted" : undefined} size={plan.size} disabled={save.isPending} onChange={(size) => change({ size })} />}
+            {(typed || found) && plan.ok && (
+              <div className="small" aria-live="polite">
+                {layout.problem ? (
+                  <p>
+                    <StatusPill tone="warn">No layout</StatusPill> "{profile.name}" is laid out for {sizeWords(cleanSettings(profile.settings))}, and its layout can't be made for {sizeWords(plan.said!)}: {layout.problem} Lay out a project for this paper, then save
+                    it as a profile in its Layout, Profiles.
+                  </p>
+                ) : (
+                  <p>
+                    <b>Layout:</b> {plan.words}.{" "}
+                    {layout.changed
+                      ? `"${profile.name}" is ${sizeWords(cleanSettings(profile.settings))}, so this one is laid out again for ${sizeWords(plan.said!)}.`
+                      : plan.said
+                        ? `The same as "${profile.name}".`
+                        : `The same as "${profile.name}", since this paper has no size saved. If it's another size, choose it above.`}
+                    {layout.dropped.map((x) => ` ${x}`)}
+                  </p>
+                )}
+              </div>
+            )}
+          </>
+        )}
         <p className="small dim">
-          Same printer{profile.cutter ? ", cutter" : ""} and layout as "{profile.name}".{" "}
+          Same printer{profile.cutter ? " and cutter" : ""} as "{profile.name}".{" "}
           {profile.cutter_id ? "The cutter's offset comes with it; " : ""}
           {profile.cutter_id ? "its backs" : "Its backs"} and colour start unmeasured, since every paper lands differently.
         </p>
-        {same && <p className="small">You already have this paper: "{same.name}".</p>}
         <ActionBar>
-          <Button type="submit" size="small" variant="primary" disabled={!paper || saving}>
+          <Button type="submit" size="small" variant="primary" disabled={!ready || saving}>
             {save.isPending ? "Adding…" : "Add paper"}
           </Button>
           <Button size="small" variant="quiet" disabled={save.isPending} onClick={close}>
@@ -196,6 +307,7 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
         {save.error && <ErrorText error={save.error} small />}
       </form>
     );
+  }
   return (
     <div className="pp-cal-profile">
       <Field label="Printer and paper">
@@ -214,7 +326,7 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
           size="small"
           onClick={() => {
             back.current = addButton;
-            setAdding({ id: newProfileId(), paper: "" });
+            setAdding({ id: newProfileId(), pick: "", name: "", size: null });
           }}
         >
           Add a paper
@@ -381,6 +493,10 @@ function Bench({ profile, profiles }: { profile: Profile; profiles: Profile[] })
             <StatusPill tone="warn">Check</StatusPill> {problem} Change the numbers saved here, or fix the layout in a project and update the profile from it.
           </p>
         )}
+        <SizeNote paper={gear.data?.papers.find((p) => p.id === profile.paper_id)} settings={kept} what="This profile">
+          Its calibration sheet and cut file would be for the wrong page. Set the Page in a project's Layout and update the profile from it, or correct the paper's size in{" "}
+          <Link to="/print/gear">Equipment</Link>.
+        </SizeNote>
         {gear.data && questions.map((x) => <Question key={`${x.what} ${x.key}`} question={x} gear={gear.data} />)}
         <Segmented
           label="Step"
