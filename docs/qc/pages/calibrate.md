@@ -12,8 +12,8 @@ files:
   - web/src/print/FeedGuide.tsx
   - web/src/print/Fold.tsx
   - web/src/print/print.css
-looked: 2026-12-29 103eac142f6b laptop and phone, a real server with made-up data: A4 and Letter profiles, the sheet and its cut file downloaded from each; the rest of Works not done again
-worked: 2026-12-29 c94e388b2bca laptop and phone, local copy with made-up data
+looked: 2026-12-29 103eac142f6b laptop and phone, a real server with made-up data: A4 and Letter profiles, the sheet and its cut file downloaded from each
+worked: 2026-12-29 103eac142f6b laptop and phone, a real server with made-up data: every step, on A4 and Letter profiles
 ---
 
 Line the backs up with the fronts, and the cuts with the print, for one print profile, with no project open.
@@ -25,7 +25,7 @@ Line the backs up with the fronts, and the cuts with the print, for one print pr
 - Backs: type readings and press Use these numbers. They show under Saved in this profile, the sheet is in the log, and a reload keeps both.
 - Cut: the same for where the cut landed, starting from the sheet you just made.
 - Type a number by hand: nothing is saved until Save, and the page says so.
-- Add a paper: name it, and it opens with the last one's layout, the cutter's offset, backs that say Not calibrated for this paper yet, and no sheets in its logs.
+- Add a paper: name it, and it opens with the last one's layout, the cutter's offset, backs that say Not calibrated for this paper yet, and no sheets in its calibration log. The cut log is the cutter's, so its sheets are there.
 - Change the Cut offset on one paper: another paper with the same cutter and mat has it too. Change the backs: the other paper's stay.
 - Choose the other mat: its own offset shows, or Not tested on this mat yet.
 - Read a sheet with another of your papers named on it: that paper gets the numbers, and this one's stay.
@@ -39,3 +39,8 @@ Line the backs up with the fronts, and the cuts with the print, for one print pr
 
 - Switching steps keeps what's typed in the others.
 - A project's Layout, Backs and Cutter share these readers: check one there too.
+
+## Open
+
+- Offline, Save says Saving… until the connection is back, and then saves. A laptop shows Offline in the rail; a phone says nothing more (29 Dec 2026).
+- A cut log row can say "right −0.00" (29 Dec 2026).
