@@ -132,6 +132,9 @@ export const putProfile = (id: string, p: { name: string; printer: string; paper
 /** Changes only these settings of a profile, on the server's own copy: an edit made elsewhere meanwhile is kept. */
 export const patchProfile = (id: string, settings: Partial<PrintSettings>) =>
   api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}`, { method: "PATCH", json: { settings } });
+/** Changes only these words of a profile (or whether it's the default), likewise: its settings and logs stay as the server has them. */
+export const patchProfileWords = (id: string, words: Partial<Pick<Profile, "name" | "printer" | "paper" | "notes" | "default">>) =>
+  api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}`, { method: "PATCH", json: words });
 /** Adds a calibration sheet to a profile's log (once per record id). */
 export const addCalibration = (id: string, record: CalibrationRecord) =>
   api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}/calibration`, { method: "POST", json: { record } });

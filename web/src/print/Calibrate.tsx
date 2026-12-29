@@ -3,6 +3,8 @@
 // print profile: its calibration sheet and cut file, the two readings, both logs, and its numbers,
 // saved straight to it. The same readers sit in a project's Layout (ProfileReaders.tsx).
 import {
+  cleanCalibrationLog,
+  cleanCutLog,
   cleanSettings,
   cutBorderProblem,
   cutSlotsFor,
@@ -17,16 +19,16 @@ import {
   type CutMat,
   type PrintSettings,
 } from "@yama/core/print";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { HelpPopover } from "../components/HelpPopover";
 import { ActionBar, Button, EmptyState, ErrorText, Field, Loading, PageHeader, Segmented, StatusPill } from "../components/ui";
-import { listProfiles, patchProfile, profilesKey, putProfile, type Profile } from "./api";
+import { listProfiles, patchProfile, patchProfileWords, profilesKey, putProfile, type Profile } from "./api";
 import { CalibrationSheet } from "./CalibrationReader";
 import { profileWords } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
-import { Num, profileFacts } from "./LayoutPanel";
+import { Num, ProfileForm, profileFacts, type Draft } from "./LayoutPanel";
 import { keepProfile, newProfileId, PROFILE_SAVE_KEY } from "./profileCache";
 import { ProfileCalibration, ProfileCutCheck } from "./ProfileReaders";
 import "./print.css";
@@ -42,6 +44,9 @@ export function Calibrate() {
   const [search, setSearch] = useSearchParams();
   const profiles = q.data?.profiles ?? [];
   const profile = profiles.find((p) => p.id === search.get("profile")) ?? profiles.find((p) => p.default) ?? profiles[0];
+  // Every profile opened this visit, by id: what's typed for one stays with it while another is shown.
+  const [opened, setOpened] = useState<string[]>([]);
+  if (profile && !opened.includes(profile.id)) setOpened([...opened, profile.id]);
   return (
     <main className="page pp-calibrate">
       <PageHeader
@@ -64,21 +69,164 @@ export function Calibrate() {
         <FirstProfile />
       ) : (
         <>
-          <Field label="Print profile" className="pp-cal-profile">
-            <select value={profile.id} onChange={(e) => setSearch({ profile: e.target.value }, { replace: true })}>
-              {profiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                  {p.default ? " (default)" : ""}
-                </option>
-              ))}
-            </select>
-          </Field>
-          {/* Readings and unsaved numbers are one profile's: another starts clean. */}
-          <Bench key={profile.id} profile={profile} profiles={profiles} />
+          <Papers profile={profile} profiles={profiles} open={(id) => setSearch({ profile: id }, { replace: true })} />
+          {profiles
+            .filter((p) => opened.includes(p.id))
+            .map((p) => (
+              <div key={p.id} hidden={p.id !== profile.id}>
+                <Bench profile={p} profiles={profiles} />
+              </div>
+            ))}
         </>
       )}
     </main>
+  );
+}
+
+/** A profile by its name, and its paper when the name doesn't already say it. */
+const paperName = (p: Profile) => {
+  const paper = p.paper.trim();
+  return paper && !p.name.toLowerCase().includes(paper.toLowerCase()) ? `${p.name}: ${paper}` : p.name;
+};
+
+type Words = Pick<Profile, "name" | "printer" | "paper" | "notes" | "default">;
+
+/**
+ * Which paper this is: choose one, add one, or change what it's called. Each paper lands its backs
+ * differently (28 Dec 2026: 1.1 mm between two of Bryan's), so each has a profile of its own.
+ */
+function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profile[]; open: (id: string) => void }) {
+  const qc = useQueryClient();
+  // One id per form: sent again after a lost answer, it's the same profile.
+  const [adding, setAdding] = useState<{ id: string; paper: string } | null>(null);
+  const [editing, setEditing] = useState<{ was: Profile; draft: Draft } | null>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const back = useRef<typeof addButton | null>(null);
+  // The form closed under the keyboard: back to the button that opened it.
+  useEffect(() => {
+    if (adding || editing || !back.current) return;
+    back.current.current?.focus();
+    back.current = null;
+  }, [adding, editing]);
+  // Any profile being saved, here or in the numbers below: a paper is copied once it has landed.
+  const saving = useIsMutating({ mutationKey: PROFILE_SAVE_KEY }) > 0;
+  const save = useMutation({
+    mutationKey: PROFILE_SAVE_KEY,
+    scope: { id: "print-profile-save" },
+    mutationFn: (send: () => Promise<Profile>) => send(),
+    onSuccess: (saved) => keepProfile(qc, saved),
+    // It may have been saved and only the answer lost: the list says.
+    onError: () => void qc.invalidateQueries({ queryKey: profilesKey }),
+  });
+  // Given to mutate, not the mutation: it mustn't run once this page has been left.
+  const done = {
+    onSuccess: (saved: Profile) => {
+      setAdding(null);
+      setEditing(null);
+      open(saved.id);
+    },
+  };
+  const paper = adding?.paper.trim() ?? "";
+  const same = paper && profiles.find((p) => p.id !== adding?.id && p.printer.trim() === profile.printer.trim() && p.paper.trim().toLowerCase() === paper.toLowerCase());
+  const close = () => (save.reset(), setAdding(null), setEditing(null));
+  if (editing)
+    return (
+      <div className="pp-cal-profile">
+        <ProfileForm
+          title="Edit profile"
+          draft={editing.draft}
+          saving={saving}
+          error={save.error}
+          onChange={(draft) => setEditing({ ...editing, draft })}
+          onSave={() => {
+            const { id } = editing.draft;
+            const [was, d]: [Words, Words] = [editing.was, editing.draft];
+            // Only what was changed here: another tab, another device or Claude may have changed the rest.
+            const words: Partial<Words> = {
+              ...(d.name !== was.name && { name: d.name.trim() }),
+              ...(d.printer !== was.printer && { printer: d.printer.trim() }),
+              ...(d.paper !== was.paper && { paper: d.paper.trim() }),
+              ...(d.notes !== was.notes && { notes: d.notes }),
+              ...(d.default !== was.default && { default: d.default }),
+            };
+            if (Object.keys(words).length) save.mutate(() => patchProfileWords(id, words), done);
+            else close();
+          }}
+          onCancel={close}
+        />
+      </div>
+    );
+  if (adding)
+    return (
+      <form
+        className="pp-profile-form pp-cal-profile"
+        aria-label="Add a paper"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!paper || saving) return;
+          save.mutate(async () => {
+            // The one it starts from as the server has it now.
+            const now = (await listProfiles()).profiles.find((p) => p.id === profile.id);
+            if (!now) throw new Error("That profile was deleted.");
+            const name = [now.printer.trim(), paper].filter(Boolean).join(", ");
+            return putProfile(adding.id, { name: [...name].slice(0, 80).join(""), printer: now.printer, paper, notes: "", default: false, settings: now.settings });
+          }, done);
+        }}
+      >
+        <Field label="Paper or card stock">
+          <input autoFocus value={adding.paper} maxLength={120} disabled={save.isPending} onChange={(e) => setAdding({ ...adding, paper: e.target.value })} />
+        </Field>
+        <p className="small dim">Starts with the settings and numbers saved in "{profile.name}", and keeps its own from then on.</p>
+        {same && <p className="small">You already have this paper: "{same.name}".</p>}
+        <ActionBar>
+          <Button type="submit" size="small" variant="primary" disabled={!paper || saving}>
+            {save.isPending ? "Adding…" : "Add paper"}
+          </Button>
+          <Button size="small" variant="quiet" disabled={save.isPending} onClick={close}>
+            Cancel
+          </Button>
+        </ActionBar>
+        {save.error && <ErrorText error={save.error} small />}
+      </form>
+    );
+  return (
+    <div className="pp-cal-profile">
+      <Field label="Printer and paper">
+        <select value={profile.id} onChange={(e) => open(e.target.value)}>
+          {profiles.map((p) => (
+            <option key={p.id} value={p.id}>
+              {paperName(p)}
+              {p.default ? " (default)" : ""}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <ActionBar>
+        <Button
+          ref={addButton}
+          size="small"
+          onClick={() => {
+            back.current = addButton;
+            setAdding({ id: newProfileId(), paper: "" });
+          }}
+        >
+          Add a paper
+        </Button>
+        <Button
+          ref={editButton}
+          size="small"
+          variant="quiet"
+          onClick={() => {
+            back.current = editButton;
+            const { id, name, printer, paper, notes, settings } = profile;
+            setEditing({ was: profile, draft: { nonce: Date.now(), id, name, printer, paper, notes, default: profile.default, settings } });
+          }}
+        >
+          Edit details
+        </Button>
+      </ActionBar>
+    </div>
   );
 }
 
@@ -166,6 +314,10 @@ function Bench({ profile, profiles }: { profile: Profile; profiles: Profile[] })
       : cutBorderProblem(pageW, pageH, cutTrims(trims, s), s);
 
   const byHand = turnedByHand(s);
+  const unread = [
+    !cleanCalibrationLog(profile.calibration_log).length && "backs",
+    marks && !cleanCutLog(profile.cut_log).length && "cut",
+  ].filter(Boolean);
   return (
     <div className="pp-cal-page">
       <div className="pp-cal-steps">
@@ -235,7 +387,8 @@ function Bench({ profile, profiles }: { profile: Profile; profiles: Profile[] })
           if (dirty && !save.isPending) send(changed);
         }}
       >
-        <h2>Saved in this profile</h2>
+        <h2>Saved for this paper</h2>
+        {unread.length > 0 && <p className="small dim">No sheet logged yet for the {unread.join(" or the ")}. Print one on this paper to check these numbers.</p>}
         <Num label="Turn the backs (clockwise)" value={shown.backRotate} onChange={edit("backRotate")} min={-3} max={3} step={0.05} unit="°" />
         <div className="pp-pair">
           <Num label="Backs right" value={shown.backOffsetX} onChange={edit("backOffsetX")} min={-50} max={50} step={0.1} />

@@ -72,9 +72,9 @@ const gaugeValue = (text: string): number | null => {
 
 type Sheet = "cut" | "calibration";
 
-/** What a calibration sheet is taken to be printed with until told: the last one made in this browser, else the settings now. */
+/** What a calibration sheet is taken to be printed with until told: the last one made in this browser for its profile, else the settings now. */
 const startFrom = (project: PrintSettings) => {
-  const last = lastSheet();
+  const last = lastSheet(project);
   return { madeAt: last?.at ?? null, started: last?.made ?? madeWith(project) };
 };
 
@@ -131,7 +131,7 @@ export function CutReader({
   /** Sets the back alignment from the calibration sheet's back edges; without it their boxes aren't shown. */
   onApplyBacks?: (next: BackFit) => void;
   /** The cut log of the profile this project uses; null when it uses none, so there's nowhere to keep one. */
-  log?: { profile: string; paper?: string; records: CutRecord[] } | null;
+  log?: { id?: string; profile: string; paper?: string; records: CutRecord[] } | null;
   /** The profile's log hasn't loaded: a sheet waits for it rather than going unlogged. */
   logPending?: boolean;
   /** A change to the log is being saved: the average waits for it. */
@@ -192,6 +192,8 @@ export function CutReader({
   const backRead = backReadings.some((v) => v !== null);
 
   const records = log?.records ?? [];
+  // Whose log it is, by id: a profile can be renamed while a sheet is read.
+  const logId = log?.id ?? log?.profile ?? "";
   const summary = cutSummary(records, s.cutMat);
   const otherMat = records.filter((r) => !r.skip && r.mat !== s.cutMat).length;
   const [paper, setPaper] = useState(log?.paper ?? "");
@@ -203,7 +205,7 @@ export function CutReader({
   // What a sheet's numbers are for: these can change while it is being saved, and then its offset
   // (worked out from the old mat, offset or profile) must not land on the new ones.
   const now = [project.cutShiftX, project.cutShiftY, project.backRotate, project.backOffsetX, project.backOffsetY];
-  const target = `${layout} ${now.join(" ")} ${MADE_FIELDS.map(([k]) => made[k]).join(" ")} ${s.profileId ?? ""} ${log?.profile ?? ""}`;
+  const target = `${layout} ${now.join(" ")} ${MADE_FIELDS.map(([k]) => made[k]).join(" ")} ${s.profileId ?? ""} ${logId}`;
   const latest = useRef(target);
   latest.current = target;
   const [moved, setMoved] = useState(false);
@@ -228,6 +230,8 @@ export function CutReader({
     if (untouched) setStarted(startFrom(project));
   };
   useEffect(() => onSheetMade(() => refresh.current()), []);
+  // Another profile used on the project: its own last sheet, not the one before's.
+  useEffect(() => refresh.current(), [project.profileId]);
 
   const keep = async (next?: CutFit) => {
     // The log's gauges are the cut test sheet's letters; the calibration front's numbers aren't kept there.
@@ -245,8 +249,8 @@ export function CutReader({
         setSaving(false);
       }
       if (sheet === "calibration") {
-        if (logged && logged.id !== sheetId && logged.profile === log.profile) onRemove?.(logged.id);
-        setLogged({ id: sheetId, profile: log.profile });
+        if (logged && logged.id !== sheetId && logged.profile === logId) onRemove?.(logged.id);
+        setLogged({ id: sheetId, profile: logId });
         setUsed(true);
       }
       if (latest.current !== target) {

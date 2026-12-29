@@ -651,7 +651,11 @@ included. Marking changes no setting.
   the backs against a light and then the cut, and see both logs. Use these numbers saves the backs,
   Cut offset or both straight to the profile, and they can be typed in by hand there too, with the
   cutting mat. The same readers stay in a project's Layout, where they change that project; a project
-  already made keeps its own numbers until Reset to profile.
+  already made keeps its own numbers until Reset to profile. Each paper has its own: `Add a paper`
+  makes a profile for it from the one shown, with empty logs, the list names each profile's paper,
+  `Edit details` changes it, and the page says when no sheet has been logged on that paper.
+  What's typed for one paper stays with it while another is shown, and a cut is read from the last
+  sheet made for that paper's profile, never another's.
 - **Print profiles.** Save the settings as a named profile with the printer, paper and the
   printer's own settings in your words; use one on a project, update it, or make it the default
   new projects start with.
