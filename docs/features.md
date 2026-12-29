@@ -650,10 +650,11 @@ included. Marking changes no setting.
   without a project: choose a print profile, make its sheet and cut file with the feeding steps, read
   the backs against a light and then the cut, and see both logs. Use these numbers saves the backs,
   Cut offset or both straight to the profile, and they can be typed in by hand there too, with the
-  cutting mat. The same readers stay in a project's Layout, where they change that project; a project
-  already made keeps its own numbers until Reset to profile. Each paper has its own: `Add a paper`
-  makes a profile for it from the one shown, with empty logs, the list names each profile's paper,
-  `Edit details` changes it, and the page says when no sheet has been logged on that paper.
+  cutting mat. The same readers stay in a project's Layout. Each paper has its own: `Add a paper`
+  makes a profile for it with the layout of the one shown, the cutter's offset and backs that say
+  "Not calibrated for this paper yet"; the list names each profile's paper, `Edit details` changes
+  it, and the page says when no sheet has been logged on that paper. Another mat shows that mat's own
+  offset. A sheet read on another of your papers sets that paper's numbers, and says so.
   What's typed for one paper stays with it while another is shown, and a cut is read from the last
   sheet made for that paper's profile, never another's.
 - **Print profiles.** Save the settings as a named profile with the printer, paper and the
@@ -668,6 +669,16 @@ included. Marking changes no setting.
   is right. A sheet logged on two profiles counts once, one printed from the wrong paper's profile
   counts for its own paper, and cut tests from before you calibrated the cutter in Silhouette Studio
   leave the average once you note the day.
+  **Equipment** (`/print/gear`) lists them with their notes, what was measured and which profiles use
+  them, and merges two that are one. For a printer with a paper it keeps what to choose in your
+  computer's print dialog: the preset and which computer it's on, media type, ICC profile, quality,
+  feed, thick paper, drying time, colour management, scale and notes, with alternatives and one to
+  use. The one to use shows on Calibrate and in the Print dialog. Yama changes nothing on the computer.
+- **Projects follow the profile** (28 Dec 2026). A new project uses its profile's numbers as they
+  are, so measuring again corrects its next PDF and cut file. A project made before keeps its own
+  copy until you press "Use the profile's" in its Layout; a number typed there is that project's own,
+  with "Save these to the profile" beside it. A cut file already downloaded can't change: the print
+  log lists the ones made with an offset that's out of date.
 - **Print.** The PDF is made in the browser: fronts only, each sheet's fronts then its mirrored
   backs (duplex), or the backs alone, all sheets or a range. Under `Backs only` (since 16 Dec 2026),
   **One-time back adjustment (crooked front)** lets you drop a flatbed scan (PNG or JPEG, 200 dpi
@@ -798,7 +809,8 @@ test sheet to it, setting Cut offset to the average of the sheets cut on the pro
 asked (`record_cut_check`). Since 28 Dec 2026 it reads and keeps printers, papers and cutters with
 their numbers, notes and print dialog settings, says which number is right where profiles differ,
 merges two that are one, and notes a calibration done in Silhouette Studio (`get_print_gear`,
-`save_print_gear`, `save_print_numbers`, `save_printer_preset`, `record_studio_calibration`). A profile's colour (brightness, contrast, saturation, gamma) shows in
+`save_print_gear`, `save_print_numbers`, `save_printer_preset`, `record_studio_calibration`), has a
+project use its profile's numbers as they are (`update_print_project`'s `use_current_numbers`) and says when its cut file is out of date. A profile's colour (brightness, contrast, saturation, gamma) shows in
 both print reads when it isn't "no change", and `save_print_profile` sets it (`colour`).
 
 Since 16 Dec 2026 a project marked done offers **Add to collection**: whole sets of its cards as

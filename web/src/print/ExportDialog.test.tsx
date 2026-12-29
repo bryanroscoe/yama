@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   loadFrontScanFile: vi.fn(),
   drawScanOverlay: vi.fn(),
   putLog: vi.fn(),
+  putCutFile: vi.fn(),
+  listProfiles: vi.fn(),
 }));
 
 vi.mock("./render", async (orig) => ({
@@ -23,7 +25,8 @@ vi.mock("./render", async (orig) => ({
 vi.mock("./api", async (orig) => ({
   ...(await orig<typeof import("./api")>()),
   putLog: mocks.putLog,
-  listProfiles: vi.fn(async () => ({ profiles: [], max: 50 })),
+  putCutFile: mocks.putCutFile,
+  listProfiles: mocks.listProfiles,
 }));
 
 vi.mock("../download", async (orig) => ({
@@ -78,6 +81,10 @@ beforeEach(() => {
   mocks.buildPdf.mockResolvedValue({ blob: new Blob(["%PDF-1.7"], { type: "application/pdf" }), report: { upscaled: {}, covered: 0, engine: null } });
   mocks.cutTemplateStudio3File.mockReset();
   mocks.cutTemplateStudio3File.mockReturnValue(new Blob(["studio3"], { type: "application/octet-stream" }));
+  mocks.putCutFile.mockReset();
+  mocks.putCutFile.mockResolvedValue({});
+  mocks.listProfiles.mockReset();
+  mocks.listProfiles.mockResolvedValue({ profiles: [], max: 50 });
   mocks.putLog.mockReset();
   mocks.putLog.mockImplementation(async (id: string, body: Record<string, unknown>) => ({
     id,
@@ -333,6 +340,27 @@ describe("ExportDialog one-time back adjustment", () => {
       updated_at: "2026-12-16T00:00:00Z",
     };
     expect(matchingProfile(project.settings, [legacy])?.id).toBe("p1");
+  });
+
+  it("cuts with the cutter's offset as it is now, notes the file, and shows what to choose when printing", async () => {
+    client.setQueryData(["me"], { id: "u1", email: "pat@example.com", display_name: "Pat", is_admin: false });
+    const base = makeProject(8);
+    const project = { ...base, settings: { ...base.settings, profileId: "matte001", liveCutOffset: true, cutShiftX: 0, cutShiftY: -0.6 } };
+    const profile = (cutShiftY: number) => ({
+      id: "matte001", name: "Matte", printer: "ET-8550", paper: "Matte 250g", cutter: "CAMEO 5 Alpha", notes: "", default: true, settings: { ...base.settings, cutShiftY },
+      numbers: { cut_offset: "gear" }, gear_numbers: { cut_offset: { [base.settings.cutMat]: { cutShiftX: 0, cutShiftY } } },
+      preset: { id: "preset01", chosen: true, name: "ICC - Matte (Letter)", computer: "Studio", thick: true },
+      created_at: "2026-12-06T10:00:00Z", updated_at: "2026-12-06T10:00:00Z",
+    });
+    client.setQueryData(["print-profiles"], { profiles: [profile(-0.6)], max: 50 }, { updatedAt: Date.now() - 5000 });
+    // Measured again on another device since this page read it.
+    mocks.listProfiles.mockResolvedValue({ profiles: [profile(-0.2)], max: 50 });
+    await show(project, { projectId: "project-0001" });
+    expect(document.querySelector("section[aria-label='In your print dialog']")!.textContent).toContain("ICC - Matte (Letter)");
+    await act(async () => [...document.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Studio file (.studio3"))!.click());
+    await vi.waitFor(() => expect(mocks.putCutFile).toHaveBeenCalled());
+    expect(mocks.cutTemplateStudio3File.mock.calls[0]![0]).toMatchObject({ cutShiftY: -0.2 });
+    expect(mocks.putCutFile.mock.calls[0]![1]).toEqual({ project_id: "project-0001", profile_id: "matte001", mat: base.settings.cutMat, offset: { cutShiftX: 0, cutShiftY: -0.2 }, format: "studio3" });
   });
 
   it("offers one-time opposite-face back pairing for already-printed split DFC sheets, per slot, composable with back alignment", async () => {

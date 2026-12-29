@@ -5203,6 +5203,8 @@ print profile's; only the way in and the numbers being set were a project's.
 - **Projects are left alone.** A project keeps its own copy of the settings, as before, and shows
   Changed with Reset to profile. Rewriting saved projects behind a calibration would change a sheet
   half printed. The readers stay in Layout for a fix meant for one project.
+  (Later the same day: new projects follow their profile's numbers. The next section says how, and
+  why the ones made before still don't until asked.)
 
 ### Printers, papers and cutters (28 December 2026)
 
@@ -5253,8 +5255,24 @@ follow the paper).
 - **Merging** two printers, papers or cutters is the owner's to do. The one kept keeps its numbers
   and takes the other's where it had none; a profile whose number would change keeps its own and asks.
   The merged one's id still finds the one it became.
+- **Projects follow their profile's numbers, group by group.** `settings.liveBacks`, `liveColour`,
+  `liveCutOffset` and `liveCutSettings` say which of a project's numbers are its profile's as they
+  are now. A project still holds the numbers themselves, filled in when it is read (server and page)
+  and once more just before a file is made, so an older app prints right too. New projects follow in
+  all four. **One made before keeps its own copy**, with nothing moved, until its owner presses "Use
+  the profile's" or asks through the MCP (`use_current_numbers`); its Layout says when the two
+  differ. A number typed in a project makes that group the project's own, and it says so.
+- **"Update profile" saves the layout only.** A number reaches the gear by being measured, or by
+  "Save these to the profile", which says who else it changes.
+- **Cut files are noted** (`print_cut_files`, migration 0134): the project, mat, offset and day of
+  each one downloaded, the last per project and kind. When the profile's offset for that mat is
+  another one now, the print log and the MCP say to make the file again, until a newer one is made
+  or the owner dismisses it. Nothing can reach a file already downloaded.
+- **The last calibration sheet made in a browser** is remembered for the whole combination: printer,
+  paper, turn, cutter and mat. One paper's or mat's sheet is never read with another's numbers.
 - **Privacy.** Everything is behind the owner's id and goes with the account
-  (`admin/delete.rs`); a shared project never holds any of it.
+  (`admin/delete.rs`). A shared project shows its layout and none of what was measured: no back
+  alignment, colour, cut offset or cutter settings, no profile, gear, notes or computer names.
 
 ### Front in deck + two-sided in clear sleeve as the default for double-faced prints (18 December 2026)
 

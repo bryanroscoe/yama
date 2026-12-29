@@ -15,6 +15,18 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-28-print-equipment",
+    date: "2026-12-28",
+    title: "Measure a printer, paper or cutter once",
+    items: [
+      "A print profile is now a printer, a paper and a cutter. Correct the cutter's offset and every paper has it; a paper's back alignment stays its own, and a new paper says it isn't calibrated yet.",
+      "New projects use the profile's numbers as they are. One you already made keeps its own until you press Use the profile's in its Layout.",
+      "Equipment, under Print, keeps notes on each one and what to choose in your computer's print dialog, and shows it when you print.",
+      "Changed the cutter's calibration in Silhouette Studio? Note the day, and older cut tests stop counting. The print log says when a cut file you downloaded has an old offset.",
+    ],
+    link: { to: "/print/gear", label: "Open Equipment" },
+  },
+  {
     id: "2026-12-28-computer-fair-view",
     date: "2026-12-28",
     title: "The computer no longer sees your hand",
@@ -32,7 +44,7 @@ export const NEWS: NewsEntry[] = [
     title: "Calibrate your printer without opening a project",
     items: [
       "Print now has a Calibrate page. Pick a print profile, print its sheet, then type what you read against a light and after cutting.",
-      "The numbers are saved in the profile. A project you already made keeps its own until you press Reset to profile in its Layout.",
+      "The numbers are saved in the profile.",
     ],
     link: { to: "/print/calibrate", label: "Calibrate" },
   },

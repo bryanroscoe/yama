@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asProfile, currentNumbers, following, layoutOnly, numberWords, ownWhatChanged, sameLayout, sheetNotes, upToDate, type GearProfile } from "./gear";
+import { asProfile, currentNumbers, following, layoutOf, layoutOnly, numberWords, ownWhatChanged, sameLayout, sheetNotes, upToDate, type GearProfile } from "./gear";
 import { cleanSettings, DEFAULT_SETTINGS, type PrintSettings } from "./types";
 
 const settings = (x: Partial<PrintSettings> = {}): PrintSettings => ({ ...DEFAULT_SETTINGS, flip: "hand-same", landscape: true, cutMat: "electrostatic", profileId: "profile-1", ...following(true), ...x });
@@ -59,6 +59,12 @@ describe("a number changed by hand", () => {
 it("a profile holds nothing that is the project's, and a new paper's layout no numbers", () => {
   expect(asProfile(settings({ skip: [1], sort: "name" }))).toMatchObject({ skip: [], sort: "added", profileId: null, ...following(false) });
   expect(layoutOnly(settings({ backOffsetY: 1, cutShiftX: 1, brightness: 5, gamma: 1.2, cutForce: 9, bleed: 2 }))).toMatchObject({ backOffsetY: 0, cutShiftX: 0, brightness: 0, gamma: 1, cutForce: null, bleed: 2 });
+});
+
+it("a layout has no measured number and nothing that is the project's", () => {
+  const layout = layoutOf(cleanSettings({ flip: "hand", dpi: 600, backOffsetY: 0.4, brightness: 5, cutDepth: 3, liveBacks: true, profileId: "matte001", sort: "name" }));
+  expect(layout).toMatchObject({ flip: "hand", dpi: 600 });
+  for (const k of ["backOffsetY", "brightness", "cutShiftX", "cutDepth", "liveBacks", "profileId", "sort", "skip"]) expect(layout).not.toHaveProperty(k);
 });
 
 it("two layouts are the same whatever was measured, or whose they are", () => {

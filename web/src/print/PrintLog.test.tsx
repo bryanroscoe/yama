@@ -82,6 +82,23 @@ describe("the print log's cuts", () => {
     expect(put[1].json.cut.id).toMatch(/^[0-9a-f]{32}$/);
   });
 
+  it("lists cut files made with an offset that's out of date, until they're dismissed", async () => {
+    let old = [{ id: "file0001", project_id: "p1", project_name: "Blue tricks", format: "studio3", made_at: "2026-12-20T18:00:00Z", cutter: "CAMEO 5 Alpha", mat: "electrostatic", offset: { cutShiftX: 0, cutShiftY: -0.6 }, now: { cutShiftX: 0, cutShiftY: -0.2 } }];
+    mock.api.mockImplementation(async (path: string, init?: { method?: string }) => {
+      if (path === "/api/print/cut-files/file0001" && init?.method === "DELETE") return (old = []), {};
+      if (path.startsWith("/api/print/log")) return { entries: [entry], next: null, old_cut_files: old };
+      throw new Error(`unexpected ${path}`);
+    });
+    const router = createMemoryRouter([{ path: "/print/log", element: <PrintLog /> }], { initialEntries: ["/print/log"] });
+    await act(async () => root.render(<QueryClientProvider client={client}>{<RouterProvider router={router} />}</QueryClientProvider>));
+    await settle();
+    const said = () => host.querySelector("section[aria-label='Cut files to make again']");
+    for (const words of ["Blue tricks", ".studio3", "CAMEO 5 Alpha", "−0.6", "Now", "−0.2"]) expect(said()!.textContent).toContain(words);
+    await act(async () => button("Dismiss").click());
+    await settle();
+    expect(said()).toBeNull();
+  });
+
   it("sends the same cut again when a save's answer is lost", async () => {
     const answer = mock.api.getMockImplementation()!;
     let lost = true;

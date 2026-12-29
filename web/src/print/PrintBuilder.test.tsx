@@ -129,6 +129,44 @@ describe("the print builder", () => {
     }
   });
 
+  it("takes its profile's new numbers while it follows them, and keeps one typed here as its own", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const at = { created_at: "2026-12-06T10:00:00Z", updated_at: "2026-12-06T10:00:00Z", name: "Matte", printer: "ET-8550", paper: "Matte 250g", notes: "", default: true };
+      const kept = cleanSettings({ page: "letter", flip: "hand", landscape: true, backOffsetY: 0.4, brightness: 5 });
+      const live = { liveBacks: true, liveColour: true, liveCutOffset: true, liveCutSettings: true };
+      const profile = {
+        ...at, id: "matte001", printer_id: "printer1", paper_id: "paperm01", cutter_id: "", cutter: "", settings: kept,
+        numbers: { backs: "gear", colour: "gear", cut_offset: "unset", cut_settings: "unset" }, gear_numbers: { backs: { "hand/landscape": { backOffsetY: 0.4 } }, colour: { "": { brightness: 5 } } },
+      };
+      const answer = mock.api.getMockImplementation()!;
+      mock.api.mockImplementation(async (path: string, init?: { method?: string }) => {
+        if (path === "/api/print/profiles") return { profiles: [profile], max: 50 };
+        // Its own copy of the colour, from before: following only the backs.
+        if (path === "/api/print/projects/p1" && !init?.method) return { ...project, doc: { ...doc, settings: { ...doc.settings, ...live, liveColour: false, flip: "hand", landscape: true, profileId: "matte001", backOffsetY: 0.1, brightness: 12 } } };
+        return answer(path, init);
+      });
+      const saved = () => mock.api.mock.calls.filter(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT").at(-1)?.[1].json.doc.settings;
+      await show("/print/p1");
+      await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+      await act(async () => vi.advanceTimersByTimeAsync(1500));
+      await settled(() => expect(saved()).toMatchObject({ backOffsetY: 0.4, liveBacks: true, brightness: 12, liveColour: false }));
+      // Not a change of the user's to undo.
+      expect(button("Undo").disabled).toBe(true);
+      // The layout's Backs tab, not the preview's Backs side.
+      await act(async () => [...document.querySelectorAll("button")].filter((b) => b.textContent === "Backs").at(-1)!.click());
+      const field = [...document.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Backs down"))!.querySelector("input")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "1");
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(1500));
+      await settled(() => expect(saved()).toMatchObject({ backOffsetY: 1, liveBacks: false, liveCutOffset: true }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("makes quick changes to one count one undo step, and undoes no further", async () => {
     await show("/print/p1");
     await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
