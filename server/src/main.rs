@@ -302,6 +302,10 @@ async fn main() -> anyhow::Result<()> {
             let update = args.iter().any(|a| a == "--update");
             decks::cli::import_dir(&pool, std::path::Path::new(dir), &owner, update).await.map(|_| ())
         }
+        Some("deck") if args.get(1).is_some_and(|a| a == "configure") => {
+            println!("{}", decks::cli::configure(&pool, &decks::cli::Configure::parse(&args[2..])?).await?);
+            Ok(())
+        }
         Some("deck") => {
             let owner = flag_value(&args, "--owner").context("--owner EMAIL is required")?;
             let deck = flag_value(&args, "--deck").context("--deck NAME is required")?;
@@ -310,12 +314,6 @@ async fn main() -> anyhow::Result<()> {
                 Some("rename") => {
                     let to = flag_value(&args, "--to").context("--to NEW is required")?;
                     decks::cli::rename(&pool, &owner, &deck, &to).await?
-                }
-                Some("configure") => {
-                    let label = flag_value(&args, "--name").context("--name LABEL is required")?;
-                    let list = flag_value(&args, "--list").context("--list FILE is required")?;
-                    let dry_run = args.iter().any(|a| a == "--dry-run");
-                    decks::cli::configure(&pool, &owner, &deck, &label, std::path::Path::new(&list), dry_run).await?
                 }
                 _ => anyhow::bail!("usage: yama-server deck archive|rename|configure --owner EMAIL --deck NAME [--to NEW | --name LABEL --list FILE [--dry-run]]"),
             };

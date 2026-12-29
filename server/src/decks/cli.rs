@@ -1,10 +1,9 @@
 //! Deck commands for the server's command line (`main.rs`): `import-decks` and `deck archive` /
-//! `deck rename` / `deck configure`. They fix up someone's decks from the server (Bryan's from
-//! saget), so they match deck names the way people type them (any case) and refuse a name that
-//! fits two decks.
+//! `deck rename` / `deck configure`. They fix up someone's decks from the server, so
+//! they match deck names the way people type them (any case) and refuse a name that fits two decks.
 
 use super::{Board, ConfigurationStart, DeckCard, create_deck_with_cards, find_by_name, insert_version, load_version_cards};
-use crate::deck_import::{read_list, save_prints, save_prints_in};
+use crate::deck_import::{ReadList, read_list, save_prints, save_prints_in};
 use anyhow::{Context, bail};
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, HashMap};
@@ -166,6 +165,49 @@ pub async fn rename(pool: &SqlitePool, owner_email: &str, deck: &str, to: &str) 
     Ok(format!("renamed {name} to {} ({id})", to.trim()))
 }
 
+/// What `deck configure` was asked for.
+#[derive(Debug, PartialEq)]
+pub struct Configure {
+    pub owner_email: String,
+    pub deck: String,
+    pub label: String,
+    pub list: std::path::PathBuf,
+    pub dry_run: bool,
+}
+
+impl Configure {
+    /// The arguments after `deck configure`. Anything unknown, repeated or without its value is
+    /// refused: a mistyped `--dry-run` must not become a real run.
+    pub fn parse(args: &[String]) -> anyhow::Result<Configure> {
+        let (mut owner, mut deck, mut label, mut list, mut dry_run) = (None, None, None, None, false);
+        let mut args = args.iter();
+        while let Some(flag) = args.next() {
+            let value = match flag.as_str() {
+                "--dry-run" => {
+                    dry_run = true;
+                    continue;
+                }
+                "--owner" => &mut owner,
+                "--deck" => &mut deck,
+                "--name" => &mut label,
+                "--list" => &mut list,
+                other => bail!("deck configure doesn't take {other:?}; it takes --owner EMAIL --deck NAME --name LABEL --list FILE [--dry-run]"),
+            };
+            let given = args.next().filter(|v| !v.starts_with("--")).with_context(|| format!("{flag} needs a value"))?;
+            if value.replace(given.clone()).is_some() {
+                bail!("{flag} is given twice");
+            }
+        }
+        Ok(Configure {
+            owner_email: owner.context("--owner EMAIL is required")?,
+            deck: deck.context("--deck NAME is required")?,
+            label: label.context("--name LABEL is required")?,
+            list: list.context("--list FILE is required")?.into(),
+            dry_run,
+        })
+    }
+}
+
 /// `deck configure --owner EMAIL --deck NAME --name LABEL --list FILE [--dry-run]`: a new
 /// configuration of the deck's main deck, made as the deck page and the assistant make one
 /// (`create_configuration_in`), with the one list in `file` and the printings and proxy marks it
@@ -175,7 +217,9 @@ pub async fn rename(pool: &SqlitePool, owner_email: &str, deck: &str, to: &str) 
 /// A list with an unknown card, or that isn't a legal 100, is refused, and so is a label the
 /// deck's lists already have, so running it twice makes one configuration. With `dry_run` it does
 /// all of it and rolls back, so whatever would refuse the real run refuses this one.
-pub async fn configure(pool: &SqlitePool, owner_email: &str, deck: &str, label: &str, file: &std::path::Path, dry_run: bool) -> anyhow::Result<String> {
+pub async fn configure(pool: &SqlitePool, asked: &Configure) -> anyhow::Result<String> {
+    let Configure { owner_email, deck, label, list: file, dry_run } = asked;
+    let dry_run = *dry_run;
     let label = super::configuration_label(Some(label)).map_err(|e| anyhow::anyhow!("{e}"))?.context("the configuration needs a name (--name LABEL)")?;
     let owner = owner_id(pool, owner_email).await?;
     let (from, _) = deck_id(pool, &owner, deck).await?;
@@ -193,26 +237,36 @@ pub async fn configure(pool: &SqlitePool, owner_email: &str, deck: &str, label: 
     if list.cards.is_empty() {
         bail!("no cards in {file_name}");
     }
+    super::within_caps(&list.cards).map_err(|e| anyhow::anyhow!("{file_name}: {e}"))?;
     let info = super::card_info(pool, &list.cards).await.map_err(|e| anyhow::anyhow!("{e}"))?;
     let v = super::validate(&list.cards, &info);
     if !v.errors.is_empty() || !v.warnings.is_empty() {
         bail!("{file_name} isn't a legal Commander deck: {}", [v.errors, v.warnings].concat().join("; "));
     }
 
-    // Immediate, as the deck page's: the label check, the main deck's list and the new deck are one write.
+    // Immediate, as the deck page's: the label check, the main deck's list and the new deck are
+    // one write. The name is checked again too, in case the deck was renamed meanwhile.
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let family: Option<(String, String, Option<String>)> = sqlx::query_as(
         "SELECT p.id, p.name, v.cards FROM decks d JOIN decks p ON p.id = COALESCE(d.parent_id, d.id)
            LEFT JOIN deck_versions v ON v.id = p.current_version_id
-          WHERE d.id = ? AND d.owner_id = ? AND d.archived = 0 AND p.archived = 0",
+          WHERE d.id = ? AND d.owner_id = ? AND d.archived = 0 AND p.archived = 0 AND lower(trim(d.name)) = lower(trim(?))",
     )
     .bind(&from)
     .bind(&owner)
+    .bind(deck)
     .fetch_optional(&mut *tx)
     .await?;
     let Some((root, root_name, current)) = family else { bail!("no deck called {deck:?} any more") };
     let old: Vec<DeckCard> = current.as_deref().map(serde_json::from_str).transpose()?.unwrap_or_default();
-    if let Some((id, name)) = crate::mcp::changes::configuration_named(&mut tx, &owner, &root, &label).await.map_err(|e| anyhow::anyhow!("{e}"))? {
+    // The main deck's own label counts. Compared here, as SQLite's lower() only knows A to Z.
+    let lists: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT id, name, configuration FROM decks WHERE owner_id = ?1 AND (parent_id = ?2 OR id = ?2) AND archived = 0 AND configuration IS NOT NULL")
+            .bind(&owner)
+            .bind(&root)
+            .fetch_all(&mut *tx)
+            .await?;
+    if let Some((id, name, _)) = lists.iter().find(|(_, _, l)| l.trim().to_lowercase() == label.to_lowercase()) {
         bail!("{root_name} already has a list called {label:?}: {name} ({id})");
     }
     let note = format!("new configuration from {file_name}");
@@ -237,11 +291,39 @@ pub async fn configure(pool: &SqlitePool, owner_email: &str, deck: &str, label: 
     if !missing.is_empty() {
         let _ = writeln!(out, "  Yama has no such printing, so it isn't kept: {}", missing.join(", "));
     }
+    let dropped = dropped(&list);
+    if !dropped.is_empty() {
+        let _ = writeln!(out, "  not kept (a deck has one printing and one proxy mark per card, and a finish needs a printing): {}", dropped.join(", "));
+    }
     for p in &v.prerelease {
         let _ = writeln!(out, "  prerelease: {p}");
     }
     out.push_str(&if dry_run { "dry run: nothing was written".to_string() } else { format!("its id is {new}") });
     Ok(out)
+}
+
+/// The lines whose printing, finish or proxy mark the deck won't have, as a deck keeps one of each
+/// per card (the first the list names). Printings Yama doesn't have are named separately.
+fn dropped(list: &ReadList) -> Vec<String> {
+    let mut out = Vec::new();
+    for c in list.copies.iter().filter(|c| !c.maybe && !c.print_missing) {
+        let kept = list.prints.iter().find(|p| p.oracle_id == c.oracle_id);
+        let proxy = kept.is_some_and(|k| k.proxy);
+        let same_printing = c.set_code.is_none() || kept.is_some_and(|k| Some(&k.set_code) == c.set_code.as_ref() && k.collector_number == c.collector_number);
+        let finish = c.finish.as_deref().unwrap_or("nonfoil");
+        let same_finish = c.set_code.is_none() && c.finish.is_none() || kept.is_some_and(|k| !k.set_code.is_empty() && k.finish == finish);
+        if same_printing && same_finish && c.proxy == proxy {
+            continue;
+        }
+        let mut said: Vec<String> = c.printing().into_iter().chain(c.finish.clone()).collect();
+        if c.proxy {
+            said.push("proxy".into());
+        } else if proxy {
+            said.push("not a proxy".into());
+        }
+        out.push(format!("{} {} ({})", c.qty, c.name, if said.is_empty() { "nonfoil".into() } else { said.join(", ") }));
+    }
+    out
 }
 
 /// The commanders' names, A to Z.
@@ -410,7 +492,43 @@ mod tests {
 
     async fn configure_with(pool: &SqlitePool, deck: &str, label: &str, text: &str, dry_run: bool) -> anyhow::Result<String> {
         let d = dir(&[("b3.txt", text)]);
-        configure(pool, "bryan@example.com", deck, label, &d.path().join("b3.txt"), dry_run).await
+        let asked = Configure { owner_email: "bryan@example.com".into(), deck: deck.into(), label: label.into(), list: d.path().join("b3.txt"), dry_run };
+        configure(pool, &asked).await
+    }
+
+    #[test]
+    fn configure_takes_only_the_arguments_it_knows() {
+        let parse = |s: &str| Configure::parse(&s.split(' ').map(String::from).collect::<Vec<_>>());
+        let asked = |dry_run| Configure { owner_email: "you@example.com".into(), deck: "Rohan".into(), label: "B3".into(), list: "b3.txt".into(), dry_run };
+        assert_eq!(parse("--owner you@example.com --deck Rohan --name B3 --list b3.txt").unwrap(), asked(false));
+        assert_eq!(parse("--dry-run --owner you@example.com --deck Rohan --name B3 --list b3.txt").unwrap(), asked(true));
+        for (args, why) in [
+            ("--owner you@example.com --deck Rohan --name B3 --list b3.txt --dryrun", "doesn't take \"--dryrun\""),
+            ("--owner you@example.com --deck Rohan --name B3 --list b3.txt --dry-run=true", "doesn't take \"--dry-run=true\""),
+            ("--owner you@example.com --deck Riders of Rohan --name B3 --list b3.txt", "doesn't take \"of\""),
+            ("--owner you@example.com --owner me@example.com --deck Rohan --name B3 --list b3.txt", "--owner is given twice"),
+            ("--owner you@example.com --deck Rohan --name --list b3.txt", "--name needs a value"),
+            ("--owner you@example.com --deck Rohan --name B3 --list", "--list needs a value"),
+            ("--owner you@example.com --name B3 --list b3.txt", "--deck NAME is required"),
+        ] {
+            let err = parse(args).unwrap_err().to_string();
+            assert!(err.contains(why), "{args}: {err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn configure_says_which_printings_a_deck_cannot_keep() {
+        let pool = crate::db::test_pool().await;
+        seed_main(&pool).await;
+        for num in ["1", "2"] {
+            sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, finishes, updated_at) VALUES (?,'o-for','Forest','fdn','S',?,'en','[\"nonfoil\"]','now')").bind(format!("f-{num}")).bind(num).execute(&pool).await.unwrap();
+        }
+        let text = "Commander\n1 Omo, Queen of Vesuva\n\nDeck\n1 Sol Ring *F*\n1 Arcane Signet (ZZZ) 9\n40 Forest (FDN) 1\n50 Forest (FDN) 2 [Proxy]\n7 Forest\n";
+        for dry_run in [true, false] {
+            let said = configure_with(&pool, "Tricky Terrain", "Bracket 3", text, dry_run).await.unwrap();
+            assert!(said.contains("Yama has no such printing, so it isn't kept: Arcane Signet (ZZZ #9)\n"), "{said}");
+            assert!(said.contains("needs a printing): 1 Sol Ring (foil), 50 Forest (FDN #2, proxy)\n"), "{said}");
+        }
     }
 
     #[tokio::test]
@@ -465,6 +583,7 @@ mod tests {
         let main = seed_main(&pool).await;
         sqlx::query("UPDATE decks SET configuration = 'Bracket 2' WHERE id = ?").bind(&main).execute(&pool).await.unwrap();
         configure_with(&pool, "Tricky Terrain", "Bracket 3", B3_LIST, false).await.unwrap();
+        configure_with(&pool, "Tricky Terrain", "Élite", B3_LIST, false).await.unwrap();
         let before = written(&pool).await;
         let long = "x".repeat(61);
         let two = "Container Type,Container Name,Quantity,Name\ndeck,A,1,Sol Ring\ndeck,B,1,Sol Ring\n";
@@ -481,6 +600,9 @@ mod tests {
             ("Tricky Terrain", "New", "Commander\n1 Omo, Queen of Vesuva\n\nDeck\n98 Forest\n", "99 cards"),
             ("Tricky Terrain", "New", "Commander\n1 Omo, Queen of Vesuva\n\nDeck\n2 Sol Ring\n97 Forest\n", "singleton"),
             ("Tricky Terrain", "New", two, "has 2 lists"),
+            // Adds up to 100, with one card counted below zero.
+            ("Tricky Terrain", "New", r#"[{"name":"Omo, Queen of Vesuva","board":"commander"},{"name":"Forest","quantity":100},{"name":"Sol Ring","quantity":-1}]"#, "copies"),
+            ("Tricky Terrain", "éLITE", B3_LIST, "already has a list called"),
         ] {
             for dry_run in [true, false] {
                 let err = configure_with(&pool, deck, label, text, dry_run).await.unwrap_err().to_string();

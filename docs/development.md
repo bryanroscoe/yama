@@ -84,7 +84,8 @@ one-off commands against the same database:
 `deck configure` reads its file as the web import does: a line can name a printing
 (`1 Sol Ring (C21) 263 *F*`) and mark a proxy with a tag at its end (`1 Sol Ring (C21) 263 [Proxy]`, or
 `1 Sol Ring [Proxy]`); a CSV uses a Proxy column. A line that names neither keeps the printing and
-proxy mark the deck already has for that card. It writes nothing when a card is unknown, the list isn't a legal
+proxy mark the deck already has for that card. A deck keeps one printing and one proxy mark per card, the
+first the list names; the command says which lines' it leaves out. It writes nothing when a card is unknown, the list isn't a legal
 100, or the deck already has a list with that label.
 
 `commander-decks` is a separate, private repository of deck lists and scripts; the paths above
