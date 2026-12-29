@@ -1,0 +1,65 @@
+{
+  "phase": "43aa8948cfaf97ebb4af763d9f8be233094898e2",
+  "upstream": "79f0411376",
+  "inputs": {
+    "downloaded_at": "2026-12-28",
+    "mtgjson_meta": {
+      "meta": {
+        "date": "2026-12-28",
+        "version": "5.3.0+20261228"
+      },
+      "data": {
+        "date": "2026-12-28",
+        "version": "5.3.0+20261228"
+      }
+    },
+    "inputs": {
+      "mtgjson/AtomicCards.json": {
+        "bytes": 165416595,
+        "sha256": "4d8e0d3cb3b3a78f04fb5fd6f1f389e482746f2730874ba9b0aaead3021d91f0"
+      },
+      "mtgjson/Meta.json": {
+        "bytes": 113,
+        "sha256": "320464f572eafa33732772a4e2fbe41c38eb293905a74528c01762242fb79a80"
+      },
+      "mtgjson/CardTypes.json": {
+        "bytes": 7205,
+        "sha256": "08fba54798fec93361cd6a7862cb971ceaefde774c9f7eb37990baf0c9b9d9d0"
+      },
+      "mtgjson/SetList.json": {
+        "bytes": 11997694,
+        "sha256": "13e903450839a63eb7bbd2eaf4680ad5040e57679d41c1faf91528a505284c48"
+      },
+      "bracket_lists.json": {
+        "bytes": 6805,
+        "sha256": "fec4f6930c207c96cc4972db5764adacd8c87d0d9ddd0d124478b7de8ce32b26"
+      }
+    },
+    "set_files": {
+      "count": 466,
+      "index_sha256": "e85cee0c7d67aae55ea95b4ae3a796fa68e126333e7a183f607b711d2a456921",
+      "index": "sha256sum of the set files listed by name in C order (cd mtgjson/sets; LC_ALL=C ls *.json | xargs sha256sum), hashed again",
+      "sources": "scripts/fetch-token-sets.sh and scripts/fetch-draft-sets.sh at the pin"
+    }
+  },
+  "archive": {
+    "file": "card-data-7d6f7bdc1ae02a2c-inputs.tar.zst",
+    "sha256": "805b698e1a40cc6a88fe7e9a6edb1c88241addab6a9434e91d4234bc081f5f12",
+    "bytes": 128803792
+  },
+  "export": {
+    "generated_at": "2026-12-28T19:14:19+00:00",
+    "gated_sets_as_of": "2026-12-28",
+    "profile": "tool",
+    "toolchain": "nightly 1.102.0 (65ce8611f 2026-11-18), the fork's rust-toolchain.toml",
+    "file": "card-data-7d6f7bdc1ae02a2c.json",
+    "sha256": "7d6f7bdc1ae02a2cf982fdfc205800f25bc09b84bf934e09d06e0feb756c3668",
+    "bytes": 103287856,
+    "cards": 35609,
+    "indexed_faces": 36409,
+    "fully_implemented": 32492,
+    "validator": "card-data-validate: OK, 36409 cards parsed",
+    "deterministic": "a second run gave the same bytes"
+  },
+  "command": "RUST_MIN_STACK=33554432 GATED_SETS_AS_OF=2026-12-28 oracle-gen <inputs>/data --stats --names-out card-names.json --output card-data.json; card-data-validate card-data.json (cargo build --locked --profile tool -p phase-engine --features cli --bin oracle-gen --bin card-data-validate)"
+}

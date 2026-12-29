@@ -15,6 +15,18 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-28-computer-fair-view",
+    date: "2026-12-28",
+    title: "The computer no longer sees your hand",
+    items: [
+      "A computer seat used to decide with the whole game in view, your hand and the order of every library included. Now it knows what a player in that seat would: cards it was shown or put back itself, but not the rest of a hand or a library. It does still know which cards each deck was built with.",
+      "It won about as often either way in 832 pairs of test games. Simulations finished before today were played the old way, so run one again to compare.",
+      "It also counts double strike, infect and toxic when it blocks, protects a combo creature from -X/-X, and doesn't cast Dark Ritual for a spell with nothing to target.",
+      "Attackers tap before you make mana for an attack tax, as the rules say, and auto-pay can use a Signet together with the lands that pay for it.",
+    ],
+    link: { to: "/play", label: "Open Play online" },
+  },
+  {
     id: "2026-12-28-calibrate-page",
     date: "2026-12-28",
     title: "Calibrate your printer without opening a project",

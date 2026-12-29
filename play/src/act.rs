@@ -3194,6 +3194,7 @@ mod tests {
             player: PlayerId(0),
             decision_subject_id: None,
             source_id: src,
+            source_display_name: Default::default(),
             description: Some("draw a card".into()),
             may_trigger_key: None,
             same_card_may_trigger_choice_available: false,
@@ -3267,6 +3268,7 @@ mod tests {
             player: PlayerId(0),
             decision_subject_id: None,
             source_id: src,
+            source_display_name: Default::default(),
             description: Some("draw a card".into()),
             may_trigger_key: key.then(|| MayTriggerAutoChoiceKey { player: PlayerId(0), source_id: src, origin: MayTriggerOrigin::Printed { trigger_index: 0 } }),
             same_card_may_trigger_choice_available: same_card,
@@ -3381,15 +3383,14 @@ mod tests {
             free_entry: None,
             decision_subject_id: None,
         };
-        let binding = NamedChoiceSource {
-            prompt: PromptSourceBinding {
-                identity: ObjectIdentityBinding::new(ObjectIncarnationRef { object_id: src, incarnation: 0 }, Zone::Battlefield),
-                controller: PlayerId(0),
-                display_name: "Pithing Needle".into(),
-            },
-            binding: NamedChoiceSourceBinding::PendingEntry,
-            context: None,
+        // As a viewer gets it: the engine keeps the rest of a source to itself.
+        let prompt = PromptSourceBinding {
+            identity: ObjectIdentityBinding::new(ObjectIncarnationRef { object_id: src, incarnation: 0 }, Zone::Battlefield),
+            controller: PlayerId(0),
+            display_name: "Pithing Needle".into(),
         };
+        let binding: NamedChoiceSource =
+            serde_json::from_value(serde_json::json!({"prompt": prompt, "binding": NamedChoiceSourceBinding::PendingEntry})).unwrap();
         m.state.waiting_for = named(Some(binding));
         let p = Pending::of(&filter_state_for_viewer(&m.state, PlayerId(0)), PlayerId(0), &[], &[]).unwrap();
         assert_eq!((p.kind, p.free_entry, p.choice_type.as_deref()), (Kind::Text, Some(true), Some("card name")));

@@ -156,7 +156,7 @@ fn win_words(w: WinKind) -> String {
 /// Everyone answering a shortcut after its proposer, in order, from the engine's own queue: those
 /// who have answered come before the one deciding.
 fn responders(vs: &GameState, proposer: PlayerId, deciding: Option<PlayerId>, remaining: &[PlayerId]) -> Vec<(u8, &'static str)> {
-    let living: Vec<PlayerId> = engine::game::players::apnap_order_from(vs, Some(engine::types::ability::ControllerRef::You), proposer)
+    let living: Vec<PlayerId> = engine::game::players::apnap_order_from(vs, Some(engine::types::ability::ControllerRef::You.into()), proposer)
         .into_iter()
         .filter(|p| *p != proposer && vs.players.iter().any(|x| x.id == *p && !x.is_eliminated))
         .collect();

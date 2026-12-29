@@ -1663,7 +1663,6 @@ fn angel_of_the_ruins_exiles_two_artifacts_or_enchantments() {
 /// "At the beginning of each opponent's end step, that player chooses up to two creatures they
 /// control, then sacrifices the rest."
 #[test]
-#[ignore = "phase bug: Archfiend of Depravity's end step trigger asks its controller for a target and sacrifices nothing"]
 fn archfiend_of_depravity_leaves_each_opponent_two_creatures() {
     big_stack(|| {
         let mut t = Board::new(2).field(0, "Archfiend of Depravity").field(1, "Grizzly Bears").field(1, "Savannah Lions").field(1, "Hill Giant").active(1).build();

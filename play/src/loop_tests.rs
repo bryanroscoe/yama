@@ -453,10 +453,26 @@ fn a_decks_combos_are_rehearsed_before_any_game() {
         let bolt = crate::SeatCombo { id: "bolt".into(), cards: vec!["Lightning Bolt".into(), "Plains".into()], plan: None };
         let combos = vec![drain_combo(), bolt];
         let learned = e.learn_combos(&deck, &combos, 7).unwrap();
-        let drain = crate::ComboPlan::Wins { with: vec![], cast: vec!["Chaplain's Blessing".into()], setup: vec![], makes: vec![] };
-        assert_eq!(learned, vec![("drain".to_string(), drain), ("bolt".to_string(), crate::ComboPlan::NoWin)]);
+        let drain = crate::ComboPlan::Wins { with: vec![], cast: vec!["Chaplain's Blessing".into()], setup: vec![], makes: vec![], finish: vec![] };
+        assert_eq!(learned, vec![("drain".to_string(), drain), ("bolt".to_string(), crate::ComboPlan::NoWin { undecided: false })]);
         assert_eq!(e.learn_combos(&deck, &combos, 7).unwrap(), learned);
+        // One listed past the last that is rehearsed is kept without an answer.
+        let not_here = |n| crate::SeatCombo { id: format!("x{n}"), cards: vec!["Fireball".into()], plan: None };
+        let many: Vec<_> = (0..crate::MAX_LEARNED_COMBOS).map(not_here).chain([drain_combo()]).collect();
+        assert_eq!(e.learn_combos(&deck, &many, 7).unwrap(), vec![("drain".to_string(), crate::ComboPlan::NoWin { undecided: true })]);
     });
+}
+
+/// A rehearsal that ran out of work is kept as an answer, so no game of the deck spends that work
+/// again; a combo the deck doesn't hold gets none.
+#[test]
+fn a_rehearsal_that_ran_out_of_work_is_kept_as_undecided() {
+    let deck = SeatDeck { commander: vec!["Combat Celebrant".into()], main: vec!["Lightning Bolt".into(), "Plains".into()], ..Default::default() };
+    let combo = |cards: &[&str]| crate::SeatCombo { id: "c".into(), cards: cards.iter().map(|c| c.to_string()).collect(), plan: None };
+    let held = combo(&["Combat Celebrant", "Lightning Bolt"]);
+    assert_eq!(crate::plan_to_keep(None, &held, &deck), Some(crate::ComboPlan::NoWin { undecided: true }));
+    assert_eq!(crate::plan_to_keep(Some(phase_ai::combo::Rehearsal::NoWin), &held, &deck), Some(crate::ComboPlan::NoWin { undecided: false }));
+    assert_eq!(crate::plan_to_keep(None, &combo(&["Combat Celebrant", "Fireball"]), &deck), None);
 }
 
 /// A seat given a combo with what rehearsing it showed starts the game knowing it: its AI does
@@ -467,17 +483,32 @@ fn a_seat_given_its_combos_plans_starts_the_game_knowing_them() {
     let deck = || SeatDeck { commander: vec!["Combat Celebrant".into()], main: vec!["Plains".into(); 99], ..Default::default() };
     let setup = Setup { first: Some(0), loops: LoopDetectionMode::Interactive };
     let mut m = e.new_match_with(9, vec![deck(), deck()], &[(1, Difficulty::Easy)], setup).unwrap();
-    let plan = crate::ComboPlan::Wins { with: vec!["Fireball".into()], cast: vec![], setup: vec!["Zulaport Cutthroat".into()], makes: vec![AxisKey::Death] };
+    let plan = crate::ComboPlan::Wins { with: vec!["Fireball".into()], cast: vec![], setup: vec!["Zulaport Cutthroat".into()], makes: vec![AxisKey::Death], finish: vec![] };
     let planned = crate::SeatCombo { plan: Some(plan), ..drain_combo() };
     m.set_seat_combos([(1, vec![planned.clone()])].into());
     let known = vec![(
         "drain".to_string(),
-        phase_ai::combo::Rehearsal::Wins { with: vec!["Fireball".into()], cast: vec![], setup: vec!["Zulaport Cutthroat".into()], makes: vec![AxisKey::Death] },
+        phase_ai::combo::Rehearsal::Wins { with: vec!["Fireball".into()], cast: vec![], setup: vec!["Zulaport Cutthroat".into()], makes: vec![AxisKey::Death], finish: vec![] },
     )];
     assert_eq!(m.session.rehearsals(PlayerId(1)), known);
     let resumed = e.resume(&m.replay_json(), &[(1, Difficulty::Easy)]).unwrap();
     assert_eq!(resumed.seat_combos(1), [planned]);
     assert_eq!(resumed.session.rehearsals(PlayerId(1)), known);
+}
+
+/// A list learned before plans covered every combo (a lab run frozen by an older server), or that a
+/// combo was listed in since, leaves some without a plan: the seat rehearses none of them.
+#[test]
+fn a_seat_told_some_plans_rehearses_nothing() {
+    use phase_ai::combo::Rehearsal;
+    let combo = |id: &str, plan| crate::SeatCombo { id: id.into(), plan, ..drain_combo() };
+    let makes = crate::ComboPlan::Makes { makes: vec![AxisKey::Death] };
+    let some = [combo("a", Some(makes)), combo("b", None)];
+    assert_eq!(
+        crate::known_before(&some),
+        [("a".to_string(), Rehearsal::Makes { makes: vec![AxisKey::Death] }), ("b".to_string(), Rehearsal::NoWin)]
+    );
+    assert!(crate::known_before(&[combo("a", None), combo("b", None)]).is_empty(), "a seat told nothing looks for itself");
 }
 
 /// Plans outlive the engine that learned them (a game's record, a lab run's lists): one saved
@@ -487,18 +518,33 @@ fn a_seat_given_its_combos_plans_starts_the_game_knowing_them() {
 #[test]
 fn combo_plans_read_from_older_and_newer_engines() {
     let read = |json: &str| serde_json::from_str::<crate::ComboPlan>(json).unwrap();
-    assert_eq!(read(r#"{"outcome":"wins","with":["Fireball"]}"#), crate::ComboPlan::Wins { with: vec!["Fireball".into()], cast: vec![], setup: vec![], makes: vec![] });
-    assert_eq!(read(r#"{"outcome":"no_win"}"#), crate::ComboPlan::NoWin);
+    assert_eq!(read(r#"{"outcome":"wins","with":["Fireball"]}"#), crate::ComboPlan::Wins { with: vec!["Fireball".into()], cast: vec![], setup: vec![], makes: vec![], finish: vec![] });
+    // A rehearsal that gave up is a `no_win` to an engine older than the mark, and to the AI.
+    let (no_win, gave_up) = (crate::ComboPlan::NoWin { undecided: false }, crate::ComboPlan::NoWin { undecided: true });
+    assert_eq!(read(r#"{"outcome":"no_win"}"#), no_win);
+    assert_eq!(serde_json::to_string(&no_win).unwrap(), r#"{"outcome":"no_win"}"#);
+    let json = serde_json::to_string(&gave_up).unwrap();
+    assert_eq!(json, r#"{"outcome":"no_win","undecided":true}"#);
+    assert_eq!(read(&json), gave_up);
+    assert_eq!(phase_ai::combo::Rehearsal::from(&gave_up), phase_ai::combo::Rehearsal::NoWin);
     let makes = crate::ComboPlan::Makes { makes: vec![AxisKey::Tokens, AxisKey::Death] };
     let json = serde_json::to_string(&makes).unwrap();
     assert_eq!(json, r#"{"outcome":"makes","makes":["Tokens","Death"]}"#);
     assert_eq!(read(&json), makes);
-    let wins = crate::ComboPlan::Wins { with: vec![], cast: vec![], setup: vec!["Zulaport Cutthroat".into()], makes: vec![AxisKey::Death] };
+    let wins = crate::ComboPlan::Wins {
+        with: vec!["Fireball".into()],
+        cast: vec!["Demonic Consultation".into()],
+        setup: vec!["Zulaport Cutthroat".into()],
+        makes: vec![AxisKey::Death],
+        finish: vec!["Thassa's Oracle".into()],
+    };
     assert_eq!(read(&serde_json::to_string(&wins).unwrap()), wins);
+    // The AI is told every part of it, and what the AI says reads back the same.
+    assert_eq!(crate::ComboPlan::from(phase_ai::combo::Rehearsal::from(&wins)), wins);
     assert_eq!(read(r#"{"outcome":"makes","makes":["Tokens","SomethingRenamed",{"Gone":1}]}"#), crate::ComboPlan::Makes { makes: vec![AxisKey::Tokens] });
     assert_eq!(
         read(r#"{"outcome":"wins","setup":["Blood Artist"],"makes":["SomethingRenamed","Death"]}"#),
-        crate::ComboPlan::Wins { with: vec![], cast: vec![], setup: vec!["Blood Artist".into()], makes: vec![AxisKey::Death] }
+        crate::ComboPlan::Wins { with: vec![], cast: vec![], setup: vec!["Blood Artist".into()], makes: vec![AxisKey::Death], finish: vec![] }
     );
 }
 
