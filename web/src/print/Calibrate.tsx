@@ -67,7 +67,7 @@ export function Calibrate() {
             </p>
             <p>
               Back alignment belongs to a printer with one paper: calibrate each paper you use, and again after changing how you feed it. Cut offset belongs to the cutter, by mat, so
-              every paper has it at once. Printers, papers and cutters lists them all.
+              every paper has it at once. Equipment lists them all.
             </p>
           </HelpPopover>
         }
@@ -228,7 +228,7 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
           Edit details
         </Button>
         <ButtonLink size="small" variant="quiet" to="/print/gear">
-          Printers, papers and cutters
+          Equipment
         </ButtonLink>
       </ActionBar>
     </div>
@@ -398,7 +398,7 @@ function Bench({ profile, profiles }: { profile: Profile; profiles: Profile[] })
             profile.printer_id &&
             profile.paper_id && (
               <p className="small dim">
-                Note what you choose in your print dialog for this paper in <Link to="/print/gear">Printers, papers and cutters</Link>, and it shows here.
+                Note what you choose in your print dialog for this paper in <Link to="/print/gear">Equipment</Link>, and it shows here.
               </p>
             )
           )}

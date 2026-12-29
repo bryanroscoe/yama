@@ -1,4 +1,4 @@
-// What the Calibrate page and Printers, papers and cutters both show: a number the profiles
+// What the Calibrate page and Equipment both show: a number the profiles
 // disagree on, and the days a cutter was calibrated in Silhouette Studio.
 import { fmtDate } from "@yama/core";
 import { cleanCutLog, GROUP_WORDS, MAT_WORDS, numberWords } from "@yama/core/print";

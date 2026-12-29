@@ -1,5 +1,5 @@
 ---
-title: Print proxies: printers, papers and cutters
+title: Print proxies: equipment
 routes:
   - /print/gear
 files:

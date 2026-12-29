@@ -794,6 +794,11 @@ button.pp-zoom-button.quiet.is-small {
   overflow-wrap: anywhere;
 }
 
+.pp-studio li > button,
+.pp-question li > button {
+  flex: none;
+}
+
 /* A number to choose, or files to make again: something to settle, above the page's work. */
 .pp-question,
 .pp-preset {
@@ -805,13 +810,21 @@ button.pp-zoom-button.quiet.is-small {
   border-radius: var(--r-panel);
 }
 
-/* Printers, papers and cutters. */
+/* Equipment: printers, papers and cutters. */
+.pp-preset > .tag {
+  justify-self: start;
+}
+
 .pp-gear {
   max-width: 820px;
 }
 
 .pp-gear > .pp-question {
   margin-top: var(--s-3);
+}
+
+.pp-projects > .pp-question {
+  margin-bottom: var(--s-3);
 }
 
 .pp-gear-section {
@@ -822,14 +835,14 @@ button.pp-zoom-button.quiet.is-small {
 
 .pp-gear-section h2 {
   margin: 0;
-  font-size: var(--t-18);
+  font-size: var(--t-22);
 }
 
 .pp-gear-section h4 {
   margin: 0;
 }
 
-.pp-preset-facts > div {
+.pp-profile-facts.pp-preset-facts > div {
   grid-template-columns: 132px minmax(0, 1fr);
 }
 

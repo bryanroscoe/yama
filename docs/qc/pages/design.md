@@ -26,3 +26,7 @@ The colors, type, spacing, corners and every general component, drawn by the app
 
 - Laptop controls are 36 px and the primary 40 px; on a phone they're at least 44 px.
 - Colors, type and corners match design/tokens.md.
+
+## Open
+
+- A small `ButtonLink` has bigger words than a small `Button` beside it (15 px against 13): `.small`'s size wins on a `button` and loses on a link (Equipment's Calibrate and Edit, 28 Dec 2026). Site-wide, so not fixed with one page.

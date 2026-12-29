@@ -31,10 +31,10 @@ export function GearPage() {
     <main className="page pp-gear">
       <BackLink to="/print" label="Back to print projects" text="Print proxies" />
       <PageHeader
-        title="Printers, papers and cutters"
+        title="Equipment"
         actions={
-          <HelpPopover label="Printers, papers and cutters">
-            <p>A print profile is one of each, with a layout. What you measure belongs to them, so every profile and project with them has it:</p>
+          <HelpPopover label="Equipment">
+            <p>Your printers, papers and cutters. A print profile is one of each, with a layout. What you measure belongs to them, so every profile and project with them has it:</p>
             <ul>
               <li>Back alignment and colour: a printer with one paper.</li>
               <li>Cut offset: a cutter, for each mat.</li>
@@ -299,7 +299,8 @@ function CutterNumbers({ cutter: c, gear }: { cutter: Cutter; gear: Gear }) {
         rows={[
           ...mats.map((m): [string, ReactNode] => {
             const sheets = log.filter((r) => r.mat === m).length;
-            return [MAT_WORDS[m], `${c.offsets[m] ? `Cut offset ${numberWords("cut_offset", c.offsets[m])}` : "Not measured"}${sheets ? `, ${count(sheets, "sheet")} read` : ""}`];
+            const asked = gear.questions.some((x) => x.what === "cut_offset" && x.cutter_id === c.id && x.key === m);
+            return [MAT_WORDS[m], `${c.offsets[m] ? `Cut offset ${numberWords("cut_offset", c.offsets[m])}` : asked ? "Different in your profiles: choose above" : "Not measured"}${sheets ? `, ${count(sheets, "sheet")} read` : ""}`];
           }),
           ...settings.map((x): [string, ReactNode] => [gear.papers.find((p) => p.id === x.paper_id)?.name ?? "A paper", numberWords("cut_settings", x.value)]),
         ]}
