@@ -61,7 +61,7 @@ fn plural(n: i64, one: &str, many: &str) -> String {
 pub(crate) const WORDMARK: &str = r#"<svg viewBox="0 -8 280 110" aria-hidden="true"><g fill="currentColor"><path d="M0 0H20L32 30L44 0H64L42 56V100H22V56Z"/><path d="M60 100L92 -6L124 100H104L92 60L80 100Z"/><path d="M134 100V0H152L170 44L188 0H206V100H186V40L170 79L154 40V100Z"/><path d="M216 100L248 -6L280 100H260L248 60L236 100Z"/></g></svg>"#;
 
 /// A tab's icon: the same drawing as web/src/components/icons.tsx (a test there holds the paths
-/// to these). It shows in the phone's bottom bar; a laptop's header has the words alone.
+/// to these). It shows in a laptop's rail and the phone's bottom bar.
 macro_rules! icon {
     ($paths:literal) => {
         concat!(
@@ -91,9 +91,12 @@ const SEARCH_ICON: &str = icon!(r#"<circle cx="11" cy="11" r="6"/><path d="m20 2
 pub(crate) const DECKS_PAGES: [(&str, &str); 5] =
     [("/decks", "My decks"), ("/decks/browse", "Browse"), ("/precons", "Precons"), ("/commanders", "Commanders"), ("/check", "Check a deck")];
 
-/// The public pages that belong to the Decks tab: the precon and commander reference and a
-/// shared deck. A profile, a shared plan and the text pages belong to no tab.
-const DECKS_PUBLIC: [&str; 3] = ["/precons", "/commanders", "/d"];
+/// The public pages that belong to the Decks tab: the precon and commander reference, a shared
+/// deck and a profile. A shared plan and the text pages belong to no tab.
+const DECKS_PUBLIC: [&str; 4] = ["/precons", "/commanders", "/d", "/u"];
+
+/// The ones reached from Browse, whose entry they mark, as the app does (nav.tsx, Browse's `also`).
+const BROWSE_PUBLIC: [&str; 2] = ["/d", "/u"];
 
 /// The footer's links, the same on every public page.
 pub(crate) const SITE_FOOT: [(&str, &str); 6] = [
@@ -126,12 +129,12 @@ fn in_decks(path: &str) -> bool {
 }
 
 /// The header of every public page (styled by web/public/site-frame-v1.css): Yama's frame, as
-/// the app draws it. The wordmark goes home; the five tabs are a row of words on a laptop and
+/// the app draws it. The wordmark goes home; the five tabs are the left rail on a laptop and
 /// the bottom bar on a phone; then search (phones) and Open Yama, which goes to the app's Home.
 /// It said "You" until a stranger on a shared profile read it as theirs: these pages are the
 /// same for everyone, so the server can't tell who is signed in, and the app's own frame has You.
-/// A page that belongs to the Decks tab lights it and gets the strip of the tab's pages under
-/// the header. The static pages under web/public carry this exact markup; a test below holds
+/// A page that belongs to the Decks tab lights it and gets the list of the tab's pages:
+/// under its name in the rail, a strip under the header on a phone. The static pages under web/public carry this exact markup; a test below holds
 /// them to it.
 pub(crate) fn site_header(path: &str) -> String {
     let decks = in_decks(path);
@@ -143,8 +146,10 @@ pub(crate) fn site_header(path: &str) -> String {
     write!(s, "</nav><a class=\"site-frame-search\" href=\"/cards\" aria-label=\"Search cards\">{SEARCH_ICON}</a><a class=\"site-frame-open\" href=\"/\">Open Yama</a></header>").unwrap();
     if decks {
         s.push_str("<nav class=\"site-frame-sections\" aria-label=\"Decks pages\">");
+        let browsed = BROWSE_PUBLIC.iter().any(|place| !in_place(path, place).is_empty());
         for (href, label) in DECKS_PAGES {
-            write!(s, "<a href=\"{href}\"{}>{label}</a>", in_place(path, href)).unwrap();
+            let current = if browsed && href == "/decks/browse" { " aria-current=\"true\"" } else { in_place(path, href) };
+            write!(s, "<a href=\"{href}\"{current}>{label}</a>").unwrap();
         }
         s.push_str("</nav>");
     }
@@ -520,21 +525,51 @@ pub(crate) fn state_label(state: &str) -> String {
     }
 }
 
-/// The plan's newest paired lab run: each list's raw simulated win rate with its interval, and
-/// the paired differences. Only the lists in `shown` (plan states whose deck's cards are the
-/// plan's list now) appear; with `matches`, the first is this page's list, "this list".
-pub(crate) fn sim_panel(run: &RunListItem, key: &str, shown: &[String], matches: bool) -> String {
+/// The plan's newest paired lab run as a shared deck shows it: each list's raw simulated win
+/// rate with its interval, and the paired differences. The deck's page in the app reads this and
+/// [`sim_panel`] writes it as HTML; neither names the run, the plan or a deck's id.
+#[derive(serde::Serialize)]
+pub(crate) struct SimView {
+    engine: Option<String>,
+    difficulty: String,
+    runner: Option<String>,
+    card_data: Option<String>,
+    analysed_at: String,
+    games: i64,
+    pod: i64,
+    /// The intervals' level, in percent.
+    level: f64,
+    rows: Vec<SimRow>,
+    differences: Vec<SimDifference>,
+    /// This page's deck is one of the lists; when false, only its listed configurations are.
+    matches: bool,
+}
+
+#[derive(serde::Serialize)]
+struct SimRow {
+    label: String,
+    /// The list this page shows.
+    current: bool,
+    win_rate: Option<f64>,
+    wins: i64,
+    games: i64,
+    interval: Option<[f64; 2]>,
+    /// The simulator's own warning about the list.
+    caution: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct SimDifference {
+    text: String,
+    caution: Option<String>,
+}
+
+/// Only the lists in `shown` (plan states whose deck's cards are the plan's list now) appear;
+/// with `matches`, the first is this page's list, "this list". `None` for an unpaired run.
+pub(crate) fn sim_view(run: &RunListItem, key: &str, shown: &[String], matches: bool) -> Option<SimView> {
     let current = shown.first().map(String::as_str).filter(|_| matches);
-    let Some(paired) = &run.paired else { return String::new() };
+    let paired = run.paired.as_ref()?;
     let r = &run.run;
-    let level = r.level.unwrap_or(0.9) * 100.;
-    let mut s = format!(
-        "<section class=\"public-panel public-sim\" aria-labelledby=\"sim-head\"><h2 id=\"sim-head\">Simulated games</h2><p class=\"dim\">AI against AI in a rules engine: {}, {} AI, analyzed {}. Raw win rates in {}-player pods, with {level:.0}% intervals; every list played the same pods.</p><div class=\"sim-rows\">",
-        e(r.engine.as_deref().unwrap_or("an unrecorded engine")),
-        e(&r.difficulty.as_deref().unwrap_or("unrecorded").to_lowercase()),
-        when(r.analysed_at.as_deref().unwrap_or(&r.created_at)),
-        r.pod.unwrap_or(4),
-    );
     // The simulator's own warnings about a list (web/src/lab: ConfidenceNote), and the worse of
     // two lists' on a comparison: a known misjudgement never reads as a precise estimate.
     let caution = |id: &str| -> Option<(u8, String)> {
@@ -545,26 +580,25 @@ pub(crate) fn sim_panel(run: &RunListItem, key: &str, shown: &[String], matches:
             crate::lab::ConfidenceLevel::Unreliable => (2, "Engine caution"),
         };
         let why = if c.reasons.is_empty() { String::new() } else { format!(": {}", c.reasons.join("; ")) };
-        Some((rank, format!("<span class=\"caution\">{label}{}</span>", e(&why))))
+        Some((rank, format!("{label}{why}")))
     };
-    for v in &paired.variants {
-        let Some(state) = crate::lab::variant_state(&v.id, key).filter(|s| shown.contains(s)) else { continue };
-        let range = v.wilson.map(|[lo, hi]| format!("{:.0} to {:.0}%", lo * 100., hi * 100.)).unwrap_or_else(|| "no interval".into());
-        let this = if current == Some(state.as_str()) { " aria-current=\"true\"" } else { "" };
-        write!(
-            s,
-            "<div class=\"sim-row\"{this}><span class=\"label\">{}{}</span><span class=\"result-value\">{}</span><small>{} of {} games won, interval {range}</small>{}</div>",
-            e(&state_label(&state)),
-            if this.is_empty() { "" } else { ", this list" },
-            pct(v.win_rate),
-            v.wins,
-            v.games,
-            caution(&v.id).map(|c| c.1).unwrap_or_default(),
-        )
-        .unwrap();
-    }
-    s.push_str("</div>");
-    let lines: Vec<String> = paired
+    let rows = paired
+        .variants
+        .iter()
+        .filter_map(|v| {
+            let state = crate::lab::variant_state(&v.id, key).filter(|s| shown.contains(s))?;
+            Some(SimRow {
+                label: state_label(&state),
+                current: current == Some(state.as_str()),
+                win_rate: v.win_rate,
+                wins: v.wins,
+                games: v.games,
+                interval: v.wilson,
+                caution: caution(&v.id).map(|c| c.1),
+            })
+        })
+        .collect();
+    let differences = paired
         .comparisons
         .iter()
         .filter_map(|c| {
@@ -574,12 +608,58 @@ pub(crate) fn sim_panel(run: &RunListItem, key: &str, shown: &[String], matches:
             }
             let delta = c.delta_win_rate.map(|d| format!("{:+.0} points", d * 100.)).unwrap_or_else(|| "no difference measured".into());
             let ci = c.delta_ci.map(|[lo, hi]| format!(" ({:+.0} to {:+.0})", lo * 100., hi * 100.)).unwrap_or_default();
-            let worst = [caution(&c.base), caution(&c.variant)].into_iter().flatten().max_by_key(|x| x.0).map(|x| format!(" {}", x.1)).unwrap_or_default();
-            Some(format!("<li>{} to {}: {delta}{ci} over {}. {}{worst}</li>", e(&state_label(&b)), e(&state_label(&v)), plural(c.pods, "pod", "pods"), e(&c.verdict.text)))
+            Some(SimDifference {
+                text: format!("{} to {}: {delta}{ci} over {}. {}", state_label(&b), state_label(&v), plural(c.pods, "pod", "pods"), c.verdict.text),
+                caution: [caution(&c.base), caution(&c.variant)].into_iter().flatten().max_by_key(|x| x.0).map(|x| x.1),
+            })
         })
         .collect();
-    if !lines.is_empty() {
-        write!(s, "<h3>Paired differences</h3><ul class=\"public-flags\">{}</ul>", lines.concat()).unwrap();
+    Some(SimView {
+        engine: r.engine.clone(),
+        difficulty: r.difficulty.as_deref().unwrap_or("unrecorded").to_lowercase(),
+        runner: r.runner.clone(),
+        card_data: r.card_data.clone(),
+        analysed_at: r.analysed_at.clone().unwrap_or_else(|| r.created_at.clone()),
+        games: r.games,
+        pod: r.pod.unwrap_or(4),
+        level: r.level.unwrap_or(0.9) * 100.,
+        rows,
+        differences,
+        matches,
+    })
+}
+
+/// [`sim_view`] as the server's own page shows it.
+pub(crate) fn sim_panel(run: &RunListItem, key: &str, shown: &[String], matches: bool) -> String {
+    let Some(v) = sim_view(run, key, shown, matches) else { return String::new() };
+    let caution = |c: &Option<String>| c.as_ref().map(|c| format!("<span class=\"caution\">{}</span>", e(c)));
+    let mut s = format!(
+        "<section class=\"public-panel public-sim\" aria-labelledby=\"sim-head\"><h2 id=\"sim-head\">Simulated games</h2><p class=\"dim\">AI against AI in a rules engine: {}, {} AI, analyzed {}. Raw win rates in {}-player pods, with {:.0}% intervals; every list played the same pods.</p><div class=\"sim-rows\">",
+        e(v.engine.as_deref().unwrap_or("an unrecorded engine")),
+        e(&v.difficulty),
+        when(&v.analysed_at),
+        v.pod,
+        v.level,
+    );
+    for r in &v.rows {
+        let range = r.interval.map(|[lo, hi]| format!("{:.0} to {:.0}%", lo * 100., hi * 100.)).unwrap_or_else(|| "no interval".into());
+        write!(
+            s,
+            "<div class=\"sim-row\"{}><span class=\"label\">{}{}</span><span class=\"result-value\">{}</span><small>{} of {} games won, interval {range}</small>{}</div>",
+            if r.current { " aria-current=\"true\"" } else { "" },
+            e(&r.label),
+            if r.current { ", this list" } else { "" },
+            pct(r.win_rate),
+            r.wins,
+            r.games,
+            caution(&r.caution).unwrap_or_default(),
+        )
+        .unwrap();
+    }
+    s.push_str("</div>");
+    if !v.differences.is_empty() {
+        let lines: String = v.differences.iter().map(|d| format!("<li>{}{}</li>", e(&d.text), caution(&d.caution).map(|c| format!(" {c}")).unwrap_or_default())).collect();
+        write!(s, "<h3>Paired differences</h3><ul class=\"public-flags\">{lines}</ul>").unwrap();
     }
     if !matches {
         s.push_str("<p class=\"dim\">This deck's own cards differ from its plan list, so it has no result here; the lists shown are configurations whose cards match theirs.</p>");
@@ -587,11 +667,11 @@ pub(crate) fn sim_panel(run: &RunListItem, key: &str, shown: &[String], matches:
     write!(
         s,
         "<details><summary>Run details</summary><p class=\"dim\">Engine {}. Runner {}. Card data {}. {} games, analysed {}.</p></details>",
-        e(r.engine.as_deref().unwrap_or("not recorded")),
-        e(r.runner.as_deref().unwrap_or("not recorded")),
-        e(r.card_data.as_deref().unwrap_or("not recorded")),
-        count(r.games),
-        when(r.analysed_at.as_deref().unwrap_or(&r.created_at)),
+        e(v.engine.as_deref().unwrap_or("not recorded")),
+        e(v.runner.as_deref().unwrap_or("not recorded")),
+        e(v.card_data.as_deref().unwrap_or("not recorded")),
+        count(v.games),
+        when(&v.analysed_at),
     )
     .unwrap();
     s.push_str("<p class=\"dim\">AI results for these plan lists on that date, not a real-table forecast.</p></section>");
@@ -785,9 +865,9 @@ mod frame_tests {
                 .filter(|(href, _)| *href != "/decks")
                 .collect()
         };
-        // The precon and commander reference and a shared deck are Decks pages: the tab is lit and
-        // the strip of its pages is there, with the page's own entry marked.
-        for path in ["/precons", "/precons/methodology", "/precons/veloci-ramp-tor", "/commanders", "/commanders/atraxa", "/d/abc"] {
+        // The precon and commander reference, a shared deck and a profile are Decks pages: the tab
+        // is lit and the strip of its pages is there, with the page's own entry marked.
+        for path in ["/precons", "/precons/methodology", "/precons/veloci-ramp-tor", "/commanders", "/commanders/atraxa", "/d/abc", "/u/pat", "/u/pat/collection"] {
             assert!(tab(path), "{path}: Decks isn't lit");
             assert!(site_header(path).contains("<nav class=\"site-frame-sections\" aria-label=\"Decks pages\">"), "{path}: no strip");
         }
@@ -797,10 +877,12 @@ mod frame_tests {
         assert_eq!(strip("/precons/methodology"), [("/precons", "true")]);
         assert_eq!(strip("/precons/veloci-ramp-tor"), [("/precons", "true")]);
         assert_eq!(strip("/commanders"), [("/commanders", "page")]);
-        assert!(strip("/d/abc").is_empty());
+        for path in ["/d/abc", "/u/pat", "/u/pat/collection"] {
+            assert_eq!(strip(path), [("/decks/browse", "true")], "{path}");
+        }
         assert!(site_footer("/precons/methodology").contains("<a href=\"/precons/methodology\" aria-current=\"page\">How we rank</a>"));
-        // A profile, a shared plan and the text pages belong to no tab: nothing lit, no strip.
-        for path in ["/u/pat", "/u/pat/collection", "/r/abc", "/about/", "/privacy/", "/docs/mcp/", "/preconsx", "/decks-of-mine"] {
+        // A shared plan and the text pages belong to no tab: nothing lit, no strip.
+        for path in ["/r/abc", "/about/", "/privacy/", "/docs/mcp/", "/preconsx", "/decks-of-mine"] {
             let html = site_header(path);
             assert!(!html.contains("aria-current"), "{path}: something is marked current");
             assert!(!html.contains("site-frame-sections"), "{path}: a strip");

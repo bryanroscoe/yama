@@ -10,7 +10,7 @@ files:
   - web/src/decks/deckIndex.ts
   - web/src/decks/preconRates.ts
   - web/src/decks/PublicDefaultPrompt.tsx
-looked: 2026-12-28 5ec009d1547f laptop and phone, two decks, local copy
+looked: 2026-12-30 52c9c294a40b local copy, laptop and phone, first screens
 worked: never
 ---
 

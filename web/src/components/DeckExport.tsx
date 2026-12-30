@@ -10,8 +10,9 @@ import { Field } from "./Field";
 
 const LAST_FORMAT = "yama.deck.exportFormat";
 
-/** Copy or download the deck as text in one of the common formats. */
-export function DeckExport({ deck, onClose }: { deck: DeckView; onClose: () => void }) {
+/** Copy or download the deck as text in one of the common formats. `shared`: someone's public
+ *  deck, whose printings are the ones its list names and not copies of yours. */
+export function DeckExport({ deck, onClose, shared = false }: { deck: Pick<DeckView, "name" | "cards">; onClose: () => void; shared?: boolean }) {
   const [format, setFormat] = useState<ExportFormat>(() => {
     const saved = localStorage.getItem(LAST_FORMAT);
     return EXPORT_FORMATS.some((f) => f.value === saved) ? (saved as ExportFormat) : "names";
@@ -60,7 +61,7 @@ export function DeckExport({ deck, onClose }: { deck: DeckView; onClose: () => v
         </Field>
         {(format === "moxfield" || format === "archidekt" || format === "csv") && (fromDefault > 0 || noPrinting > 0) && (
           <p className="small dim" style={{ margin: 0 }}>
-            {fromDefault > 0 && `${fromDefault} ${fromDefault === 1 ? "card isn't" : "cards aren't"} in your collection, so ${fromDefault === 1 ? "it names a paper printing" : "they name paper printings"}, Scryfall's default where that is one. `}
+            {fromDefault > 0 && `${shared ? `The list names no printing for ${fromDefault} ${fromDefault === 1 ? "card" : "cards"}` : `${fromDefault} ${fromDefault === 1 ? "card isn't" : "cards aren't"} in your collection`}, so ${fromDefault === 1 ? "it names a paper printing" : "they name paper printings"}, Scryfall's default where that is one. `}
             {noPrinting > 0 && `${noPrinting} ${noPrinting === 1 ? "card has" : "cards have"} no paper printing on file and ${noPrinting === 1 ? "goes" : "go"} by name only.`}
           </p>
         )}

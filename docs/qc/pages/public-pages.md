@@ -1,13 +1,11 @@
 ---
-title: Public pages: precons, commanders, shared decks and profiles
+title: Public pages: precons, commanders, shared notes and collections
 routes:
   - /precons
   - /precons/methodology
   - /precons/:slug
   - /commanders
-  - /d/:token
   - /d/:token/report
-  - /u/:handle
   - /u/:handle/collection
   - /u/:handle/wants
   - /u/:handle/report
@@ -29,8 +27,8 @@ files:
   - web/public/share-copy-v1.js
   - web/public/want-list-v1.js
   - web/public/select-chevron-v1.svg
-looked: 2026-12-29 c28d50cbafbe precon list, a ranked and an estimated deck, method, commanders; laptop and phone, local copy; not shared decks or profiles
-worked: never
+looked: 2026-12-30 a60bc1d82a64 local copy, laptop and phone, first screens, signed out, signed in and without JavaScript
+worked: 2026-12-30 a60bc1d82a64 local copy, laptop and phone, first screens, signed out, signed in and without JavaScript
 ---
 
 The pages the server draws, for strangers and search engines. Often the first page anyone sees. They share no components with the app, so they drift from it unless they're compared.
@@ -48,6 +46,4 @@ The pages the server draws, for strangers and search engines. Often the first pa
 
 ## Open
 
-- On a profile, color dots touch the deck's name (27 Dec 2026).
-- The commander ranking's games filter cuts its own choice short (100 or more game) (phone, 27 Dec 2026).
 - The commander ranking sorts by raw win rate, so 82.7% over 162 games leads it; a short record should be pulled in or marked, as the precons are (29 Dec 2026).

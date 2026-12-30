@@ -1846,9 +1846,16 @@ async fn plan_art(pool: &SqlitePool, commanders: Option<String>) -> AppResult<Ve
 /// The SQL for the first four commanders of a note's decks, as a JSON array.
 const FIRST_COMMANDERS: &str = "(SELECT json_group_array(c) FROM (SELECT json_extract(d.value, '$.commander') AS c FROM json_each(r.document, '$.decks') d LIMIT 4))";
 
-/// A profile's public plans as tiles, as the app's Plans page shows a person's plans: up to four
-/// of its commanders' art, its title, how many decks, when it was saved. Empty with none.
-pub(super) async fn profile_plans(pool: &SqlitePool, owner: &str) -> AppResult<String> {
+/// A plan its owner made public, as a profile lists it.
+pub(super) struct ProfilePlan {
+    pub(super) token: String,
+    pub(super) title: String,
+    pub(super) decks: i64,
+    pub(super) saved: String,
+    pub(super) art: Vec<(String, Option<String>, String)>,
+}
+
+pub(super) async fn public_plans(pool: &SqlitePool, owner: &str) -> AppResult<Vec<ProfilePlan>> {
     let rows: Vec<(String, String, i64, String, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT r.share_token, r.title, COALESCE(json_array_length(r.document, '$.decks'), 0), r.updated_at, {FIRST_COMMANDERS}
          FROM research_reports r WHERE r.owner_id = ? AND r.visibility = 'public' AND r.share_token IS NOT NULL ORDER BY r.updated_at DESC, r.id"
@@ -1856,13 +1863,23 @@ pub(super) async fn profile_plans(pool: &SqlitePool, owner: &str) -> AppResult<S
     .bind(owner)
     .fetch_all(pool)
     .await?;
+    let mut out = Vec::new();
+    for (token, title, decks, saved, commanders) in rows {
+        out.push(ProfilePlan { token, title: public_text(&title, true), decks, saved, art: plan_art(pool, commanders).await? });
+    }
+    Ok(out)
+}
+
+/// A profile's public plans as tiles, as the app's Plans page shows a person's plans: up to four
+/// of its commanders' art, its title, how many decks, when it was saved. Empty with none.
+pub(super) async fn profile_plans(pool: &SqlitePool, owner: &str) -> AppResult<String> {
+    let rows = public_plans(pool, owner).await?;
     if rows.is_empty() {
         return Ok(String::new());
     }
     let mut s = String::from("<section class=\"share-notes\" aria-labelledby=\"notes-head\"><h2 id=\"notes-head\">Plans</h2><ul class=\"share-decks share-plans\">");
     let mut credits = Vec::new();
-    for (token, title, decks, saved, commanders) in rows {
-        let art = plan_art(pool, commanders).await?;
+    for ProfilePlan { token, title, decks, saved, art } in rows {
         write!(s, "<li class=\"share-deck\"><a class=\"share-deck-main\" href=\"/r/{}\">", e(&token)).unwrap();
         if !art.is_empty() {
             write!(s, "<span class=\"share-mosaic\" data-n=\"{}\">", art.len()).unwrap();
@@ -1871,7 +1888,7 @@ pub(super) async fn profile_plans(pool: &SqlitePool, owner: &str) -> AppResult<S
             }
             s.push_str("</span><div class=\"art-wash\"></div>");
         }
-        write!(s, "<span class=\"share-deck-copy\"><b>{}</b><span>{decks} {}</span><small>Saved {}</small></span></a></li>", e(&public_text(&title, true)), if decks == 1 { "deck" } else { "decks" }, when(&saved)).unwrap();
+        write!(s, "<span class=\"share-deck-copy\"><b>{}</b><span>{decks} {}</span><small>Saved {}</small></span></a></li>", e(&title), if decks == 1 { "deck" } else { "decks" }, when(&saved)).unwrap();
         credits.extend(art.into_iter().map(|a| credit(&Some(a))));
     }
     s.push_str("</ul>");

@@ -63,7 +63,7 @@ describe("Home, signed out", () => {
     expect(html).toContain("No account needed");
     expect(HOME_LINKS.map((l) => l.to)).toEqual(["/check", "/play/table", "/play/tabletop", "/play", "/decks/browse", "/precons", "/commanders", "/cards"]);
     // The server's own pages are document links; the app's are routes.
-    expect(hrefs(html)).toEqual(["/signin", "/check", "/play/table", "/play/tabletop", "/play", "/decks/browse", "https://yama.ing/precons", "https://yama.ing/commanders", "/cards"]);
+    expect(hrefs(html)).toEqual(["/signin", "/check", "/play/table", "/play/tabletop", "/play", "/decks/browse", "https://yama.ing/precons", "https://yama.ing/commanders", "/cards", "/decks/browse", "/decks/browse/people"]);
   });
 
   it("shows nothing of an account's: no decks, games or shared tables", () => {
@@ -103,7 +103,7 @@ describe("Home, signed in", () => {
       deck("config", { updated_at: "2026-11-09T00:00:00Z", parent_id: "e" }),
     ];
     const html = home({ decks });
-    const shown = hrefs(html).filter((h) => /^\/decks\/[a-z]+$/.test(h) && h !== "/decks/import");
+    const shown = hrefs(html).filter((h) => /^\/decks\/[a-z]+$/.test(h) && !["/decks/import", "/decks/browse"].includes(h));
     expect(shown).toEqual(["/decks/e", "/decks/d", "/decks/c", "/decks/b"]);
     expect(html).toContain("Atraxa, Praetors&#x27; Voice");
     expect(html).toContain("Art by Rebecca Guay. ™ &amp; © Wizards of the Coast.");

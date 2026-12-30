@@ -1,0 +1,115 @@
+/* Public decks as the app draws them: the deck page at /d/<token>, a profile at /u/<handle>, and
+   the tiles Browse, profiles and Home share. The deck page's own styles do the rest. */
+.public-tiles > li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+/* The tile fills its column above the row under it rather than the whole cell. */
+.public-tiles > li > .deck-tile {
+  flex: 1 1 auto;
+  height: auto;
+}
+/* A tile for a person or a plan, which has less to say than a deck. */
+.deck-tile.is-short .art-panel {
+  min-height: 160px;
+}
+.public-tile-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+/* One line on every tile: two columns on a phone put a long handle and the button on two rows, so
+   the button gives up its side padding and a handle too long for what is left ends in an ellipsis. */
+.public-tile-foot > .button {
+  flex: none;
+  padding-inline: 0;
+}
+.public-tile-by {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+  min-width: 0;
+  color: var(--dim);
+  font-size: var(--t-sm);
+  white-space: nowrap;
+}
+.public-tile-by > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.public-tile-by:hover {
+  color: var(--text);
+}
+.shared-deck .hero-by {
+  color: inherit;
+}
+.browse-about {
+  margin: 0 0 16px;
+  max-width: 60ch;
+}
+.shared-profile-shares {
+  margin: 0 0 16px;
+}
+.shared-profile-section {
+  display: grid;
+  gap: 12px;
+  margin-top: 32px;
+}
+.shared-profile-section h2 {
+  margin: 0;
+}
+.shared-profile-sheets {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shared-profile-sheets > li + li {
+  border-top: 1px solid var(--line);
+}
+.shared-profile-sheets a {
+  display: grid;
+  gap: 2px;
+  padding: 12px 0;
+  color: var(--text);
+  text-decoration: none;
+}
+.shared-profile-sheets a:hover b {
+  text-decoration: underline;
+}
+.shared-profile-report {
+  margin: 32px 0 0;
+}
+.shared-profile-report a {
+  color: var(--dim);
+}
+/* Simulated games on a shared deck's Stats tab. */
+.shared-sim-note {
+  max-width: 70ch;
+  margin: 0;
+}
+.shared-sim-rows {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shared-sim-rows > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 16px;
+  padding: 12px 0;
+}
+.shared-sim-rows > li + li {
+  border-top: 1px solid var(--line);
+}
+.shared-sim-rows > li > .small {
+  grid-column: 1 / -1;
+}
+.shared-sim-caution {
+  color: var(--warn);
+}

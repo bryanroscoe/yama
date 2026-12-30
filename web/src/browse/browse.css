@@ -1,13 +1,4 @@
-/* Browse: the Decks list's tiles and tools, plus what only a public listing has. */
-.browse-tiles > li {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.browse-tiles .browse-copy {
-  align-self: flex-start;
-}
+/* Browse: the Decks list's tools, plus what only a public listing has (its tiles: shared.css). */
 /* "Started from a precon" sits on the fields' baseline, as tall as the selects beside it. */
 .deck-index-fields label.browse-precon {
   flex-direction: row;
@@ -17,17 +8,31 @@
   font-weight: 400;
   cursor: pointer;
 }
-.browse-about {
-  margin: 0 0 16px;
-  max-width: 60ch;
-}
 .browse-precon-note {
   flex: 1 1 100%;
   margin: 0;
   max-width: 60ch;
 }
-/* The tile fills its column above "Save a copy" rather than the whole cell. */
-.browse-tiles .deck-tile {
-  flex: 1 1 auto;
-  height: auto;
+/* A person's newest decks, under their tile. */
+.person-decks {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.person-decks a {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  color: var(--dim);
+  font-size: var(--t-sm);
+  overflow-wrap: anywhere;
+}
+.person-decks a:hover {
+  color: var(--text);
+}
+@media (pointer: coarse) {
+  .person-decks a {
+    min-height: var(--target);
+  }
 }

@@ -1,5 +1,6 @@
 //! Shared decks, profiles and collections, rendered without loading the private application.
 //! Same stylesheet, notice and Content-Security-Policy as the public precon reference.
+use super::pages::Shared;
 use super::*;
 use crate::public_page::{bracket_name, card_item, count, e, identity as pips, secure, stack_card, when};
 use crate::public_precons::html::stylesheet;
@@ -11,12 +12,8 @@ pub(super) fn page(st: &AppState, path: &str, title: &str, description: &str, im
     page_for(st, path, title, description, image, body, false)
 }
 
-/// A page search engines may index: a deck that is listed publicly (`sharing::LISTED`). It
-/// names its own address as the canonical one.
-pub(super) fn indexed_page(st: &AppState, path: &str, title: &str, description: &str, image: Option<&str>, body: &str) -> String {
-    page_for(st, path, title, description, image, body, true)
-}
-
+/// With `index`, a page search engines may index: a deck that is listed publicly
+/// (`sharing::LISTED`). It names its own address as the canonical one.
 fn page_for(st: &AppState, path: &str, title: &str, description: &str, image: Option<&str>, body: &str, index: bool) -> String {
     let base = st.cfg.public_url.as_deref().map(|b| b.trim_end_matches('/'));
     let robots = match (index, base) {
@@ -219,14 +216,28 @@ pub(super) async fn deck(State(st): State<AppState>, address: ClientAddress, hea
     write!(body, "<p class=\"report-link\"><a href=\"/d/{}/report\" rel=\"nofollow\">Report this deck</a></p>", e(&d.token)).unwrap();
     let description = format!("{}{}, a Commander deck shared on Yama.", d.name, if d.commanders.is_empty() { String::new() } else { format!(" ({})", d.commanders.join(" and ")) });
     // A deck that is listed publicly may be indexed; every other shared deck asks not to be.
-    let path = format!("/d/{token}");
-    let art = d.art.as_ref().map(|a| a.0.as_str());
-    if !d.listed {
-        return Ok(response(&headers, page(&st, &path, &d.name, &description, art, &body)));
+    let shared = Shared { path: &format!("/d/{token}"), title: &d.name, description: &description, image: d.art.as_ref().map(|a| a.0.as_str()), index: d.listed, body: &body };
+    Ok(shared_response(&st, &headers, &shared).await)
+}
+
+/// A deck's page or a profile: the app's, with this page inside it for a visitor without
+/// JavaScript (`pages.rs`), or this page alone from a server with no web build.
+async fn shared_response(st: &AppState, headers: &HeaderMap, s: &Shared<'_>) -> Response {
+    let mut res = match super::pages::in_app(st, s).await {
+        Some(app) => {
+            let mut res = fresh(headers, app, "text/html; charset=utf-8");
+            // The app needs what the server's own pages do without (its Scryfall images, its
+            // API, Google's sign-in), so only who may frame it is said here.
+            res.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("frame-ancestors 'none'"));
+            res.headers_mut().insert(header::REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
+            res
+        }
+        None => response(headers, page_for(st, s.path, s.title, s.description, s.image, s.body, s.index)),
+    };
+    if s.index {
+        res.headers_mut().remove("x-robots-tag");
     }
-    let mut res = response(&headers, indexed_page(&st, &path, &d.name, &description, art, &body));
-    res.headers_mut().remove("x-robots-tag");
-    Ok(res)
+    res
 }
 
 /// A deck's description as paragraphs: a blank line starts a new one, a single line break stays
@@ -366,7 +377,8 @@ pub(super) async fn profile(State(st): State<AppState>, address: ClientAddress, 
     write!(body, "<p class=\"report-link\"><a href=\"/u/{}/report\" rel=\"nofollow\">Report this profile</a></p>", e(&h)).unwrap();
     let description = format!("@{h}'s Commander decks on Yama.");
     let image = decks.iter().find_map(|d| d.art.as_ref().map(|a| a.0.clone()));
-    Ok(response(&headers, page(&st, &format!("/u/{h}"), &format!("@{h}"), &description, image.as_deref(), &body)))
+    let shared = Shared { path: &format!("/u/{h}"), title: &format!("@{h}"), description: &description, image: image.as_deref(), index: false, body: &body };
+    Ok(shared_response(&st, &headers, &shared).await)
 }
 
 /// The profile's public proxy sheets (print.rs): each opens in the app's print page, which

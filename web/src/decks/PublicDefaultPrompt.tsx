@@ -6,6 +6,7 @@ import { Button, Dialog, ErrorText, Field } from "../components/ui";
 import { plural } from "@yama/core";
 import { HANDLE_HINT, handleProblem, typedHandle, useSaveHandle } from "./ChooseHandle";
 import "./share.css";
+import { forgetPublicPages } from "../shared/data";
 
 /** What happens to the decks an account already has: none changes, all become public, or its public ones become link only. */
 export type ExistingDecks = "keep" | "public" | "link";
@@ -130,6 +131,7 @@ export function PublicDefaultDialog({ sharing, onClose }: { sharing: Sharing; on
   const [answered, setAnswered] = useState<Sharing | null>(null);
   const finish = (s: Sharing) => {
     qc.setQueryData(["sharing", userId], s);
+    forgetPublicPages(qc);
     void qc.invalidateQueries({ queryKey: ["decks"] });
     void qc.invalidateQueries({ queryKey: ["deck"] });
     onClose();

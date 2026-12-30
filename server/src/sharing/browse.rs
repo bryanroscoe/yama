@@ -33,7 +33,8 @@ const PRECON_SHARE: f64 = 0.5;
 
 #[derive(Deserialize, Default)]
 pub(crate) struct Filter {
-    /// Part of a deck's name as its tile shows it, or of a commander's name.
+    /// Part of a deck's name as its tile shows it, of a commander's name, or of its builder's
+    /// handle ("@name" for the handle alone).
     #[serde(default)]
     pub(crate) q: Option<String>,
     /// Part of a commander's name.
@@ -48,6 +49,10 @@ pub(crate) struct Filter {
     /// `any`: started from some precon. Otherwise a precon's id.
     #[serde(default)]
     pub(crate) precon: Option<String>,
+    /// `name`, `commander` or `bracket` (highest first, undeclared last); otherwise the newest
+    /// list first.
+    #[serde(default)]
+    pub(crate) sort: Option<String>,
     /// From 0.
     #[serde(default)]
     pub(crate) page: Option<String>,
@@ -113,6 +118,16 @@ fn colors_asked(raw: &str) -> AppResult<String> {
     }
     let asked: Vec<String> = "WUBRG".chars().filter(|c| letters.contains(c)).map(String::from).collect();
     Ok(serde_json::to_string(&asked).map_err(anyhow::Error::from)?)
+}
+
+/// SQL that is true for a deck Browse shows on its own: listed ([`LISTED`]), and not a
+/// configuration of a deck that is listed itself. The owner is the same for a deck and its main
+/// deck, so only the main deck's own state is asked.
+pub(super) fn on_its_own() -> String {
+    format!(
+        "{LISTED} AND (d.parent_id IS NULL OR NOT EXISTS (
+           SELECT 1 FROM decks m WHERE m.id = d.parent_id AND m.visibility = 'public' AND m.archived = 0 AND m.taken_down_at IS NULL))"
+    )
 }
 
 const BASICS: [&str; 6] = ["plains", "island", "swamp", "mountain", "forest", "wastes"];
@@ -215,6 +230,14 @@ pub(crate) async fn precon_lists(pool: &SqlitePool) -> AppResult<std::sync::Arc<
     let lists = std::sync::Arc::new(PreconLists::new(lists));
     *PRECON_LISTS.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, lists.clone()));
     Ok(lists)
+}
+
+/// The faces a listing is about to read, made if they are due. A face that can't be made must
+/// not take the listing down for everyone: the decks whose faces are kept are still listed.
+pub(super) async fn keep_faces(pool: &SqlitePool) {
+    if let Err(err) = refresh_faces(pool).await {
+        tracing::warn!(error = ?err, "Browse: making deck faces failed; listing the ones already kept");
+    }
 }
 
 /// Make (or make again) the kept face of every listed deck's current version that has none, or
@@ -329,14 +352,10 @@ pub(crate) async fn listed(pool: &SqlitePool, filter: &Filter, per_page: usize) 
         Some(p) => p.parse::<usize>().map_err(|_| AppError::bad("page is a number from 0"))?,
         None => 0,
     };
-    // A face that can't be made must not take Browse down for everyone: the decks whose
-    // faces are kept are still listed.
-    if let Err(err) = refresh_faces(pool).await {
-        tracing::warn!(error = ?err, "Browse: making deck faces failed; listing the ones already kept");
-    }
+    keep_faces(pool).await;
     let matched: Option<String> = if q.is_some() || commander.is_some() {
-        let named: Vec<(String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT d.id, d.name, f.commanders FROM decks d JOIN users u ON u.id = d.owner_id
+        let named: Vec<(String, String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT d.id, d.name, f.commanders, u.handle FROM decks d JOIN users u ON u.id = d.owner_id
                JOIN deck_version_faces f ON f.version_id = d.current_version_id WHERE {LISTED}"
         )))
         .fetch_all(pool)
@@ -344,11 +363,14 @@ pub(crate) async fn listed(pool: &SqlitePool, filter: &Filter, per_page: usize) 
         let leads = |commanders: &[String], needle: &str| commanders.iter().any(|c| c.to_lowercase().contains(needle));
         let ids: Vec<String> = named
             .into_iter()
-            .filter(|(_, name, commanders)| {
+            .filter(|(_, name, commanders, handle)| {
                 let commanders: Vec<String> = serde_json::from_str(commanders).unwrap_or_default();
-                q.as_deref().is_none_or(|n| public_text(name, true).to_lowercase().contains(n) || leads(&commanders, n)) && commander.as_deref().is_none_or(|n| leads(&commanders, n))
+                q.as_deref().is_none_or(|n| match n.strip_prefix('@') {
+                    Some(who) => handle.contains(who),
+                    None => public_text(name, true).to_lowercase().contains(n) || leads(&commanders, n) || handle.contains(n),
+                }) && commander.as_deref().is_none_or(|n| leads(&commanders, n))
             })
-            .map(|(id, _, _)| id)
+            .map(|(id, ..)| id)
             .collect();
         Some(serde_json::to_string(&ids).map_err(anyhow::Error::from)?)
     } else {
@@ -363,14 +385,13 @@ pub(crate) async fn listed(pool: &SqlitePool, filter: &Filter, per_page: usize) 
            JOIN deck_versions v ON v.id = d.current_version_id
            JOIN deck_version_faces f ON f.version_id = d.current_version_id
            LEFT JOIN precons p ON p.id = f.precon_id
-          WHERE {LISTED}
-            AND (d.parent_id IS NULL OR NOT EXISTS (
-                  SELECT 1 FROM decks m WHERE m.id = d.parent_id AND m.visibility = 'public' AND m.archived = 0 AND m.taken_down_at IS NULL))
+          WHERE {}
             AND (?1 IS NULL OR CASE WHEN ?1 = '[]' THEN f.color_identity = ''
                                     ELSE NOT EXISTS (SELECT 1 FROM json_each(?1) l WHERE instr(f.color_identity, l.value) = 0) END)
             AND (?2 IS NULL OR d.bracket = ?2)
             AND (?3 IS NULL OR (?3 = '*' AND p.id IS NOT NULL) OR f.precon_id = ?3)
-            AND (?4 IS NULL OR d.id IN (SELECT value FROM json_each(?4)))"
+            AND (?4 IS NULL OR d.id IN (SELECT value FROM json_each(?4)))",
+        on_its_own()
     );
     let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) {matching}")))
         .bind(&colors)
@@ -379,6 +400,13 @@ pub(crate) async fn listed(pool: &SqlitePool, filter: &Filter, per_page: usize) 
         .bind(&matched)
         .fetch_one(pool)
         .await?;
+    // Constants, chosen by the word asked for.
+    let order = match trimmed(&filter.sort) {
+        Some("name") => "lower(d.name), v.created_at DESC",
+        Some("commander") => "f.commanders = '[]', lower(json_extract(f.commanders, '$[0]')), v.created_at DESC",
+        Some("bracket") => "d.bracket DESC NULLS LAST, v.created_at DESC",
+        _ => "v.created_at DESC",
+    };
     let per_page = per_page.max(1);
     let pages = usize::try_from(total).unwrap_or(0).div_ceil(per_page).max(1);
     let page = page.min(pages - 1);
@@ -386,7 +414,7 @@ pub(crate) async fn listed(pool: &SqlitePool, filter: &Filter, per_page: usize) 
         "SELECT d.share_token AS token, d.name, u.handle, f.commanders, f.color_identity, f.card_count, f.art_url, f.art_artist, f.art_card,
                 d.bracket, v.created_at AS updated_at, f.precon_id, p.name AS precon_name
          {matching}
-         ORDER BY v.created_at DESC, d.id
+         ORDER BY {order}, d.id
          LIMIT ?5 OFFSET ?6"
     )))
     .bind(&colors)
@@ -488,18 +516,14 @@ pub(crate) async fn precon_section(pool: &SqlitePool, precon: &str) -> AppResult
 /// How many listed decks each commander leads, by the commander's name in lower case. One
 /// query for a whole page of commanders.
 pub(crate) async fn commander_counts(pool: &SqlitePool) -> AppResult<HashMap<String, i64>> {
-    // As in `listed`: a face that can't be made must not take the ranking page down.
-    if let Err(err) = refresh_faces(pool).await {
-        tracing::warn!(error = ?err, "commander ranking: making deck faces failed; counting the ones already kept");
-    }
+    keep_faces(pool).await;
     // `LISTED` is a constant; nothing is bound.
     let rows: Vec<(String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT c.value, COUNT(*) FROM decks d JOIN users u ON u.id = d.owner_id
            JOIN deck_version_faces f ON f.version_id = d.current_version_id, json_each(f.commanders) c
-          WHERE {LISTED}
-            AND (d.parent_id IS NULL OR NOT EXISTS (
-                  SELECT 1 FROM decks m WHERE m.id = d.parent_id AND m.visibility = 'public' AND m.archived = 0 AND m.taken_down_at IS NULL))
-          GROUP BY c.value"
+          WHERE {}
+          GROUP BY c.value",
+        on_its_own()
     )))
     .fetch_all(pool)
     .await?;
@@ -535,10 +559,9 @@ pub(crate) async fn sitemap_decks(pool: &SqlitePool) -> AppResult<Vec<(String, S
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT d.share_token, substr(v.created_at, 1, 10) FROM decks d JOIN users u ON u.id = d.owner_id
            JOIN deck_versions v ON v.id = d.current_version_id
-          WHERE {LISTED}
-            AND (d.parent_id IS NULL OR NOT EXISTS (
-                  SELECT 1 FROM decks m WHERE m.id = d.parent_id AND m.visibility = 'public' AND m.archived = 0 AND m.taken_down_at IS NULL))
-          ORDER BY v.created_at DESC, d.id LIMIT {IN_SITEMAP}"
+          WHERE {}
+          ORDER BY v.created_at DESC, d.id LIMIT {IN_SITEMAP}",
+        on_its_own()
     )))
     .fetch_all(pool)
     .await?)

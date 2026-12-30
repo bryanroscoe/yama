@@ -433,3 +433,71 @@ async fn only_listed_decks_may_be_indexed_and_are_in_the_sitemap() {
     assert_eq!((status, headers.get("x-robots-tag").map(|v| v.to_str().unwrap())), (StatusCode::NOT_FOUND, Some("noindex")));
     assert!(html.contains("<meta name=\"robots\" content=\"noindex\">"));
 }
+
+#[tokio::test]
+async fn decks_are_found_by_their_builder_and_put_in_order() {
+    let (app, pool) = app().await;
+    seed_cards(&pool).await;
+    let ann = lister(&app, &pool, "ann").await;
+    let bob = lister(&app, &pool, "bob-krenko").await;
+    let atraxa = || vec![card("atraxa", "Atraxa, Praetors' Voice", Board::Commander)];
+    let first = deck(&app, &pool, &ann, "zoo", atraxa(), "public", "2026-11-01T00:00:00Z").await;
+    deck(&app, &pool, &ann, "Anvil", krenko_list(0), "public", "2026-11-02T00:00:00Z").await;
+    deck(&app, &pool, &bob, "Mine", atraxa(), "public", "2026-11-03T00:00:00Z").await;
+    send(&app, Method::PATCH, &format!("/api/decks/{first}"), Some(&ann.1), Some(json!({ "bracket": 4 }))).await;
+
+    // A name, a commander or a handle; "@" asks for the handle alone.
+    assert_eq!(names(&app, "?q=krenko").await, ["Mine", "Anvil"]);
+    assert_eq!(names(&app, "?q=@krenko").await, ["Mine"]);
+    assert_eq!(names(&app, "?q=@ann").await, ["Anvil", "zoo"]);
+    assert_eq!(names(&app, "?sort=name").await, ["Anvil", "Mine", "zoo"]);
+    assert_eq!(names(&app, "?sort=commander").await, ["Mine", "zoo", "Anvil"]);
+    assert_eq!(names(&app, "?sort=bracket").await, ["zoo", "Mine", "Anvil"]);
+    assert_eq!(names(&app, "?sort=anything").await, ["Mine", "Anvil", "zoo"]);
+}
+
+#[tokio::test]
+async fn people_are_listed_while_browse_lists_a_deck_of_theirs() {
+    let (app, pool) = app().await;
+    seed_cards(&pool).await;
+    let ann = lister(&app, &pool, "ann").await;
+    let bob = lister(&app, &pool, "bob").await;
+    let hidden = lister(&app, &pool, "hidden").await;
+    let atraxa = || vec![card("atraxa", "Atraxa, Praetors' Voice", Board::Commander)];
+    for n in 1..=5 {
+        deck(&app, &pool, &ann, &format!("Ann {n}"), atraxa(), "public", &format!("2026-11-0{n}T00:00:00Z")).await;
+    }
+    let only = deck(&app, &pool, &bob, "Bob's", krenko_list(0), "public", "2026-11-09T00:00:00Z").await;
+    deck(&app, &pool, &hidden, "By link", atraxa(), "link", "2026-11-10T00:00:00Z").await;
+    // An account that hasn't taken on the new meaning of public isn't named here either.
+    let old = user(&pool, "old@example.com").await;
+    send(&app, Method::PUT, "/api/me/sharing", Some(&old.1), Some(json!({ "handle": "oldtimer" }))).await;
+    deck(&app, &pool, &old, "Old", atraxa(), "public", "2026-11-11T00:00:00Z").await;
+
+    let people = |query: &'static str| {
+        let app = app.clone();
+        async move {
+            let (status, body) = send(&app, Method::GET, &format!("/api/public/people{query}"), None, None).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            body
+        }
+    };
+    let handles = |v: &Value| v["people"].as_array().unwrap().iter().map(|p| p["handle"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let all = people("").await;
+    assert_eq!((handles(&all), &all["total"], &all["pages"]), (vec!["bob".to_string(), "ann".into()], &json!(2), &json!(1)));
+    let them = &all["people"][1];
+    assert_eq!((&them["decks"], &them["updated_at"]), (&json!(5), &json!("2026-11-05T00:00:00Z")));
+    let newest: Vec<&str> = them["newest"].as_array().unwrap().iter().map(|d| d["name"].as_str().unwrap()).collect();
+    assert_eq!(newest, ["Ann 5", "Ann 4", "Ann 3", "Ann 2"]);
+    assert_eq!(them["newest"][0]["art"]["artist"], "Victor Adame Minguez");
+    for private in [ann.0.as_str(), "ann@example.com", only.as_str()] {
+        assert!(!all.to_string().contains(private), "{private}");
+    }
+    assert_eq!(handles(&people("?sort=decks").await), ["ann", "bob"]);
+    assert_eq!(handles(&people("?q=@AN").await), ["ann"]);
+    assert_eq!(handles(&people("?q=%25").await), Vec::<String>::new());
+    assert_eq!(handles(&people("?page=9").await), ["bob", "ann"], "past the end is the last page");
+    // The last listed deck made private takes its owner off the list.
+    send(&app, Method::PATCH, &format!("/api/decks/{only}"), Some(&bob.1), Some(json!({ "visibility": "private" }))).await;
+    assert_eq!(handles(&people("").await), ["ann"]);
+}

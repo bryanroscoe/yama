@@ -12,20 +12,16 @@ export function isNative(): boolean {
 }
 
 /**
- * Pages the server renders rather than the app: the public reference, legal pages, shared decks,
- * profiles and notes, the MCP guide, phase's board. Keep in step with the list in `web/public/sw.js`. Inside the
- * app they'd fall through to the app shell, so they open on the server in the browser instead.
+ * Pages the server renders rather than the app: the public reference, legal pages, shared notes,
+ * the MCP guide, phase's board, and what is under a shared deck or a profile (its downloads, the
+ * report form, a shared collection). `/d/<token>` and `/u/<handle>` themselves are the app's
+ * (shared/). Keep in step with the list in `web/public/sw.js`. Inside the app these would fall
+ * through to the app shell, so they open on the server in the browser instead.
  */
-const SERVER_PAGES = /^\/(about|privacy|tos|delete-account|precons|commanders|docs|u|d|r|board|mcp)(\/|$)/;
+const SERVER_PAGES = /^\/(?:(?:about|privacy|tos|delete-account|precons|commanders|docs|r|board|mcp)(?:\/|$)|[du]\/[^/]+\/[^/])/;
 
 export function isServerPage(path: string): boolean {
   return SERVER_PAGES.test(path) || path === "/sitemap.xml";
-}
-
-/** Go to a path: a server page opens on the server in the browser inside the app; anything else in place. */
-export function openPage(path: string) {
-  if (isNative() && isServerPage(new URL(path, location.href).pathname)) window.open(API_BASE + path, "_blank");
-  else location.assign(path);
 }
 
 /**

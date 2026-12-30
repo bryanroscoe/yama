@@ -4,7 +4,7 @@
 import { cardCount, grid, paginate, printProblem } from "@yama/core/print";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { ApiError } from "../api";
 import { useMe } from "../auth";
 import { ActionBar, Button, ButtonLink, EmptyState, ErrorText, Loading, PageHeader, Pager, Segmented } from "../components/ui";
@@ -62,7 +62,7 @@ export function SharedPrint() {
   const page = Math.min(sheet, Math.max(0, pages.length - 1));
   const by = q.data.handle ? (
     <>
-      Shared by <a href={`/u/${encodeURIComponent(q.data.handle)}`}>@{q.data.handle}</a>
+      Shared by <Link to={`/u/${encodeURIComponent(q.data.handle)}`}>@{q.data.handle}</Link>
     </>
   ) : (
     "Shared on Yama"

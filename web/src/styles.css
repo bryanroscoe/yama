@@ -2605,6 +2605,8 @@ fieldset.seat > legend:not(.visually-hidden) + * {
   -webkit-line-clamp: 2;
   overflow: hidden;
   overflow-wrap: anywhere;
+  /* Room for a descender: the line is shorter than its letters, and the clamp cuts at its box. */
+  padding-bottom: 0.12em;
 }
 .deck-tile-meta {
   display: flex;
@@ -2868,7 +2870,7 @@ fieldset.seat > legend:not(.visually-hidden) + * {
 .deck-actions > :is(button, .button, .more-menu) {
   width: 100%;
 }
-.deck-actions button {
+.deck-actions :is(button, .button) {
   padding-inline: 10px;
   white-space: nowrap;
 }

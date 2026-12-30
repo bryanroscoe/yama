@@ -1,32 +1,22 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { MANA, ago, plural } from "@yama/core";
+import { MANA, plural } from "@yama/core";
 import { api } from "../api";
-import { ArtCredits, ArtPanel } from "../components/ArtPanel";
-import { BRACKETS, BracketChips } from "../components/Bracket";
+import { ArtCredits } from "../components/ArtPanel";
+import { BRACKETS } from "../components/Bracket";
 import { CheckRow } from "../components/Field";
-import { AreaHead } from "../components/DeckTabs";
 import { Pager } from "../components/Pager";
-import { Button, ButtonLink, EmptyState, ErrorText, Field, Loading, Pips } from "../components/ui";
+import { Button, EmptyState, ErrorText, Field, Loading, Pips } from "../components/ui";
+import { PublicDeckTile, type TileDeck } from "../shared/DeckTile";
+import { BrowseHead } from "./BrowseHead";
+import { useTyped } from "./useTyped";
 import "../pages/decks.css";
 import "./browse.css";
-import { NO_FILTER, apiQuery, isFiltered, readFilter, toggleColor, writeFilter, type BrowseFilter } from "./filter";
+import { BROWSE_SORTS, NO_FILTER, apiQuery, isFiltered, readFilter, toggleColor, writeFilter, type BrowseFilter, type BrowseSort } from "./filter";
 
 /** One listed deck, as the listing API gives it (server/src/sharing/browse.rs). */
-export interface ListedDeck {
-  /** Its shared page is `/d/<token>`. */
-  token: string;
-  name: string;
-  handle: string;
-  commanders: string[];
-  color_identity: string;
-  art: { url: string; artist: string; card: string } | null;
-  bracket: number | null;
-  card_count: number;
-  updated_at: string;
-  precon: { id: string; name: string } | null;
-}
+export type ListedDeck = TileDeck & { handle: string; precon: { id: string; name: string } | null };
 
 export interface Listing {
   decks: ListedDeck[];
@@ -37,13 +27,10 @@ export interface Listing {
 
 const COLORS = ["W", "U", "B", "R", "G", "C"] as const;
 
-/** How long after the last keystroke a typed filter is applied. */
-const TYPING_MS = 300;
-
 /**
- * Browse (`/decks/browse`): the decks people have made public, newest first. Open to everyone,
- * signed in or not. A tile opens the deck's shared page; "Save a copy" starts an import of its
- * list, which asks for sign-in first when there is none.
+ * Browse (`/decks/browse`): the decks people have made public. Open to everyone, signed in or not. A tile
+ * opens the deck's page, the builder's handle their profile, and "Save a copy" starts an import
+ * of its list, which asks for sign-in first when there is none.
  */
 export function BrowsePage() {
   const [params, setParams] = useSearchParams();
@@ -67,14 +54,15 @@ export function BrowsePage() {
   const [cleared, setCleared] = useState(0);
   const clear = () => {
     setCleared((n) => n + 1);
-    change({ ...NO_FILTER });
+    change({ ...NO_FILTER, sort: filter.sort });
   };
   const data = listing.data;
+  // The deck's page leads back to this list as it is filtered now.
+  const from = { to: `/decks/browse${address ? `?${address}` : ""}`, text: "Browse" };
   const preconName = filter.precon && filter.precon !== "any" ? (data?.decks.find((d) => d.precon?.id === filter.precon)?.precon?.name ?? null) : null;
   return (
     <main className="page">
-      <AreaHead index title="Browse decks" />
-      <p className="dim browse-about">Decks people have made public on Yama, newest first. Open one to see its list, or save a copy to make it yours.</p>
+      <BrowseHead current="decks" />
       <BrowseTools key={cleared} filter={filter} onChange={change} onClear={clear} preconName={preconName} total={data?.total} />
       <ErrorText error={listing.error} />
       {!data && listing.isPending && <Loading>Loading decks…</Loading>}
@@ -88,10 +76,10 @@ export function BrowsePage() {
         ))}
       {data && data.decks.length > 0 && (
         <>
-          <ul className="deck-tiles browse-tiles">
+          <ul className="deck-tiles public-tiles">
             {data.decks.map((d) => (
               <li key={d.token}>
-                <BrowseTile deck={d} />
+                <PublicDeckTile deck={d} from={from} />
               </li>
             ))}
           </ul>
@@ -112,26 +100,11 @@ export function BrowsePage() {
   );
 }
 
-/** A text filter that waits for a pause in typing before it changes the address. */
-function useTyped(value: string, apply: (next: string) => void): [string, (next: string) => void] {
-  const [text, setText] = useState(value);
-  // The address changed some other way (Back, Clear filters): show what it says.
-  useEffect(() => setText(value), [value]);
-  useEffect(() => {
-    if (text === value) return;
-    const timer = setTimeout(() => apply(text), TYPING_MS);
-    return () => clearTimeout(timer);
-    // `apply` is new every render; only the text and the address decide.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text, value]);
-  return [text, setText];
-}
-
 function BrowseTools({ filter, onChange, onClear, preconName, total }: { filter: BrowseFilter; onChange: (patch: Partial<BrowseFilter>, typing?: boolean) => void; onClear: () => void; preconName: string | null; total: number | undefined }) {
   const [q, setQ] = useTyped(filter.q, (next) => onChange({ q: next }, true));
   // A phone shows the search and one button (as the Decks list does); the filters open from it,
   // and start open when the address already uses one.
-  const [more, setMore] = useState(() => !!filter.colors || !!filter.bracket || !!filter.precon);
+  const [more, setMore] = useState(() => !!filter.colors || !!filter.bracket || !!filter.precon || !!filter.sort);
   return (
     <div className={`deck-index-tools${more ? " is-open" : ""}`} role="search" aria-label="Find a public deck">
       <div className="deck-index-top">
@@ -140,12 +113,12 @@ function BrowseTools({ filter, onChange, onClear, preconName, total }: { filter:
           className="deck-index-search"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Search public decks"
-          aria-label="Search public decks by name or commander"
+          placeholder="Decks or @people"
+          aria-label="Search public decks by name, commander or @handle"
           maxLength={100}
         />
         <Button className="phone-only deck-index-more" aria-expanded={more} onClick={() => setMore(!more)}>
-          {more ? "Hide filters" : "Filters"}
+          {more ? "Hide filters" : "Filter and sort"}
         </Button>
       </div>
       <div className="deck-index-fields">
@@ -169,6 +142,11 @@ function BrowseTools({ filter, onChange, onClear, preconName, total }: { filter:
             ))}
           </select>
         </Field>
+        <Field label="Sort by">
+          <select value={filter.sort} onChange={(e) => onChange({ sort: e.target.value as BrowseSort })}>
+            {BROWSE_SORTS.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
+          </select>
+        </Field>
         <CheckRow className="browse-precon" checked={!!filter.precon} onChange={(e) => onChange({ precon: e.target.checked ? "any" : "" })}>
           {filter.precon && filter.precon !== "any" ? `Started from ${preconName ?? "this precon"}` : "Started from a precon"}
         </CheckRow>
@@ -182,35 +160,5 @@ function BrowseTools({ filter, onChange, onClear, preconName, total }: { filter:
         {(isFiltered(filter) || q.trim() !== "") && <Button variant="quiet" onClick={onClear}>Clear filters</Button>}
       </p>
     </div>
-  );
-}
-
-function BrowseTile({ deck: d }: { deck: ListedDeck }) {
-  return (
-    <>
-      {/* The shared page is drawn by the server, so this is a document link, not a route. */}
-      <a href={`/d/${d.token}`} className="deck-tile">
-        {/* One credit line for every tile's art sits under the grid. */}
-        <ArtPanel art={d.art?.url} artist={d.art?.artist} wash="bottom" empty={!d.commanders.length} credit={false}>
-          <Pips identity={d.color_identity} />
-          <span className="deck-tile-name">{d.name}</span>
-          <span className="deck-tile-meta deck-tile-cmdr">{d.commanders.join(" and ") || "No commander set"}</span>
-          {d.bracket != null && (
-            <span className="deck-tile-meta deck-tile-bracket">
-              <BracketChips declared={d.bracket} />
-            </span>
-          )}
-          {d.precon && <span className="deck-tile-meta">Started from {d.precon.name}</span>}
-          <span className="deck-tile-foot num">
-            <span>{plural(d.card_count, "card")}</span>
-            <span>By @{d.handle}</span>
-            <span>Updated {ago(d.updated_at)}</span>
-          </span>
-        </ArtPanel>
-      </a>
-      <ButtonLink variant="quiet" size="small" className="browse-copy" to={`/decks/import?shared=${encodeURIComponent(d.token)}`} aria-label={`Save a copy of ${d.name}`}>
-        Save a copy
-      </ButtonLink>
-    </>
   );
 }

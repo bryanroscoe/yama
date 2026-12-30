@@ -10,7 +10,7 @@ files:
   - web/src/components/Bracket.tsx
   - web/src/components/DeckTabs.tsx
   - web/src/components/SearchPicker.tsx
-looked: 2026-12-27 f2d093ab2fc3 laptop and phone
+looked: 2026-12-30 cca5ca400e5e local copy, laptop and phone, first screens
 worked: 2026-12-27 f2d093ab2fc3 laptop
 ---
 

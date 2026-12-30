@@ -242,7 +242,9 @@ self.addEventListener("fetch", (event) => {
 
   if (url.origin === location.origin && url.pathname.startsWith("/api/")) return; // always live
   // Public reference/notice pages, exports and phase's board (/board/, its own app and service
-  // worker) are not the private app shell: never cache them as "/".
+  // worker) are not the private app shell: never cache them as "/". A shared deck and a profile
+  // (/d/<token>, /u/<handle>) are the app's, but the server names them in the page it answers with
+  // and says when one is gone, so opening one always asks it.
   if (url.origin === location.origin && (/^\/(about|privacy|tos|delete-account|precons|commanders|docs|u|d|r|board)(\/|$)/.test(url.pathname) || url.pathname === "/sitemap.xml")) return;
 
   if (req.mode === "navigate") {
