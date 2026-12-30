@@ -520,21 +520,51 @@ pub(crate) fn state_label(state: &str) -> String {
     }
 }
 
-/// The plan's newest paired lab run: each list's raw simulated win rate with its interval, and
-/// the paired differences. Only the lists in `shown` (plan states whose deck's cards are the
-/// plan's list now) appear; with `matches`, the first is this page's list, "this list".
-pub(crate) fn sim_panel(run: &RunListItem, key: &str, shown: &[String], matches: bool) -> String {
+/// The plan's newest paired lab run as a shared deck shows it: each list's raw simulated win
+/// rate with its interval, and the paired differences. The deck's page in the app reads this and
+/// [`sim_panel`] writes it as HTML; neither names the run, the plan or a deck's id.
+#[derive(serde::Serialize)]
+pub(crate) struct SimView {
+    engine: Option<String>,
+    difficulty: String,
+    runner: Option<String>,
+    card_data: Option<String>,
+    analysed_at: String,
+    games: i64,
+    pod: i64,
+    /// The intervals' level, in percent.
+    level: f64,
+    rows: Vec<SimRow>,
+    differences: Vec<SimDifference>,
+    /// This page's deck is one of the lists; when false, only its listed configurations are.
+    matches: bool,
+}
+
+#[derive(serde::Serialize)]
+struct SimRow {
+    label: String,
+    /// The list this page shows.
+    current: bool,
+    win_rate: Option<f64>,
+    wins: i64,
+    games: i64,
+    interval: Option<[f64; 2]>,
+    /// The simulator's own warning about the list.
+    caution: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct SimDifference {
+    text: String,
+    caution: Option<String>,
+}
+
+/// Only the lists in `shown` (plan states whose deck's cards are the plan's list now) appear;
+/// with `matches`, the first is this page's list, "this list". `None` for an unpaired run.
+pub(crate) fn sim_view(run: &RunListItem, key: &str, shown: &[String], matches: bool) -> Option<SimView> {
     let current = shown.first().map(String::as_str).filter(|_| matches);
-    let Some(paired) = &run.paired else { return String::new() };
+    let paired = run.paired.as_ref()?;
     let r = &run.run;
-    let level = r.level.unwrap_or(0.9) * 100.;
-    let mut s = format!(
-        "<section class=\"public-panel public-sim\" aria-labelledby=\"sim-head\"><h2 id=\"sim-head\">Simulated games</h2><p class=\"dim\">AI against AI in a rules engine: {}, {} AI, analyzed {}. Raw win rates in {}-player pods, with {level:.0}% intervals; every list played the same pods.</p><div class=\"sim-rows\">",
-        e(r.engine.as_deref().unwrap_or("an unrecorded engine")),
-        e(&r.difficulty.as_deref().unwrap_or("unrecorded").to_lowercase()),
-        when(r.analysed_at.as_deref().unwrap_or(&r.created_at)),
-        r.pod.unwrap_or(4),
-    );
     // The simulator's own warnings about a list (web/src/lab: ConfidenceNote), and the worse of
     // two lists' on a comparison: a known misjudgement never reads as a precise estimate.
     let caution = |id: &str| -> Option<(u8, String)> {
@@ -545,26 +575,25 @@ pub(crate) fn sim_panel(run: &RunListItem, key: &str, shown: &[String], matches:
             crate::lab::ConfidenceLevel::Unreliable => (2, "Engine caution"),
         };
         let why = if c.reasons.is_empty() { String::new() } else { format!(": {}", c.reasons.join("; ")) };
-        Some((rank, format!("<span class=\"caution\">{label}{}</span>", e(&why))))
+        Some((rank, format!("{label}{why}")))
     };
-    for v in &paired.variants {
-        let Some(state) = crate::lab::variant_state(&v.id, key).filter(|s| shown.contains(s)) else { continue };
-        let range = v.wilson.map(|[lo, hi]| format!("{:.0} to {:.0}%", lo * 100., hi * 100.)).unwrap_or_else(|| "no interval".into());
-        let this = if current == Some(state.as_str()) { " aria-current=\"true\"" } else { "" };
-        write!(
-            s,
-            "<div class=\"sim-row\"{this}><span class=\"label\">{}{}</span><span class=\"result-value\">{}</span><small>{} of {} games won, interval {range}</small>{}</div>",
-            e(&state_label(&state)),
-            if this.is_empty() { "" } else { ", this list" },
-            pct(v.win_rate),
-            v.wins,
-            v.games,
-            caution(&v.id).map(|c| c.1).unwrap_or_default(),
-        )
-        .unwrap();
-    }
-    s.push_str("</div>");
-    let lines: Vec<String> = paired
+    let rows = paired
+        .variants
+        .iter()
+        .filter_map(|v| {
+            let state = crate::lab::variant_state(&v.id, key).filter(|s| shown.contains(s))?;
+            Some(SimRow {
+                label: state_label(&state),
+                current: current == Some(state.as_str()),
+                win_rate: v.win_rate,
+                wins: v.wins,
+                games: v.games,
+                interval: v.wilson,
+                caution: caution(&v.id).map(|c| c.1),
+            })
+        })
+        .collect();
+    let differences = paired
         .comparisons
         .iter()
         .filter_map(|c| {
@@ -574,12 +603,58 @@ pub(crate) fn sim_panel(run: &RunListItem, key: &str, shown: &[String], matches:
             }
             let delta = c.delta_win_rate.map(|d| format!("{:+.0} points", d * 100.)).unwrap_or_else(|| "no difference measured".into());
             let ci = c.delta_ci.map(|[lo, hi]| format!(" ({:+.0} to {:+.0})", lo * 100., hi * 100.)).unwrap_or_default();
-            let worst = [caution(&c.base), caution(&c.variant)].into_iter().flatten().max_by_key(|x| x.0).map(|x| format!(" {}", x.1)).unwrap_or_default();
-            Some(format!("<li>{} to {}: {delta}{ci} over {}. {}{worst}</li>", e(&state_label(&b)), e(&state_label(&v)), plural(c.pods, "pod", "pods"), e(&c.verdict.text)))
+            Some(SimDifference {
+                text: format!("{} to {}: {delta}{ci} over {}. {}", state_label(&b), state_label(&v), plural(c.pods, "pod", "pods"), c.verdict.text),
+                caution: [caution(&c.base), caution(&c.variant)].into_iter().flatten().max_by_key(|x| x.0).map(|x| x.1),
+            })
         })
         .collect();
-    if !lines.is_empty() {
-        write!(s, "<h3>Paired differences</h3><ul class=\"public-flags\">{}</ul>", lines.concat()).unwrap();
+    Some(SimView {
+        engine: r.engine.clone(),
+        difficulty: r.difficulty.as_deref().unwrap_or("unrecorded").to_lowercase(),
+        runner: r.runner.clone(),
+        card_data: r.card_data.clone(),
+        analysed_at: r.analysed_at.clone().unwrap_or_else(|| r.created_at.clone()),
+        games: r.games,
+        pod: r.pod.unwrap_or(4),
+        level: r.level.unwrap_or(0.9) * 100.,
+        rows,
+        differences,
+        matches,
+    })
+}
+
+/// [`sim_view`] as the server's own page shows it.
+pub(crate) fn sim_panel(run: &RunListItem, key: &str, shown: &[String], matches: bool) -> String {
+    let Some(v) = sim_view(run, key, shown, matches) else { return String::new() };
+    let caution = |c: &Option<String>| c.as_ref().map(|c| format!("<span class=\"caution\">{}</span>", e(c)));
+    let mut s = format!(
+        "<section class=\"public-panel public-sim\" aria-labelledby=\"sim-head\"><h2 id=\"sim-head\">Simulated games</h2><p class=\"dim\">AI against AI in a rules engine: {}, {} AI, analyzed {}. Raw win rates in {}-player pods, with {:.0}% intervals; every list played the same pods.</p><div class=\"sim-rows\">",
+        e(v.engine.as_deref().unwrap_or("an unrecorded engine")),
+        e(&v.difficulty),
+        when(&v.analysed_at),
+        v.pod,
+        v.level,
+    );
+    for r in &v.rows {
+        let range = r.interval.map(|[lo, hi]| format!("{:.0} to {:.0}%", lo * 100., hi * 100.)).unwrap_or_else(|| "no interval".into());
+        write!(
+            s,
+            "<div class=\"sim-row\"{}><span class=\"label\">{}{}</span><span class=\"result-value\">{}</span><small>{} of {} games won, interval {range}</small>{}</div>",
+            if r.current { " aria-current=\"true\"" } else { "" },
+            e(&r.label),
+            if r.current { ", this list" } else { "" },
+            pct(r.win_rate),
+            r.wins,
+            r.games,
+            caution(&r.caution).unwrap_or_default(),
+        )
+        .unwrap();
+    }
+    s.push_str("</div>");
+    if !v.differences.is_empty() {
+        let lines: String = v.differences.iter().map(|d| format!("<li>{}{}</li>", e(&d.text), caution(&d.caution).map(|c| format!(" {c}")).unwrap_or_default())).collect();
+        write!(s, "<h3>Paired differences</h3><ul class=\"public-flags\">{lines}</ul>").unwrap();
     }
     if !matches {
         s.push_str("<p class=\"dim\">This deck's own cards differ from its plan list, so it has no result here; the lists shown are configurations whose cards match theirs.</p>");
@@ -587,11 +662,11 @@ pub(crate) fn sim_panel(run: &RunListItem, key: &str, shown: &[String], matches:
     write!(
         s,
         "<details><summary>Run details</summary><p class=\"dim\">Engine {}. Runner {}. Card data {}. {} games, analysed {}.</p></details>",
-        e(r.engine.as_deref().unwrap_or("not recorded")),
-        e(r.runner.as_deref().unwrap_or("not recorded")),
-        e(r.card_data.as_deref().unwrap_or("not recorded")),
-        count(r.games),
-        when(r.analysed_at.as_deref().unwrap_or(&r.created_at)),
+        e(v.engine.as_deref().unwrap_or("not recorded")),
+        e(v.runner.as_deref().unwrap_or("not recorded")),
+        e(v.card_data.as_deref().unwrap_or("not recorded")),
+        count(v.games),
+        when(&v.analysed_at),
     )
     .unwrap();
     s.push_str("<p class=\"dim\">AI results for these plan lists on that date, not a real-table forecast.</p></section>");

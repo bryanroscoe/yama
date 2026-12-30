@@ -4,7 +4,6 @@ import { SearchIcon } from "../components/icons";
 import { SITE_FOOT } from "../components/siteFrame";
 import { SiteNotice } from "../components/SiteNotice";
 import { Wordmark } from "../components/Wordmark";
-import { openPage } from "../native";
 import { MAIN_TABS, tab } from "../nav";
 // The header and footer every public page has (the server's pages and the static ones link it).
 import "../../public/site-frame-v1.css";
@@ -68,7 +67,7 @@ export function Landing({ children, focused = false }: { children: ReactNode; fo
               <form className="landing-handle" action="/u" method="get" aria-labelledby="shared-title" onSubmit={(e) => {
                 e.preventDefault();
                 const h = new FormData(e.currentTarget).get("handle")?.toString().trim().replace(/^@/, "").toLowerCase();
-                if (h) openPage(`/u/${encodeURIComponent(h)}`);
+                if (h) location.assign(`/u/${encodeURIComponent(h)}`);
               }}>
                 <input name="handle" aria-label="Handle" placeholder="@handle" autoCapitalize="none" spellCheck={false} maxLength={31} required />
                 <Button type="submit">Open profile</Button>

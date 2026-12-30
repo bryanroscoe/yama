@@ -83,7 +83,8 @@ export const TABS: NavTab[] = [
     sections: [
       { to: "/decks", label: "My decks", title: "Decks", end: true, also: ["/decks/import", "/decks/changes"] },
       // The decks people made public (browse/Browse.tsx): open to everyone.
-      { to: "/decks/browse", label: "Browse" },
+      // A shared deck and a profile are pages under it.
+      { to: "/decks/browse", label: "Browse", also: ["/d", "/u"] },
       // Signed in, the precon table with your own results; signed out, the public reference.
       { to: "/lab", label: "Precons", end: true, also: ["/lab/p"], when: signedIn },
       { to: "/precons", label: "Precons", page: true, when: signedOut },

@@ -1,13 +1,11 @@
 ---
-title: Public pages: precons, commanders, shared decks and profiles
+title: Public pages: precons, commanders, shared notes and collections
 routes:
   - /precons
   - /precons/methodology
   - /precons/:slug
   - /commanders
-  - /d/:token
   - /d/:token/report
-  - /u/:handle
   - /u/:handle/collection
   - /u/:handle/wants
   - /u/:handle/report
@@ -48,6 +46,5 @@ The pages the server draws, for strangers and search engines. Often the first pa
 
 ## Open
 
-- On a profile, color dots touch the deck's name (27 Dec 2026).
 - The commander ranking's games filter cuts its own choice short (100 or more game) (phone, 27 Dec 2026).
 - The commander ranking sorts by raw win rate, so 82.7% over 162 games leads it; a short record should be pulled in or marked, as the precons are (29 Dec 2026).

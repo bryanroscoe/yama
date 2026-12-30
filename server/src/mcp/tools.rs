@@ -3027,7 +3027,7 @@ async fn run_browse_public_decks(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         None => None,
         Some(v) => Some(v.as_i64().filter(|b| (1..=5).contains(b)).ok_or_else(|| AppError::bad("bracket must be a whole number from 1 to 5"))?.to_string()),
     };
-    let mut filter = Filter { q: text("search", 1000)?, commander: text("commander", arg::TEXT)?, colors: text("colors", 20)?, bracket, precon: text("precon", arg::TEXT)?, page: None };
+    let mut filter = Filter { q: text("search", 1000)?, commander: text("commander", arg::TEXT)?, colors: text("colors", 20)?, bracket, precon: text("precon", arg::TEXT)?, sort: None, page: None };
     // A cursor continues the list these arguments make, and no other.
     let parts = [&filter.q, &filter.commander, &filter.colors, &filter.bracket, &filter.precon].map(|v| v.as_deref().unwrap_or(""));
     let scope = super::page::scope("browse_public_decks", &parts);

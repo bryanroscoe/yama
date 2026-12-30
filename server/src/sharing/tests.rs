@@ -396,7 +396,19 @@ async fn shared_pages_carry_no_private_details() {
     let (_, _, deck_page) = page(&app, &format!("/d/{token}")).await;
     let (_, _, profile) = page(&app, "/u/saget").await;
     let (_, export) = send(&app, Method::GET, &format!("/api/public/decks/{token}"), None, None).await;
-    for body in [&deck_page, &profile, &collection, &csv, &export.to_string()] {
+    // What the app draws the same two pages from, and the people Browse lists.
+    let (status, _, app_deck) = page(&app, &format!("/api/public/decks/{token}/page")).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, app_profile) = page(&app, "/api/public/people/saget").await;
+    assert_eq!(status, StatusCode::OK);
+    super::list_publicly(&pool, &bryan).await.unwrap();
+    let (_, _, people) = page(&app, "/api/public/people").await;
+    assert!(app_deck.contains("Lightning Bolt") && app_profile.contains(&token) && people.contains("saget"));
+    // Not one field that says what the owner has, even with the collection shared.
+    for field in ["\"owned\"", "\"proxies\"", "\"locations\"", "\"in_deck_container\"", "\"needed\"", "\"owner_id\"", &id] {
+        assert!(!app_deck.contains(field), "{field}: {app_deck}");
+    }
+    for body in [&deck_page, &profile, &collection, &csv, &export.to_string(), &app_deck, &app_profile, &people] {
         for secret in ["bryan.secret", "Fullname", "77.25", "Secret binder", "from Dave", "private version note", &bryan] {
             assert!(!body.contains(secret), "{secret} leaked");
         }
@@ -449,7 +461,11 @@ async fn a_decks_description_shows_on_its_shared_page_as_text_and_nowhere_else()
     let (status, _, names) = page(&app, &format!("/d/{token}/names.txt")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(names.contains("Sol Ring"), "{names}");
-    for body in [&profile, &copy.to_string(), &names] {
+    let (_, shown_in_app) = send(&app, Method::GET, &format!("/api/public/decks/{token}/page"), None, None).await;
+    assert_eq!(shown_in_app["description"], text);
+    let (_, person) = send(&app, Method::GET, "/api/public/people/saget", None, None).await;
+    assert_eq!(person["decks"][0]["name"], "Described");
+    for body in [&profile, &copy.to_string(), &names, &person.to_string()] {
         assert!(!body.contains("Lands matter") && !body.contains("private version note"), "{body}");
     }
     assert!(page(&app, &format!("/d/{token}")).await.2.contains(shown), "sharing more widely keeps the description");
@@ -695,6 +711,12 @@ async fn a_shared_deck_names_its_owners_printings_only_when_the_collection_is_sh
     assert!(archidekt.contains("1x Sol Ring (ltc) 284 *F*") && archidekt.contains("1x Opt (xln) 65"), "{archidekt}");
     assert!(html.contains("LTC 284, foil") && html.contains("LEA 161") && html.contains("XLN 65"), "{html}");
     assert!(!html.contains("M11 149") && !html.contains("DOM 60") && !html.contains("ZNC 111"), "{html}");
+    // The app's page names the same printing, and doesn't say it is the owner's copy.
+    let (_, in_app) = send(&app, Method::GET, &format!("/api/public/decks/{token}/page"), None, None).await;
+    let sol = &in_app["cards"][0];
+    assert_eq!((&sol["printing"]["set_code"], &sol["printing"]["finish"], &sol["printing"]["from"]), (&json!("ltc"), &json!("foil"), &json!("chosen")));
+    assert_eq!(in_app["printings_value"]["own_copies"], 0);
+    assert!(!in_app.to_string().contains("\"owned\""), "{in_app}");
     assert_eq!(own().await, theirs_as_owner);
     // What a browser that saw the page and a download while the collection was shared holds.
     let seen = |path: String| {
@@ -1009,6 +1031,10 @@ fn public_api_paths() {
     assert!(super::is_public_api("/api/public/decks/0123456789abcdef01234567"));
     assert!(!super::is_public_api("/api/public/decks/../me"));
     assert!(!super::is_public_api("/api/public/decks/"));
+    assert!(super::is_public_api("/api/public/decks/0123456789abcdef01234567/page"));
+    assert!(!super::is_public_api("/api/public/decks/0123456789abcdef01234567/other"));
+    assert!(super::is_public_api("/api/public/people") && super::is_public_api("/api/public/people/saget"));
+    assert!(!super::is_public_api("/api/public/people/") && !super::is_public_api("/api/public/people/saget/x"));
     assert!(super::is_public_api("/api/public/print/0123456789abcdef0123456789abcdef"));
     assert!(!super::is_public_api("/api/public/print/"));
     assert!(!super::is_public_api("/api/public/print/../me"));
@@ -1072,6 +1098,61 @@ async fn a_shared_deck_page_says_what_the_deck_page_says() {
     let (_, _, body) = page(&app, &format!("/d/{token}")).await;
     assert!(body.contains("Suggested 3") && body.contains("Why this suggestion?"), "{body}");
     assert!(body.contains("Game Changers: 1") && body.contains("within Bracket 3"));
+
+    // The app draws the same page from this.
+    let api = format!("/api/public/decks/{token}/page");
+    let (status, deck) = send(&app, Method::GET, &api, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{deck}");
+    assert_eq!((&deck["name"], &deck["bracket"], &deck["listed"], &deck["handle"]), (&json!("Shared"), &json!(3), &json!(false), &json!(null)));
+    assert_eq!(deck["validation"]["ok"], false);
+    assert_eq!(deck["check"]["bracket"], 3);
+    assert_eq!(deck["reserved_list"], json!(["Lightning Bolt"]));
+    assert_eq!((&deck["singles_value"]["usd"], &deck["printings_value"]["usd"]), (&json!(3.75), &json!(3.75)));
+    let bolt = deck["cards"].as_array().unwrap().iter().find(|c| c["name"] == "Lightning Bolt").unwrap();
+    assert_eq!((&bolt["cheapest_usd"], &bolt["cheapest_printing"]["date"], &bolt["printing"]["set_code"]), (&json!(2.25), &json!("2026-10-26"), &json!("lea")));
+    assert_eq!(bolt["card"]["mana_cost"], "{R}");
+    assert!(deck["analysis"]["power"].is_number());
+    assert!(deck["simulated"].is_null());
+    // Private again, both are gone at once.
+    send(&app, Method::PATCH, &format!("/api/decks/{id}"), Some(&bt), Some(json!({ "visibility": "private" }))).await;
+    assert_eq!(send(&app, Method::GET, &api, None, None).await.0, StatusCode::NOT_FOUND);
+}
+
+/// A server with the web build answers a shared address with the app's page: titled, open to
+/// search engines only when listed, and with the server's own page for no JavaScript.
+#[tokio::test]
+async fn shared_addresses_open_in_the_app_where_there_is_a_web_build() {
+    let (_, pool) = app().await;
+    let dist = tempfile::tempdir().unwrap();
+    std::fs::write(dist.path().join("index.html"), "<!doctype html><html><head><title>Yama</title></head><body><div id=\"root\"></div></body></html>").unwrap();
+    let cfg = crate::config::Config { web_dist: Some(dist.path().to_path_buf()), ..crate::testutil::config() };
+    let app = crate::routes::app(crate::testutil::state_with(cfg, pool.clone()).await);
+    let (bryan, bt) = user(&pool, "bryan@example.com").await;
+    card(&pool, "o-sol", "Sol Ring", "Artifact", "p-sol", "cmm", "410").await;
+    let (_, made) = send(&app, Method::POST, "/api/decks", Some(&bt), Some(json!({ "name": "Rocks", "text": "Commander\n1 Sol Ring" }))).await;
+    let id = made["id"].as_str().unwrap().to_string();
+    let token = token_of(&pool, &id).await;
+    let path = format!("/d/{token}");
+    let (status, _, html) = page(&app, &path).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a private deck is not found, not an empty app");
+    assert!(!html.contains("Rocks"));
+
+    send(&app, Method::PATCH, &format!("/api/decks/{id}"), Some(&bt), Some(json!({ "visibility": "public" }))).await;
+    let (status, headers, html) = page(&app, &path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("<title>Rocks | Yama</title>") && html.contains("<div id=\"root\"></div><noscript>") && html.contains("Sol Ring"), "{html}");
+    assert_eq!(headers["x-robots-tag"], "noindex", "not listed yet");
+    assert_eq!(headers[header::CONTENT_SECURITY_POLICY], "frame-ancestors 'none'");
+
+    sqlx::query("UPDATE users SET handle = 'saget' WHERE id = ?").bind(&bryan).execute(&pool).await.unwrap();
+    super::list_publicly(&pool, &bryan).await.unwrap();
+    let (_, headers, html) = page(&app, &path).await;
+    assert!(!headers.contains_key("x-robots-tag") && !html.contains("content=\"noindex\""), "{html}");
+    // A profile is the app's page too, and never indexed.
+    let (_, headers, html) = page(&app, "/u/saget").await;
+    assert!(html.contains("<title>@saget | Yama</title>") && html.contains("Rocks"), "{html}");
+    assert_eq!(headers["x-robots-tag"], "noindex");
+    assert_eq!(page(&app, "/u/nobody").await.0, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -2409,4 +2490,44 @@ async fn the_public_default_question_is_answered_once_and_never_changes_decks_un
     let (s, _) = answer(&quiet_auth, json!({ "new_decks": "private", "existing": "keep", "public_decks": 1 })).await;
     assert_eq!(s, StatusCode::OK);
     assert!(listed_at(&quiet).await.is_some());
+}
+
+/// Everyone's decks start public (migration 0135): an older account that never answered and has
+/// no public deck. Nobody's answer changes, and no deck does.
+#[tokio::test]
+async fn older_accounts_that_never_answered_start_public_without_any_deck_changing() {
+    let (app, pool) = app().await;
+    let account = |email: &'static str, default: &'static str, answered: Option<&'static str>, deck_is: Option<&'static str>| {
+        let (app, pool) = (app.clone(), pool.clone());
+        async move {
+            let (id, auth) = user(&pool, email).await;
+            if let Some(v) = deck_is {
+                let (deck, _) = deck(&pool, &id, "A deck").await;
+                assert_eq!(send(&app, Method::PATCH, &format!("/api/decks/{deck}"), Some(&auth), Some(json!({ "visibility": v }))).await.0, StatusCode::OK);
+            }
+            sqlx::query("UPDATE users SET new_deck_visibility = ?, public_listed_at = ? WHERE id = ?").bind(default).bind(answered).bind(&id).execute(&pool).await.unwrap();
+            id
+        }
+    };
+    let quiet = account("quiet@example.com", "private", None, Some("private")).await;
+    let empty = account("empty@example.com", "private", None, None).await;
+    let shares = account("shares@example.com", "private", None, Some("public")).await;
+    let said_link = account("link@example.com", "link", Some("2026-12-29T00:00:00Z"), Some("private")).await;
+    sqlx::raw_sql(include_str!("../../migrations/0135_public_default_everyone.sql")).execute(&pool).await.unwrap();
+    let now = |id: String| {
+        let pool = pool.clone();
+        async move {
+            let row: (String, Option<String>, Option<String>) =
+                sqlx::query_as("SELECT new_deck_visibility, public_listed_at, (SELECT visibility FROM decks WHERE owner_id = users.id) FROM users WHERE id = ?").bind(id).fetch_one(&pool).await.unwrap();
+            row
+        }
+    };
+    let (default, listed, its_deck) = now(quiet).await;
+    assert_eq!((default.as_str(), listed.is_some(), its_deck.as_deref()), ("public", true, Some("private")), "its private deck stays private");
+    let (default, listed, _) = now(empty).await;
+    assert_eq!((default.as_str(), listed.is_some()), ("public", true));
+    let (default, listed, its_deck) = now(shares).await;
+    assert_eq!((default.as_str(), listed, its_deck.as_deref()), ("private", None, Some("public")), "it is still asked about the deck it shares");
+    let (default, listed, _) = now(said_link).await;
+    assert_eq!((default.as_str(), listed.as_deref()), ("link", Some("2026-12-29T00:00:00Z")), "an answer stays");
 }

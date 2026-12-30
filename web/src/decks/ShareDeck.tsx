@@ -122,7 +122,7 @@ export function ShareDeck({ deck, onClose }: { deck: DeckView; onClose: () => vo
         {visibility === "public" && !handle && sharing.data && <ChooseHandle />}
         {visibility === "public" && handle && (
           <p className="small share-line">
-            Listed on <a href={`/u/${handle}`}>your profile, @{handle}</a>
+            Listed on <Link to={`/u/${handle}`}>your profile, @{handle}</Link>
             {sharing.data?.public_listed_at ? ". It can also be listed in Browse and found by search engines." : ". It isn't listed in Browse or open to search engines until you answer the question about public decks on your Decks page."}
           </p>
         )}

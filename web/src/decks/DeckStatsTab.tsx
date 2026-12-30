@@ -6,7 +6,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { count, deckStats, MANA, fmtDate, percent, permanentFastManaIn } from "@yama/core";
 import { useMemo, useState } from "react";
-import { api, type AnalysisSummary, type CommanderRecord, type DeckSummary, type Combo, type DeckAnalysis, type DeckAnalysisView, type DeckEntry, type DeckView } from "../api";
+import { api, type AnalysisSummary, type CommanderRecord, type DeckSummary, type Combo, type DeckAnalysis, type DeckAnalysisView, type DeckCheckResult, type DeckEntry, type DeckView } from "../api";
 import { BracketPanel, SPELLBOOK, useDeckCheck } from "../components/Bracket";
 import { DeckPrices } from "../components/DeckPrices";
 import { DeckResults } from "../components/DeckResults";
@@ -76,9 +76,9 @@ function Pic({ name, images, inDeck, onCard, className = "stats-pic" }: { name: 
 /**
  * The power level with its five scores. `given` is the analysis of a list nobody has saved (the
  * Check a deck page): it is shown as it is, with nothing asked of an account, so no versions and
- * no other decks to compare with.
+ * no other decks to compare with. `shared`: it is someone's saved deck, on its public page.
  */
-export function PowerSection({ deckId, versionId, cards, images, inDeck, onCard, given }: { deckId: string; versionId: string | null; cards: DeckEntry[]; images: Images; inDeck: Set<string>; onCard: OnCard; given?: DeckAnalysis | null }) {
+export function PowerSection({ deckId, versionId, cards, images, inDeck, onCard, given, shared = false }: { deckId: string; versionId: string | null; cards: DeckEntry[]; images: Images; inDeck: Set<string>; onCard: OnCard; given?: DeckAnalysis | null; shared?: boolean }) {
   const unsaved = given !== undefined;
   const q = useDeckAnalysis(deckId, unsaved ? null : versionId);
   const a = unsaved ? given : (q.data?.current ?? null);
@@ -113,7 +113,7 @@ export function PowerSection({ deckId, versionId, cards, images, inDeck, onCard,
       <div className="stats-head">
         <span className="stats-title">
           <h2 id="stats-power-h" className="stats-h big">Power level</h2>
-          {a && <HelpPopover label="how power is measured"><PowerHelp analysis={a} unsaved={unsaved} /></HelpPopover>}
+          {a && <HelpPopover label="how power is measured"><PowerHelp analysis={a} unsaved={unsaved && !shared} /></HelpPopover>}
         </span>
         {a && (
           <span className="stats-compare">
@@ -148,7 +148,7 @@ export function PowerSection({ deckId, versionId, cards, images, inDeck, onCard,
       {shownRef === "deck" && <ErrorText error={decks.error ?? otherAnalysis.error} retry={() => (decks.error ? decks.refetch() : otherAnalysis.refetch())} small />}
       {shownRef === "deck" && otherDeck && otherAnalysis.isPending && <Loading small>Working out {otherDeck.name}…</Loading>}
       {shownRef === "deck" && otherDeck && otherAnalysis.isSuccess && !otherAnalysis.data.current && <p className="dim">{otherDeck.name} has no power level yet.</p>}
-      {(unsaved ? !a : versionId == null) && <p className="dim">Add cards to see the deck's power level.</p>}
+      {(unsaved ? !a : versionId == null) && <p className="dim">{shared ? "This list has no power level yet." : "Add cards to see the deck's power level."}</p>}
       {q.isPending && versionId != null && <Loading>Working it out…</Loading>}
       {a && selected && (
         <>
@@ -460,9 +460,13 @@ export function ThemesSection({ analysis: a, images, inDeck, onCard }: { analysi
 
 function CombosSection({ deckId, versionId, images, inDeck, onCard }: { deckId: string; versionId: string | null; images: Images; inDeck: Set<string>; onCard: OnCard }) {
   const check = useDeckCheck(deckId, versionId);
-  const c = check.data;
-  const r = c?.result ?? null;
-  if (!c) return null;
+  if (!check.data) return null;
+  return <CombosPanel enabled={check.data.enabled} result={check.data.result ?? null} images={images} inDeck={inDeck} onCard={onCard} error={check.error} />;
+}
+
+/** The combos Commander Spellbook found, from what it is given: a deck's own check, or a shared
+ *  deck's stored one. */
+export function CombosPanel({ enabled = true, result: r, images, inDeck, onCard, error }: { enabled?: boolean; result: DeckCheckResult | null; images: Images; inDeck: Set<string>; onCard: OnCard; error?: unknown }) {
   const twoCard = r?.combos.filter((x) => x.definitely_two_card) ?? [];
   const arguably = r?.combos.filter((x) => !x.definitely_two_card && x.arguably_two_card) ?? [];
   const longer = r?.combos.filter((x) => !x.definitely_two_card && !x.arguably_two_card) ?? [];
@@ -473,7 +477,7 @@ function CombosSection({ deckId, versionId, images, inDeck, onCard }: { deckId: 
         <h2 id="stats-combos-h" className="stats-h">Combos</h2>
         {r && <span className="dim small"><a href={SPELLBOOK} target="_blank" rel="noreferrer">Commander Spellbook</a>, {fmtDate(r.checked_at)}</span>}
       </div>
-      {!c.enabled ? (
+      {!enabled ? (
         <p className="dim">Combo checks are off on this server.</p>
       ) : !r ? (
         <p className="dim">Not checked yet.</p>
@@ -512,7 +516,7 @@ function CombosSection({ deckId, versionId, images, inDeck, onCard }: { deckId: 
           </div>
         ))
       )}
-      <ErrorText error={check.error} />
+      <ErrorText error={error} />
     </section>
   );
 }

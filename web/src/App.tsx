@@ -58,6 +58,9 @@ const guestTable = area(() => import("./table/GuestTable"));
 const gameDetail = area(() => import("./table/GameDetail"));
 const gameHistory = area(() => import("./table/GameHistory"));
 const browse = area(() => import("./browse/Browse"));
+const people = area(() => import("./browse/People"));
+const sharedDeck = area(() => import("./shared/SharedDeck"));
+const sharedProfile = area(() => import("./shared/SharedProfile"));
 const print = area(() => import("./print/pages"));
 const tabletop = area(() => import("./tabletop/pages"));
 
@@ -101,6 +104,9 @@ const ScanPhotosPage = admin.page("ScanPhotosPage");
 const ModerationPage = admin.page("ModerationPage");
 const DesignPage = admin.page("DesignPage");
 const BrowsePage = browse.page("BrowsePage");
+const PublicPeoplePage = people.page("PeoplePage");
+const SharedDeck = sharedDeck.page("SharedDeck");
+const SharedProfile = sharedProfile.page("SharedProfile");
 const DecksPage = decks.page("DecksPage");
 const DeckPage = decks.page("DeckPage");
 const ImportPage = decks.page("ImportPage");
@@ -367,6 +373,11 @@ export function App() {
         <Route path="new" element={<Framed><WhatsNewPage /></Framed>} />
         {/* Browse: the decks people made public. Open to everyone; "browse" outranks "decks/:id". */}
         <Route path="decks/browse" element={<Paged page={BrowsePage} title="Browse decks" kind="tiles" />} />
+        <Route path="decks/browse/people" element={<Paged page={PublicPeoplePage} title="Browse people" kind="tiles" />} />
+        {/* A shared deck and a profile, open to everyone. The server answers these addresses too:
+            with this app, named and previewed for the deck or the person (sharing/pages.rs). */}
+        <Route path="d/:token" element={<Paged page={SharedDeck} kind="detail" />} />
+        <Route path="u/:handle" element={<Paged page={SharedProfile} kind="tiles" />} />
         {/* Open to everyone: signed out, it offers a game against the computer as a guest. */}
         <Route path="play" element={signedIn ? <Paged page={PlayHome} title="Play online" /> : <Paged page={GuestPlayHome} title="Play online" />} />
         {/* Open to everyone: check a pasted list; it stays in the browser until it's saved (check/). */}

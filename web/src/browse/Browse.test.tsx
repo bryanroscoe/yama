@@ -43,11 +43,10 @@ describe("Browse", () => {
       pages: 1,
       total: 2,
     });
-    // The shared page is the server's, so the tile is a document link.
-    expect(html).toContain('<a href="/d/abc123" class="deck-tile">');
+    expect(html).toContain('class="deck-tile" href="/d/abc123"');
     expect(html).toContain("Counters matter");
     expect(html).toContain("Atraxa, Praetors&#x27; Voice");
-    expect(html).toContain("By @ann");
+    expect(html).toContain('href="/u/ann"');
     expect(html).toContain("100 cards");
     expect(html).toContain("Started from Goblin Precon");
     expect(html).toContain('href="/decks/import?shared=def456"');
@@ -62,7 +61,7 @@ describe("Browse", () => {
   it("is open to someone signed out", () => {
     const out = page({ decks: [deck({})], page: 0, pages: 1, total: 1 });
     expect(out).toContain("Browse decks");
-    expect(out).toContain('<a href="/d/abc123" class="deck-tile">');
+    expect(out).toContain('class="deck-tile" href="/d/abc123"');
   });
 
   it("reads the filters from the address and offers pages when there are more", () => {

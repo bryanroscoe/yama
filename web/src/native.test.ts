@@ -8,10 +8,10 @@ describe("the Android app", () => {
   });
 
   it("opens the server's own pages on the server, and keeps the app's pages in the app", () => {
-    for (const path of ["/precons", "/precons/methodology", "/commanders", "/about/", "/privacy/", "/tos/", "/delete-account/", "/docs/mcp/", "/u/pat", "/d/abc", "/r/abc", "/sitemap.xml"]) {
+    for (const path of ["/precons", "/precons/methodology", "/commanders", "/about/", "/privacy/", "/tos/", "/delete-account/", "/docs/mcp/", "/r/abc", "/sitemap.xml", "/u/pat/collection", "/u/pat/wants", "/u/pat/report", "/d/abc/report", "/d/abc/export.csv"]) {
       expect(isServerPage(path), path).toBe(true);
     }
-    for (const path of ["/", "/decks", "/decks/plan", "/lab", "/lab/runs", "/group", "/play", "/collection", "/cards", "/table/play", "/users", "/docs-ish"]) {
+    for (const path of ["/", "/decks", "/decks/plan", "/lab", "/lab/runs", "/group", "/play", "/collection", "/cards", "/table/play", "/users", "/docs-ish", "/u/pat", "/u/pat/", "/d/abc", "/d/abc/", "/decks/browse/people"]) {
       expect(isServerPage(path), path).toBe(false);
     }
   });
@@ -20,7 +20,9 @@ describe("the Android app", () => {
     const sw = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
     const names = sw.match(/\^\\\/\(([a-z|-]+)\)/)?.[1]?.split("|") ?? [];
     expect(names.length).toBeGreaterThan(5);
-    for (const name of names) expect(isServerPage(`/${name}/x`), name).toBe(true);
+    // A shared deck and a profile are the app's pages, asked of the server for their head; what is
+    // under them is the server's.
+    for (const name of names) expect(isServerPage(["d", "u"].includes(name) ? `/${name}/x/y` : `/${name}/x`), name).toBe(true);
   });
 
   it("turns Google sign-in failures into one plain sentence", () => {

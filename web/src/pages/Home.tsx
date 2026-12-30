@@ -15,6 +15,7 @@ import { RecentGameRows } from "../table/RecentGameRows";
 import { isOpening, opened, resumesOnOpen } from "../table/resume";
 import { SharedTables } from "../table/SharedTables";
 import { usePendingDeletes, useTable } from "../table/store";
+import { NewDecks } from "../shared/NewDecks";
 import { StartHereList, stepOpen, useStartHere } from "./StartHere";
 import "./homePage.css";
 
@@ -110,6 +111,7 @@ function SignedOutHome() {
           })}
         </div>
       </section>
+      <NewDecks />
     </main>
   );
 }
@@ -128,6 +130,7 @@ function SignedInHome({ userId }: { userId: string }) {
   const recent = decks.data?.filter((d) => !d.parent_id).sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, RECENT_DECKS);
   const latest = games.data?.filter((g) => !deleting.includes(g.id)).slice(0, LATEST_GAMES);
   const pictured = recent?.filter((d) => d.commander_image) ?? [];
+  const own = new Set(decks.data?.flatMap((d) => (d.share_token ? [d.share_token] : [])));
   const start = useStartHere({ userId, decks, games });
   // Nothing here yet: one sentence on what Yama is for, gone with the first deck or game.
   const brandNew = decks.data?.length === 0 && games.data?.length === 0;
@@ -201,6 +204,7 @@ function SignedInHome({ userId }: { userId: string }) {
           <Link to="/group">Playgroup stats</Link>
         </p>
       </section>
+      <NewDecks own={own} />
     </main>
   );
 }
