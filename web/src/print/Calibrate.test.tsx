@@ -218,6 +218,8 @@ describe("calibrating without a project", () => {
       expect(addPaper().textContent).toContain("Its backs start unmeasured");
       await pickIn("Back alignment", "paperm01");
       expect(addPaper().textContent).not.toContain("start unmeasured, since");
+      // Said under the list too, where a phone cuts the option short.
+      expect(addPaper().textContent).toContain("Starts at turn 0°, right 0, down 0.5 mm, the same as Matte 250g.");
       await press("Add paper");
       const id = gear.papers.at(-1)!.id;
       expect(writes.map((w) => w.path.split("/")[3])).toEqual(["gear", "numbers", "profiles"]);

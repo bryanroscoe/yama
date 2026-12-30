@@ -19,7 +19,7 @@ export const NEWS: NewsEntry[] = [
     date: "2026-12-30",
     title: "Copy another paper's back alignment",
     items: [
-      "On Calibrate, Add a paper can start with the back alignment of a paper you've already measured. Pick one that's similar, then print a calibration sheet to check it.",
+      "On Calibrate, Add a paper can start with another paper's back alignment. Pick one that's similar, then print a calibration sheet to check it.",
       "If the paper already has its own, the form says what it is.",
     ],
     link: { to: "/print/calibrate", label: "Open Calibrate" },

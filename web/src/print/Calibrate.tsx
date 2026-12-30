@@ -335,7 +335,7 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
                 </select>
               </Field>
             )}
-            {backs?.copy && !backs.there && <p className="small dim">A starting point for a similar paper. Print a calibration sheet on this one to check it.</p>}
+            {backs?.copy && !backs.there && <p className="small">Starts at {numberWords("backs", backs.copy.value)}, the same as {backs.copy.name}. Print a calibration sheet on this paper to check it.</p>}
           </>
         )}
         <p className="small dim">
