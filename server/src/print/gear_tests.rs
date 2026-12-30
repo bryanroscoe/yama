@@ -293,6 +293,18 @@ async fn a_new_paper_gets_the_cutters_offset_and_never_another_papers_backs() {
     assert_eq!(api.send(Method::PUT, "gear/paper-again", json!({"kind": "paper", "name": "Matte"})).await.0, StatusCode::CONFLICT);
 }
 
+#[tokio::test]
+async fn copied_numbers_go_only_where_none_are_set() {
+    let (api, _, _) = api("copy@example.com").await;
+    bench(&api).await;
+    api.put("gear/paper-crown", json!({"kind": "paper", "name": "Crown"})).await;
+    let copy = |y: f64| json!({"what": "backs", "printer_id": "printer-1", "paper_id": "paper-crown", "key": "hand-same/landscape", "value": back(0.0, 0.0, y), "if_unset": true});
+    let backs = |gear: &Value| gear["setups"].as_array().unwrap().iter().find(|s| s["paper_id"] == "paper-crown").unwrap()["backs"]["hand-same/landscape"].clone();
+    assert_eq!(backs(&api.put("numbers", copy(0.5)).await), back(0.0, 0.0, 0.5));
+    // Measured since, or copied twice: what's there stays, and the answer says it.
+    assert_eq!(backs(&api.put("numbers", copy(0.9)).await), back(0.0, 0.0, 0.5));
+}
+
 fn nums(p: &Value, keys: &[&str]) -> Vec<f64> {
     keys.iter().map(|k| p["settings"][*k].as_f64().unwrap_or(0.0)).collect()
 }

@@ -5281,7 +5281,9 @@ follow the paper).
   profile out the same way, `print/paper_size.rs`, and refuses a layout that doesn't carry over plainly.)
 - **Not set is not 0.** A number nobody measured has no row. A profile on a new paper gets the
   cutter's offset at once, and its backs say `unset` ("not calibrated for this paper yet"). Another
-  paper's numbers are never filled in; when an app that knows no gear copies them along with a
+  paper's numbers are never filled in unasked (30 Dec 2026: Add a paper on Calibrate can copy a similar
+  paper's backs when the owner picks it, never over the paper's own, and the profile's notes say they
+  weren't measured on it); when an app that knows no gear copies them along with a
   profile, they are kept and asked about.
 - **A profile's own number.** `print_profiles.own` marks a group a profile keeps for itself: `ask`
   until the owner says which is right, `keep` once they chose to. Questions are asked, never settled

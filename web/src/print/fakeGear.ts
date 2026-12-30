@@ -48,7 +48,14 @@ export function answerGear(gear: Gear, path: string, init?: { method?: string; j
     });
     return { ...gear };
   }
-  return area === "numbers" ? { ...gear } : undefined;
+  if (area !== "numbers") return undefined;
+  if (json.what === "backs") {
+    const { printer_id, paper_id, key, value } = json as { printer_id: string; paper_id: string; key: string; value: object };
+    const old = gear.setups.find((s) => s.printer_id === printer_id && s.paper_id === paper_id) ?? { printer_id, paper_id, backs: {}, colour: null, calibration_log: [], presets: [] };
+    if (json.if_unset && old.backs[key]) return { ...gear };
+    gear.setups = [...gear.setups.filter((s) => s !== old), { ...old, backs: { ...old.backs, [key]: { ...old.backs[key], ...value } } }];
+  }
+  return { ...gear };
 }
 
 /** A profile's `printer` and `paper` are its gear's names. */
