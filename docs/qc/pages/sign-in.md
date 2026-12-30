@@ -9,7 +9,7 @@ files:
   - web/src/pages/Landing.tsx
   - web/src/pages/landing.css
   - web/src/oauth/
-looked: never
+looked: 2026-12-30 58ef02cd8f63 the consent page only, laptop and phone, local with an empty database
 worked: never
 ---
 
