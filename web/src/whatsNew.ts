@@ -15,6 +15,16 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-30-copy-backs",
+    date: "2026-12-30",
+    title: "Copy another paper's back alignment",
+    items: [
+      "On Calibrate, Add a paper can start with the back alignment of a paper you've already measured. Pick one that's similar, then print a calibration sheet to check it.",
+      "If the paper already has its own, the form says what it is.",
+    ],
+    link: { to: "/print/calibrate", label: "Open Calibrate" },
+  },
+  {
     id: "2026-12-30-chat-apps",
     date: "2026-12-30",
     title: "Use Yama from Gemini, and a shorter list for chat apps",

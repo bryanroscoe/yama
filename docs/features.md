@@ -658,7 +658,9 @@ included. Marking changes no setting.
   cutting mat. The same readers stay in a project's Layout. Each paper has its own: `Add a paper`
   makes a profile for one of your papers that has none with this printer, or a new one with its size
   (the open profile's to start), with the cutter's offset and backs that say "Not calibrated for this
-  paper yet". Since 29 Dec 2026 it is laid out for the paper's own size (`paperSize.ts`): the form
+  paper yet". Since 30 Dec 2026 the form can copy the back alignment of another paper on that printer,
+  turned the same way, and the profile's notes say where it came from; a paper with its own already
+  keeps it, and the form shows it. Since 29 Dec 2026 it is laid out for the paper's own size (`paperSize.ts`): the form
   says the layout before you add it. The same size keeps the open profile's layout. On another, a
   Silhouette Card Maker layout becomes its standard one for that paper (A4: 8 Magic cards, 4 × 2
   landscape), keeping the card, mat, turn, bleed and quality, with borderless off, and 3 marks where
@@ -676,7 +678,7 @@ included. Marking changes no setting.
   the measured numbers are theirs: Cut offset is the cutter's, for each mat; back alignment and colour
   are the printer and paper's, the alignment for each way of turning the sheet; the cutting machine's
   settings are the paper and cutter's. Correct one and every profile with it has it. A new paper
-  starts with the cutter's offset and no back alignment, never another paper's. Where profiles made
+  starts with the cutter's offset and no back alignment: another paper's only if you choose to copy it. Where profiles made
   before this had different numbers for one cutter or paper, each keeps its own until you say which
   is right. A sheet logged on two profiles counts once, one printed from the wrong paper's profile
   counts for its own paper, and cut tests from before you calibrated the cutter in Silhouette Studio

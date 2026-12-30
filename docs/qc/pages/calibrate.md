@@ -27,7 +27,8 @@ Line the backs up with the fronts, and the cuts with the print, for one print pr
 - Type a number by hand: nothing is saved until Save, and the page says so.
 - Add a paper: it offers your papers that have no profile with this printer, and a new one. The form says the layout first. One saved as another size is laid out for that size (Letter to A4: 8 cards, 4 × 2 landscape, 3 marks), a new one keeps the size chosen, one with no size saved says it copies the layout, and a size with no layout can't be added.
 - The paper's saved size isn't the profile's page: the page says so above the steps and changes nothing. With no size saved, or the same size, it says nothing.
-- The added paper opens with the cutter's offset, backs that say Not calibrated for this paper yet, and no sheets in its calibration log. The cut log is the cutter's, so its sheets are there.
+- Add a paper, Back alignment: it offers your papers measured on this printer and turned the same way. Copy one: the new paper opens with those numbers, its notes say where they came from, and it still says no sheet is logged. A paper with its own already shows them and offers no copy.
+- Added without copying, the paper opens with the cutter's offset, backs that say Not calibrated for this paper yet, and no sheets in its calibration log. The cut log is the cutter's, so its sheets are there.
 - Change the Cut offset on one paper: another paper with the same cutter and mat has it too. Change the backs: the other paper's stay.
 - Choose the other mat: its own offset shows, or Not tested on this mat yet.
 - Read a sheet with another of your papers named on it: that paper gets the numbers, and this one's stay.

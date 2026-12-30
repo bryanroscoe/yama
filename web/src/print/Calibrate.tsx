@@ -18,8 +18,11 @@ import {
   layoutForPaper,
   layoutOnly,
   layoutWords,
+  numberKey,
   numbersOf,
+  numberWords,
   paperSize,
+  sameNumbers,
   sheetSize,
   sheetTrims,
   sizeWords,
@@ -35,7 +38,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { HelpPopover } from "../components/HelpPopover";
 import { ActionBar, Button, ButtonLink, EmptyState, ErrorText, Field, Loading, PageHeader, Segmented, StatusPill } from "../components/ui";
-import { type At, gearKey, getGear, listProfiles, patchProfile, profilesKey, putGear, putProfile, type Gear, type Paper, type Profile } from "./api";
+import { type At, gearKey, getGear, listProfiles, patchProfile, profilesKey, putGear, putNumbers, putProfile, type Gear, type Paper, type Profile } from "./api";
 import { CalibrationSheet } from "./CalibrationReader";
 import { profileWords } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
@@ -116,12 +119,13 @@ const paperName = (p: Profile) => {
   return `${p.name}${unsaid.length ? `: ${unsaid.join(", ")}` : ""}${unset.length ? ` (no ${unset.join(" or ")} set)` : ""}`;
 };
 
-/** A paper being added: one there already, by id, or a new one by name. `size` is what was chosen for one with none saved, null until then. */
+/** A paper being added: one there already, by id, or a new one by name. `size` is what was chosen for one with none saved, null until then. `copy` is the paper to copy the backs from, "" for none. */
 interface Adding {
   id: string;
   pick: string;
   name: string;
   size: SizeDraft | null;
+  copy: string;
 }
 const NEW = "new";
 
@@ -140,6 +144,17 @@ function planPaper(a: Adding, profile: Profile, papers: Paper[], offered: boolea
   const said: SheetSize | null = saved ?? (ok && size.page ? sheetSize(size.page, Number(size.w), Number(size.h)) : null);
   const layout = layoutForPaper(from, said);
   return { typed, name: found?.name ?? name, found, saved, size, ok, said, layout, words: layoutWords(layout.settings) };
+}
+
+/** What a paper has for its backs on this profile's printer, turned as this layout is, and the other papers it could copy them from. */
+function planBacks(gear: Pick<Gear, "papers" | "setups">, printer: string, layout: PrintSettings, paper: string | undefined, copy: string) {
+  const key = numberKey("backs", layout);
+  const of = (id: string) => {
+    const all = gear.setups.find((x) => x.printer_id === printer && x.paper_id === id)?.backs ?? {};
+    return Object.hasOwn(all, key) ? all[key] : undefined;
+  };
+  const from = printer ? gear.papers.flatMap((p) => (p.id !== paper && of(p.id) ? [{ id: p.id, name: p.name, value: numbersOf("backs", of(p.id)!) }] : [])) : [];
+  return { key, there: printer && paper ? of(paper) : undefined, from, copy: from.find((p) => p.id === copy) };
 }
 
 /**
@@ -204,6 +219,7 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
     const offers = papers.filter((x) => !profiles.some((p) => here(p) && p.paper_id === x.id));
     const plan = planPaper(adding, profile, papers, offers.length > 0);
     const { typed, found, saved, layout } = plan;
+    const backs = gear.data && planBacks(gear.data, profile.printer_id ?? "", layout.settings, found?.id, adding.copy);
     const same = found && profiles.find((p) => here(p) && p.paper_id === found.id);
     const change = (next: Partial<Adding>) => setAdding({ ...adding, ...next });
     const add = async () => {
@@ -227,11 +243,18 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
         id = own;
         all = await putGear(id, { kind: "paper", name: latest.name, ...sizeSent(latest.size) });
       } else if (!latest.saved && latest.said) all = await putGear(id, sizeSent(latest.size));
+      // Copied only when asked, and never over what this paper has. Before the profile, so it opens with them.
+      const to = planBacks(all, base.printer_id ?? "", latest.layout.settings, id, adding.copy);
+      const asked = adding.copy && adding.copy === backs?.copy?.id;
+      if (asked && !to.there && !to.copy) throw new Error("The paper to copy the backs from was just changed somewhere else. Choose again, then press Add paper.");
+      if (asked && to.copy && !to.there) all = await putNumbers({ what: "backs", printer_id: base.printer_id ?? "", paper_id: id, cutter_id: "", key: to.key, value: to.copy.value });
+      const copied = asked && to.copy && (!to.there || sameNumbers("backs", to.there, to.copy.value));
+      const notes = copied ? `Backs copied from ${to.copy!.name}, not measured on this paper.` : "";
       qc.setQueryData(gearKey, all);
       const name = [base.printer.trim(), latest.name].filter(Boolean).join(", ");
       const { printer, cutter } = picksOf(base);
       // What was measured on the other paper stays with it.
-      return putProfile(own, { name: [...name].slice(0, 80).join(""), printer_id: printer.id, paper_id: id, cutter_id: cutter.id, notes: "", default: false, settings: layoutOnly(latest.layout.settings) });
+      return putProfile(own, { name: [...name].slice(0, 80).join(""), printer_id: printer.id, paper_id: id, cutter_id: cutter.id, notes, default: false, settings: layoutOnly(latest.layout.settings) });
     };
     const ready = !!plan.name && plan.ok && !layout.problem;
     return (
@@ -295,12 +318,30 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
                 )}
               </div>
             )}
+            {(typed || found) && backs?.there && (
+              <p className="small">
+                <b>Backs:</b> {numberWords("backs", backs.there)}, already saved for this paper on this printer.
+              </p>
+            )}
+            {(typed || found) && backs && !backs.there && backs.from.length > 0 && (
+              <Field label="Back alignment">
+                <select value={backs.copy?.id ?? ""} disabled={save.isPending} onChange={(e) => change({ copy: e.target.value })}>
+                  <option value="">Start unmeasured</option>
+                  {backs.from.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      Copy {p.name}: {numberWords("backs", p.value)}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            {backs?.copy && !backs.there && <p className="small dim">A starting point for a similar paper. Print a calibration sheet on this one to check it.</p>}
           </>
         )}
         <p className="small dim">
           Same printer{profile.cutter ? " and cutter" : ""} as "{profile.name}".{" "}
-          {profile.cutter_id ? "The cutter's offset comes with it; " : ""}
-          {profile.cutter_id ? "its backs" : "Its backs"} and colour start unmeasured, since every paper lands differently.
+          {profile.cutter_id ? "The cutter's offset comes with it. " : ""}
+          {!backs?.there && !backs?.copy && "Its backs start unmeasured, since every paper lands differently."}
         </p>
         <ActionBar>
           <Button type="submit" size="small" variant="primary" disabled={!ready || saving}>
@@ -332,7 +373,7 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
           size="small"
           onClick={() => {
             back.current = addButton;
-            setAdding({ id: newProfileId(), pick: "", name: "", size: null });
+            setAdding({ id: newProfileId(), pick: "", name: "", size: null, copy: "" });
           }}
         >
           Add a paper
