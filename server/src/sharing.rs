@@ -131,8 +131,8 @@ pub(crate) async fn list_publicly(pool: &SqlitePool, user: &str) -> AppResult<()
 
 /// What an account's new decks start as, whether its public decks are listed publicly
 /// ([`LISTED`]'s `public_listed_at`), and whether it has a handle (and so a profile).
-pub(crate) async fn new_deck_visibility(pool: &SqlitePool, user: &str) -> AppResult<(String, bool, bool)> {
-    Ok(sqlx::query_as("SELECT new_deck_visibility, public_listed_at IS NOT NULL, handle IS NOT NULL FROM users WHERE id = ?").bind(user).fetch_one(pool).await?)
+pub(crate) async fn new_deck_visibility(db: impl sqlx::SqliteExecutor<'_>, user: &str) -> AppResult<(String, bool, bool)> {
+    Ok(sqlx::query_as("SELECT new_deck_visibility, public_listed_at IS NOT NULL, handle IS NOT NULL FROM users WHERE id = ?").bind(user).fetch_one(db).await?)
 }
 
 /// The less visible of two visibilities (private, then link, then public).
@@ -337,26 +337,15 @@ pub(crate) async fn set_deck(conn: &mut sqlx::SqliteConnection, id: &str, v: &st
 
 /// Every live deck of `owner` to one visibility, each with a share token of its own.
 async fn set_live_decks(conn: &mut sqlx::SqliteConnection, owner: &str, v: &str) -> AppResult<()> {
-    // A deck an admin took down stays private (`moderation.rs`).
-    sqlx::query("UPDATE decks SET visibility = ?, share_token = COALESCE(share_token, ?), updated_at = ? WHERE owner_id = ? AND archived = 0 AND taken_down_at IS NULL
+    // A deck an admin took down stays private (`moderation.rs`). The token is worked out for each
+    // row, as the migration that added tokens did: 24 hex digits, like `new_token`.
+    sqlx::query("UPDATE decks SET visibility = ?, share_token = COALESCE(share_token, lower(hex(randomblob(12)))), updated_at = ? WHERE owner_id = ? AND archived = 0 AND taken_down_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM decks m WHERE m.id = decks.parent_id AND m.taken_down_at IS NOT NULL)")
         .bind(v)
-        .bind(new_token())
         .bind(now())
         .bind(owner)
         .execute(&mut *conn)
         .await?;
-    // COALESCE used one token for every deck that had none (only decks made before tokens):
-    // give each its own.
-    let dupes: Vec<String> = sqlx::query_scalar(
-        "SELECT id FROM decks WHERE owner_id = ? AND share_token IN (SELECT share_token FROM decks GROUP BY share_token HAVING COUNT(*) > 1)",
-    )
-    .bind(owner)
-    .fetch_all(&mut *conn)
-    .await?;
-    for id in dupes {
-        sqlx::query("UPDATE decks SET share_token = ? WHERE id = ?").bind(new_token()).bind(&id).execute(&mut *conn).await?;
-    }
     Ok(())
 }
 

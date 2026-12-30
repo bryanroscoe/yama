@@ -2241,13 +2241,13 @@ fn folder_name(folder: Option<String>) -> AppResult<Option<String>> {
 /// The one live (not archived) deck of `owner`'s called `name`, ignoring case: (id, name as
 /// saved). For the command line, where people type deck names. More than one is refused with
 /// their names, so the wrong deck is never picked.
-pub async fn find_by_name(pool: &SqlitePool, owner: &str, name: &str) -> AppResult<Option<(String, String)>> {
+pub async fn find_by_name(db: impl sqlx::SqliteExecutor<'_>, owner: &str, name: &str) -> AppResult<Option<(String, String)>> {
     let hits: Vec<(String, String, String)> = sqlx::query_as(
         "SELECT id, name, created_at FROM decks WHERE owner_id = ? AND archived = 0 AND lower(trim(name)) = lower(trim(?)) ORDER BY created_at",
     )
     .bind(owner)
     .bind(name)
-    .fetch_all(pool)
+    .fetch_all(db)
     .await?;
     match &hits[..] {
         [] => Ok(None),

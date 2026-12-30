@@ -92,7 +92,7 @@ first the list names; the command says which lines' it leaves out. It writes not
 
 `deck share` changes who can see one live deck, or all of them, by the web's own rules, and prints
 each deck's visibility before and after with its link. Archived decks stay as they are. A deck a
-moderator took down stays private: `--all` says so and `--deck` is refused. What the account's new
+moderator took down stays private: `--all` says so, and `--deck` won't make it link or public. What the account's new
 decks start as, and whether its public decks may be listed in Browse, are the owner's to choose and
 don't change. `user profile` sets an account's handle and the name it goes by, checked as Sharing and
 account settings check them; when one is refused, neither changes. Both refuse an unknown or

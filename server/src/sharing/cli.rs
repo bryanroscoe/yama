@@ -10,9 +10,9 @@ use std::fmt::Write;
 
 /// The account for `email`, which must have signed in once. A turned-off account is refused, as
 /// it is everywhere on the web, and shares nothing while it is.
-async fn account(pool: &SqlitePool, email: &str) -> anyhow::Result<String> {
-    let id = crate::decks::cli::owner_id(pool, email).await?;
-    let off: bool = sqlx::query_scalar("SELECT disabled_at IS NOT NULL FROM users WHERE id = ?").bind(&id).fetch_one(pool).await?;
+async fn account(conn: &mut SqliteConnection, email: &str) -> anyhow::Result<String> {
+    let id = crate::decks::cli::owner_id(&mut *conn, email).await?;
+    let off: bool = sqlx::query_scalar("SELECT disabled_at IS NOT NULL FROM users WHERE id = ?").bind(&id).fetch_one(&mut *conn).await?;
     if off {
         bail!("{email} is turned off");
     }
@@ -83,20 +83,18 @@ async fn live_decks(conn: &mut SqliteConnection, owner: &str) -> sqlx::Result<Ve
 pub async fn share(pool: &SqlitePool, public_url: Option<&str>, asked: &Share) -> anyhow::Result<String> {
     let Share { owner_email, deck, visibility, dry_run } = asked;
     let v = super::visibility(visibility)?;
-    let owner = account(pool, owner_email).await?;
+    // Immediate, and everything is read inside it: a deck renamed or an account turned off
+    // meanwhile can't get the wrong deck shared.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let owner = account(&mut tx, owner_email).await?;
     let only = match deck {
-        Some(name) => Some(deck_id(pool, &owner, name).await?.0),
+        Some(name) => Some(deck_id(&mut *tx, &owner, name).await?.0),
         None => None,
     };
-    let (_, listed, handle) = super::new_deck_visibility(pool, &owner).await?;
-
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let (_, listed, handle) = super::new_deck_visibility(&mut *tx, &owner).await?;
     let mut before = live_decks(&mut tx, &owner).await?;
     if let Some(id) = &only {
         before.retain(|d| d.id == *id);
-        if before.is_empty() {
-            bail!("the deck was archived just now");
-        }
         super::set_deck(&mut tx, id, v).await?;
     } else {
         super::set_live_decks(&mut tx, &owner, v).await?;
@@ -167,14 +165,14 @@ impl Profile {
 
 /// `user profile EMAIL [--handle HANDLE] [--name NAME] [--dry-run]`: the account's handle, by the
 /// rules of Sharing settings (`set_handle`), and the name it goes by, by those of account settings
-/// (`auth::chosen_name`). Both change or neither does. With `dry_run` it does it and rolls back.
+/// (`auth::chosen_name`). Both change or neither does. A blank handle is refused, not taken as
+/// "remove it" as the web's cleared field is: here it is more likely an empty shell variable. With `dry_run` it does it and rolls back.
 pub async fn profile(pool: &SqlitePool, public_url: Option<&str>, asked: &Profile) -> anyhow::Result<String> {
     let Profile { email, handle, name, dry_run } = asked;
     let name = name.as_deref().map(crate::auth::chosen_name).transpose()?;
-    let user = account(pool, email).await?;
-
     let read = "SELECT handle, display_name FROM users WHERE id = ?";
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let user = account(&mut tx, email).await?;
     let before: (Option<String>, String) = sqlx::query_as(read).bind(&user).fetch_one(&mut *tx).await?;
     if let Some(handle) = handle {
         super::set_handle(&mut tx, &user, Some(handle)).await?;
@@ -277,6 +275,7 @@ mod tests {
         let (them, _) = user(&pool, "them@example.com").await;
         let (rohan, _) = deck(&pool, &you, "Rohan").await;
         let (angels, _) = deck(&pool, &you, "angels").await;
+        let (zombies, _) = deck(&pool, &you, "Zombies").await;
         let (gone, _) = deck(&pool, &you, "Gone").await;
         let (down, _) = deck(&pool, &you, "Down").await;
         let (child, _) = deck(&pool, &you, "Down (stock)").await;
@@ -285,6 +284,7 @@ mod tests {
             ("UPDATE decks SET visibility = 'link' WHERE id = ?", &angels),
             // Made before decks had tokens.
             ("UPDATE decks SET share_token = NULL WHERE id = ?", &rohan),
+            ("UPDATE decks SET share_token = NULL WHERE id = ?", &zombies),
             ("UPDATE decks SET archived = 1 WHERE id = ?", &gone),
             ("UPDATE decks SET taken_down_at = 'then' WHERE id = ?", &down),
         ] {
@@ -295,10 +295,11 @@ mod tests {
         let kept = || async {
             sqlx::query_scalar::<_, String>(
                 "SELECT (SELECT json_group_array(json_array(id, handle, display_name, new_deck_visibility, public_listed_at)) FROM (SELECT * FROM users ORDER BY id))
-                     || (SELECT json_group_array(json_array(id, visibility, share_token, updated_at)) FROM (SELECT * FROM decks WHERE id NOT IN (?, ?) ORDER BY id))",
+                     || (SELECT json_group_array(json_array(id, visibility, share_token, updated_at)) FROM (SELECT * FROM decks WHERE id NOT IN (?, ?, ?) ORDER BY id))",
             )
             .bind(&rohan)
             .bind(&angels)
+            .bind(&zombies)
             .fetch_one(&pool)
             .await
             .unwrap()
@@ -317,16 +318,18 @@ mod tests {
         let told = "What the owner is told: Public. Anyone with its link can see it; once you pick a handle it is listed on your profile.\n";
         assert_eq!(
             dry,
-            format!("would make 2 of You@example.com's decks public\n  angels: link only to public, https://yama.test/d/{token}\n{left}  Rohan: private to public, with a new link\n{told}dry run: nothing was written")
+            format!("would make 3 of You@example.com's decks public\n  angels: link only to public, https://yama.test/d/{token}\n{left}  Rohan: private to public, with a new link\n  Zombies: private to public, with a new link\n{told}dry run: nothing was written")
         );
 
         let done = share_with(&pool, None, "public", false).await.unwrap();
         let (seen, new) = row(&pool, &rohan).await;
         let new = new.unwrap();
+        let newer = row(&pool, &zombies).await.1.unwrap();
+        assert!(new != newer && super::super::valid_token(&new) && new.len() == 24, "{new} {newer}");
         assert_eq!((seen.as_str(), row(&pool, &angels).await), ("public", ("public".into(), Some(token.clone()))));
         assert_eq!(
             done,
-            format!("made 2 of You@example.com's decks public\n  angels: link only to public, https://yama.test/d/{token}\n{left}  Rohan: private to public, https://yama.test/d/{new}\n{told}done")
+            format!("made 3 of You@example.com's decks public\n  angels: link only to public, https://yama.test/d/{token}\n{left}  Rohan: private to public, https://yama.test/d/{new}\n  Zombies: private to public, https://yama.test/d/{newer}\n{told}done")
         );
         assert_eq!(kept().await, kept_before);
 

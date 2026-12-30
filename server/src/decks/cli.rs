@@ -10,14 +10,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
 /// The account for `email`, which must have signed in once.
-pub async fn owner_id(pool: &SqlitePool, email: &str) -> anyhow::Result<String> {
-    let id: Option<String> = sqlx::query_scalar("SELECT id FROM users WHERE email = lower(trim(?))").bind(email).fetch_optional(pool).await?;
+pub async fn owner_id(db: impl sqlx::SqliteExecutor<'_>, email: &str) -> anyhow::Result<String> {
+    let id: Option<String> = sqlx::query_scalar("SELECT id FROM users WHERE email = lower(trim(?))").bind(email).fetch_optional(db).await?;
     id.with_context(|| format!("no user {email}; sign in once first"))
 }
 
 /// The live deck called `name` (any case), or a message saying why there isn't exactly one.
-pub async fn deck_id(pool: &SqlitePool, owner: &str, name: &str) -> anyhow::Result<(String, String)> {
-    match find_by_name(pool, owner, name).await.map_err(|e| anyhow::anyhow!("{e}"))? {
+pub async fn deck_id(db: impl sqlx::SqliteExecutor<'_>, owner: &str, name: &str) -> anyhow::Result<(String, String)> {
+    match find_by_name(db, owner, name).await.map_err(|e| anyhow::anyhow!("{e}"))? {
         Some(hit) => Ok(hit),
         None => bail!("no deck called {name:?} (archived decks don't count)"),
     }
