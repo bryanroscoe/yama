@@ -113,7 +113,7 @@ function BrowseTools({ filter, onChange, onClear, preconName, total }: { filter:
           className="deck-index-search"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Search decks or @people"
+          placeholder="Decks or @people"
           aria-label="Search public decks by name, commander or @handle"
           maxLength={100}
         />

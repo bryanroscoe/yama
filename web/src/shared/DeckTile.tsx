@@ -47,7 +47,7 @@ export function PublicDeckTile({ deck: d, from, lists = 0 }: { deck: TileDeck; f
         </ArtPanel>
       </Link>
       <span className="public-tile-foot">
-        {d.handle && <Link className="public-tile-by" to={`/u/${encodeURIComponent(d.handle)}`} aria-label={`All public decks by @${d.handle}`}>@{d.handle}</Link>}
+        {d.handle && <Link className="public-tile-by" to={`/u/${encodeURIComponent(d.handle)}`} aria-label={`All public decks by @${d.handle}`}><span>@{d.handle}</span></Link>}
         <ButtonLink variant="quiet" size="small" to={`/decks/import?shared=${encodeURIComponent(d.token)}`} aria-label={`Save a copy of ${d.name}`}>
           Save a copy
         </ButtonLink>

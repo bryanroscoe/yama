@@ -13,12 +13,12 @@ const PER_PAGE: usize = 50;
 /// The default floor on combined games, so a handful of lucky games doesn't head the list.
 const DEFAULT_MIN_GAMES: u64 = 100;
 const MIN_GAMES: [(&str, &str); 6] = [
-    ("0", "Any number of games"),
-    ("20", "20 or more games"),
-    ("100", "100 or more games"),
-    ("500", "500 or more games"),
-    ("1000", "1,000 or more games"),
-    ("5000", "5,000 or more games"),
+    ("0", "Any games"),
+    ("20", "20+ games"),
+    ("100", "100+ games"),
+    ("500", "500+ games"),
+    ("1000", "1,000+ games"),
+    ("5000", "5,000+ games"),
 ];
 
 #[derive(Deserialize, Default)]

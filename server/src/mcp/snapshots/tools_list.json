@@ -2729,7 +2729,7 @@
             "type": "string"
           },
           "search": {
-            "description": "Part of a deck's or a commander's name.",
+            "description": "Part of a deck's or a commander's name, or @handle.",
             "maxLength": 1000,
             "type": "string"
           }

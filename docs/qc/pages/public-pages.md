@@ -46,5 +46,4 @@ The pages the server draws, for strangers and search engines. Often the first pa
 
 ## Open
 
-- The commander ranking's games filter cuts its own choice short (100 or more game) (phone, 27 Dec 2026).
 - The commander ranking sorts by raw win rate, so 82.7% over 162 games leads it; a short record should be pulled in or marked, as the precons are (29 Dec 2026).

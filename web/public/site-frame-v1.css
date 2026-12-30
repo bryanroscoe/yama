@@ -2,9 +2,10 @@
    decks and profiles (the server compiles this file into their stylesheet), the static pages
    (/about/, /privacy/, /tos/, /delete-account/, /docs/mcp/) and the sign-in page. The markup is
    server/src/public_page.rs, site_header and site_footer; a test keeps every page's copy the same.
-   The header is Yama's frame as the app draws it (12 Nov 2026): the wordmark, the five tabs and
-   You. A laptop has the tabs as a row of words; a phone has a top bar (wordmark, search, You) and
-   the tabs along the bottom with their icons, as in the app.
+   The header is Yama's frame as the app draws it: a laptop has the app's left rail (30 Dec 2026),
+   with the open tab's pages under its name; a phone has a top bar (wordmark, search, Open Yama)
+   and the tabs along the bottom with their icons. Between the two (721 to 899 px) the tabs are a
+   row of words. The rail's sizes are styles.css's (.nav at min-width 900px): change both together.
    Night table tokens, each with its value as a fallback so a page without the app's tokens draws
    the same. Rename the file when it changes in a way an older page can't use (it is linked by name). */
 /* Latin files, declared for the Latin range only (Fontsource's): a character outside it, such as an
@@ -28,7 +29,7 @@
 .site-frame-header *,
 .site-frame-footer * { box-sizing: border-box; }
 
-/* Wordmark, the five tabs, then You. */
+/* Wordmark, the five tabs, then Open Yama. */
 .site-frame-header {
   min-height: 88px;
   display: grid;
@@ -60,7 +61,7 @@
 .site-frame-footer nav a:hover { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
 /* A short word still gets a 44 px target; in the header it sits in the middle of it. */
 .site-frame-header nav a { justify-content: center; font-weight: 700; }
-/* A laptop's tabs are words alone; the icons and search are the phone's (below). */
+/* The row of tabs is words alone; the icons are the rail's and the phone's, search the phone's. */
 .site-frame-header nav a svg,
 .site-frame-search { display: none; }
 
@@ -72,12 +73,14 @@
   margin: 0 auto;
   padding: 0 32px;
   display: flex;
+  flex-wrap: nowrap;
   gap: 0 22px;
   overflow-x: auto;
   scrollbar-width: none;
   box-shadow: inset 0 -1px 0 var(--line, #2a2e33);
 }
 .site-frame-sections a {
+  flex: none;
   display: inline-flex;
   align-items: center;
   min-height: 44px;
@@ -173,4 +176,80 @@
   .site-frame-sections { padding: 0 16px; }
   .site-frame-header nav a { font-size: 11px; }
   .site-frame-footer nav a { font-size: 14px; }
+}
+
+/* Laptops: the app's left rail. The header is the rail, fixed to the window, and the page sits
+   beside it on the app's column and gutter. Paper has no rail. */
+@media screen and (min-width: 900px) {
+  body:has(.site-frame-header) {
+    --site-rail: 232px;
+    --site-gutter: clamp(36px, 4vw, 56px);
+    --site-page-link: 36px;
+    padding-left: var(--site-rail);
+  }
+  .site-frame-header {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 5;
+    width: var(--site-rail);
+    max-width: none;
+    min-height: 0;
+    margin: 0;
+    padding: 20px 16px 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    overflow: hidden auto;
+    scrollbar-width: none;
+    background: var(--ground, #0b0c0e);
+    border-right: 1px solid var(--line, #2a2e33);
+  }
+  .site-frame-wordmark { flex: none; width: 71px; min-height: 36px; margin: 4px 14px 12px; }
+  .site-frame-wordmark svg { height: 28px; }
+  .site-frame-header nav { flex: none; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 2px; }
+  .site-frame-header nav a {
+    justify-content: flex-start;
+    gap: 14px;
+    min-height: 42px;
+    padding: 0 14px;
+    border-radius: var(--r-nav, 12px);
+    font-size: 16px;
+  }
+  .site-frame-header nav a svg { display: block; flex: none; width: 22px; height: 22px; }
+  .site-frame-header nav a:hover { text-decoration: none; }
+  .site-frame-header a:focus-visible { outline-offset: -2px; }
+  .site-frame-open { flex: none; min-height: 42px; margin-top: auto; padding: 0 14px; border-radius: var(--r-nav, 12px); font-size: 16px; }
+
+  /* Siblings, not children of the body: a shared deck's page without JavaScript is in a noscript. */
+  body .site-frame-header ~ main:not(.landing-layout),
+  body .site-frame-header ~ .site-frame-sections,
+  body .site-frame-header ~ main:not(.landing-layout) ~ .site-frame-footer {
+    max-width: calc(var(--content-w, 1120px) + 2 * var(--site-gutter));
+    padding-inline: var(--site-gutter);
+  }
+}
+@media screen and (min-width: 900px) and (pointer: coarse) {
+  body:has(.site-frame-header) { --site-page-link: 44px; }
+}
+
+/* A window tall enough for the whole rail lists the Decks tab's five pages under its name, as the
+   app does; a shorter one keeps them as a strip above the page. The list is the header's sibling,
+   so Decks holds its place open: five links and the 8 px under them. */
+@media screen and (min-width: 900px) and (min-height: 600px) {
+  .site-frame-header:has(+ .site-frame-sections) nav a[href="/decks"] { margin-bottom: calc(5 * var(--site-page-link) + 8px); }
+  body .site-frame-header ~ .site-frame-sections {
+    position: fixed;
+    top: 160px;
+    left: 16px;
+    z-index: 6;
+    width: 199px;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    box-shadow: none;
+    overflow: visible;
+  }
+  .site-frame-sections a { min-height: var(--site-page-link); padding: 0 14px 0 50px; border-radius: var(--r-nav, 12px); }
+  .site-frame-sections a[aria-current] { box-shadow: none; background: var(--raised, #1e2125); }
 }

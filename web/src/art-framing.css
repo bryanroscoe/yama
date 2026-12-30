@@ -22,6 +22,15 @@
       linear-gradient(0deg, var(--ground) 0%, transparent 65%);
   }
 }
+/* A server page's banner on a laptop: newer art is wider than 626 by 457, so its left edge can't be
+   worked out here. The page's color holds past where any of them starts, then fades off the art. */
+@media (min-width: 900px) {
+  .public-art > .art-wash {
+    background:
+      linear-gradient(90deg, var(--ground) calc(100% - 560px), transparent calc(100% - 220px)),
+      linear-gradient(0deg, var(--ground) 0%, transparent 65%);
+  }
+}
 /* Contained art rarely fills its banner: a short banner leaves a strip of page beside it, with a
    hard edge down the art's left side, and a tall one a strip under it. The wash covers the
    banner, so it knows the banner's size; a layer over exactly the drawn art fades whichever of

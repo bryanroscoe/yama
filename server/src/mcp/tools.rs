@@ -1146,7 +1146,7 @@ pub(super) const TOOLS: &[Tool] = &[
             json!({
                 "type": "object",
                 "properties": {
-                    "search": {"type": "string", "description": "Part of a deck's or a commander's name."},
+                    "search": {"type": "string", "description": "Part of a deck's or a commander's name, or @handle."},
                     "commander": {"type": "string", "description": "Part of a commander's name."},
                     "colors": {"type": "string", "maxLength": 20, "description": "Colors the deck includes, as letters of WUBRG, such as UB. C alone: colorless decks."},
                     "bracket": {"type": "integer", "minimum": 1, "maximum": 5, "description": "The bracket its builder declares."},

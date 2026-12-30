@@ -17,11 +17,16 @@
 }
 .public-tile-foot {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0 8px;
+  gap: 8px;
   min-width: 0;
+}
+/* One line on every tile: two columns on a phone put a long handle and the button on two rows, so
+   the button gives up its side padding and a handle too long for what is left ends in an ellipsis. */
+.public-tile-foot > .button {
+  flex: none;
+  padding-inline: 0;
 }
 .public-tile-by {
   display: inline-flex;
@@ -30,7 +35,11 @@
   min-width: 0;
   color: var(--dim);
   font-size: var(--t-sm);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+}
+.public-tile-by > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .public-tile-by:hover {
   color: var(--text);

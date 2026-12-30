@@ -61,7 +61,7 @@ fn plural(n: i64, one: &str, many: &str) -> String {
 pub(crate) const WORDMARK: &str = r#"<svg viewBox="0 -8 280 110" aria-hidden="true"><g fill="currentColor"><path d="M0 0H20L32 30L44 0H64L42 56V100H22V56Z"/><path d="M60 100L92 -6L124 100H104L92 60L80 100Z"/><path d="M134 100V0H152L170 44L188 0H206V100H186V40L170 79L154 40V100Z"/><path d="M216 100L248 -6L280 100H260L248 60L236 100Z"/></g></svg>"#;
 
 /// A tab's icon: the same drawing as web/src/components/icons.tsx (a test there holds the paths
-/// to these). It shows in the phone's bottom bar; a laptop's header has the words alone.
+/// to these). It shows in a laptop's rail and the phone's bottom bar.
 macro_rules! icon {
     ($paths:literal) => {
         concat!(
@@ -91,9 +91,12 @@ const SEARCH_ICON: &str = icon!(r#"<circle cx="11" cy="11" r="6"/><path d="m20 2
 pub(crate) const DECKS_PAGES: [(&str, &str); 5] =
     [("/decks", "My decks"), ("/decks/browse", "Browse"), ("/precons", "Precons"), ("/commanders", "Commanders"), ("/check", "Check a deck")];
 
-/// The public pages that belong to the Decks tab: the precon and commander reference and a
-/// shared deck. A profile, a shared plan and the text pages belong to no tab.
-const DECKS_PUBLIC: [&str; 3] = ["/precons", "/commanders", "/d"];
+/// The public pages that belong to the Decks tab: the precon and commander reference, a shared
+/// deck and a profile. A shared plan and the text pages belong to no tab.
+const DECKS_PUBLIC: [&str; 4] = ["/precons", "/commanders", "/d", "/u"];
+
+/// The ones reached from Browse, whose entry they mark, as the app does (nav.tsx, Browse's `also`).
+const BROWSE_PUBLIC: [&str; 2] = ["/d", "/u"];
 
 /// The footer's links, the same on every public page.
 pub(crate) const SITE_FOOT: [(&str, &str); 6] = [
@@ -126,12 +129,12 @@ fn in_decks(path: &str) -> bool {
 }
 
 /// The header of every public page (styled by web/public/site-frame-v1.css): Yama's frame, as
-/// the app draws it. The wordmark goes home; the five tabs are a row of words on a laptop and
+/// the app draws it. The wordmark goes home; the five tabs are the left rail on a laptop and
 /// the bottom bar on a phone; then search (phones) and Open Yama, which goes to the app's Home.
 /// It said "You" until a stranger on a shared profile read it as theirs: these pages are the
 /// same for everyone, so the server can't tell who is signed in, and the app's own frame has You.
-/// A page that belongs to the Decks tab lights it and gets the strip of the tab's pages under
-/// the header. The static pages under web/public carry this exact markup; a test below holds
+/// A page that belongs to the Decks tab lights it and gets the list of the tab's pages:
+/// under its name in the rail, a strip under the header on a phone. The static pages under web/public carry this exact markup; a test below holds
 /// them to it.
 pub(crate) fn site_header(path: &str) -> String {
     let decks = in_decks(path);
@@ -143,8 +146,10 @@ pub(crate) fn site_header(path: &str) -> String {
     write!(s, "</nav><a class=\"site-frame-search\" href=\"/cards\" aria-label=\"Search cards\">{SEARCH_ICON}</a><a class=\"site-frame-open\" href=\"/\">Open Yama</a></header>").unwrap();
     if decks {
         s.push_str("<nav class=\"site-frame-sections\" aria-label=\"Decks pages\">");
+        let browsed = BROWSE_PUBLIC.iter().any(|place| !in_place(path, place).is_empty());
         for (href, label) in DECKS_PAGES {
-            write!(s, "<a href=\"{href}\"{}>{label}</a>", in_place(path, href)).unwrap();
+            let current = if browsed && href == "/decks/browse" { " aria-current=\"true\"" } else { in_place(path, href) };
+            write!(s, "<a href=\"{href}\"{current}>{label}</a>").unwrap();
         }
         s.push_str("</nav>");
     }
@@ -860,9 +865,9 @@ mod frame_tests {
                 .filter(|(href, _)| *href != "/decks")
                 .collect()
         };
-        // The precon and commander reference and a shared deck are Decks pages: the tab is lit and
-        // the strip of its pages is there, with the page's own entry marked.
-        for path in ["/precons", "/precons/methodology", "/precons/veloci-ramp-tor", "/commanders", "/commanders/atraxa", "/d/abc"] {
+        // The precon and commander reference, a shared deck and a profile are Decks pages: the tab
+        // is lit and the strip of its pages is there, with the page's own entry marked.
+        for path in ["/precons", "/precons/methodology", "/precons/veloci-ramp-tor", "/commanders", "/commanders/atraxa", "/d/abc", "/u/pat", "/u/pat/collection"] {
             assert!(tab(path), "{path}: Decks isn't lit");
             assert!(site_header(path).contains("<nav class=\"site-frame-sections\" aria-label=\"Decks pages\">"), "{path}: no strip");
         }
@@ -872,10 +877,12 @@ mod frame_tests {
         assert_eq!(strip("/precons/methodology"), [("/precons", "true")]);
         assert_eq!(strip("/precons/veloci-ramp-tor"), [("/precons", "true")]);
         assert_eq!(strip("/commanders"), [("/commanders", "page")]);
-        assert!(strip("/d/abc").is_empty());
+        for path in ["/d/abc", "/u/pat", "/u/pat/collection"] {
+            assert_eq!(strip(path), [("/decks/browse", "true")], "{path}");
+        }
         assert!(site_footer("/precons/methodology").contains("<a href=\"/precons/methodology\" aria-current=\"page\">How we rank</a>"));
-        // A profile, a shared plan and the text pages belong to no tab: nothing lit, no strip.
-        for path in ["/u/pat", "/u/pat/collection", "/r/abc", "/about/", "/privacy/", "/docs/mcp/", "/preconsx", "/decks-of-mine"] {
+        // A shared plan and the text pages belong to no tab: nothing lit, no strip.
+        for path in ["/r/abc", "/about/", "/privacy/", "/docs/mcp/", "/preconsx", "/decks-of-mine"] {
             let html = site_header(path);
             assert!(!html.contains("aria-current"), "{path}: something is marked current");
             assert!(!html.contains("site-frame-sections"), "{path}: a strip");
