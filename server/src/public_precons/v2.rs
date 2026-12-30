@@ -22,7 +22,11 @@ pub struct Info {
     pub gate_passed: bool,
     /// The simulation it reads, when one is chosen.
     pub simulation: Option<String>,
+    /// Its engine, for a short label ("Forge").
+    pub simulation_engine: Option<&'static str>,
     pub ranked: usize,
+    /// Precons with too few recorded stock games to rank: an estimate each, and no rank.
+    pub estimated: usize,
     pub sources: Vec<Source>,
     /// Whether a commander-only source (Mythic Tools) earned a place for precons without stock games.
     pub commander: Option<precon_evidence::CommanderTest>,
@@ -52,6 +56,9 @@ pub struct CommanderGames {
     pub rate: f64,
     pub games: u64,
     pub decks: Option<u64>,
+    /// The middle precon's figure from the same source, to read `rate` against: pods of every size
+    /// make it well over 25%. None while the source covers too few precons.
+    pub typical: Option<f64>,
 }
 
 #[derive(Clone, Serialize)]
@@ -70,15 +77,18 @@ pub struct Real {
 
 #[derive(Clone, Serialize)]
 pub struct Row {
-    pub rank: usize,
-    pub rank_lo: usize,
-    pub rank_hi: usize,
+    /// None: under 40 recorded stock games, so the rate is an estimate and has no place in the ranking.
+    pub rank: Option<usize>,
+    pub rank_lo: Option<usize>,
+    pub rank_hi: Option<usize>,
     /// Estimated four-player win rate, percent, with its 90% interval.
     pub rate: f64,
     pub lo: f64,
     pub hi: f64,
     /// Share of the estimate's precision from real games (0–1).
     pub real_share: f64,
+    /// What the simulation alone would say, percent.
+    pub sim_rate: Option<f64>,
     /// The commander-only source whose figure the estimate used, for a precon without stock games.
     pub commander_source: Option<String>,
     /// Where its stock games put it against the average precon (`Info::field`); None without
@@ -140,6 +150,18 @@ async fn derive(pool: &SqlitePool, evidence_key: String) -> AppResult<Table> {
             stock_lists: rating_sources.contains(s.name.as_str()),
         })
         .collect();
+    let mut by_source: HashMap<&str, Vec<f64>> = HashMap::new();
+    for f in loaded.by_precon.values().flat_map(|ev| &ev.all_lists) {
+        by_source.entry(f.source.name.as_str()).or_default().push(f.rate);
+    }
+    let typical: HashMap<&str, f64> = by_source
+        .into_iter()
+        .filter(|(_, rates)| rates.len() >= precon_evidence::calibration::MIN_CASES)
+        .map(|(source, mut rates)| {
+            rates.sort_by(f64::total_cmp);
+            (source, rates[rates.len() / 2])
+        })
+        .collect();
     let lists: HashMap<String, Vec<CommanderGames>> = loaded
         .by_precon
         .iter()
@@ -154,6 +176,7 @@ async fn derive(pool: &SqlitePool, evidence_key: String) -> AppResult<Table> {
                     rate: f.rate,
                     games: f.games,
                     decks: f.decks,
+                    typical: typical.get(f.source.name.as_str()).copied(),
                 })
                 .collect();
             (id.clone(), figures)
@@ -187,7 +210,9 @@ async fn derive(pool: &SqlitePool, evidence_key: String) -> AppResult<Table> {
             split: as_of,
             gate_passed: false,
             simulation: None,
+            simulation_engine: None,
             ranked: 0,
+            estimated: 0,
             sources,
             commander: None,
             field: None,
@@ -215,6 +240,7 @@ async fn derive(pool: &SqlitePool, evidence_key: String) -> AppResult<Table> {
                     lo: e.lo,
                     hi: e.hi,
                     real_share: e.real_share,
+                    sim_rate: e.sim_rate,
                     commander_source: e.commander_source.clone(),
                     standing: e.standing,
                     real: real.get(&e.precon).cloned(),
@@ -227,8 +253,10 @@ async fn derive(pool: &SqlitePool, evidence_key: String) -> AppResult<Table> {
         as_of,
         split: v2.split,
         gate_passed: v2.gate_passed,
+        simulation_engine: v2.simulation.as_ref().map(|s| super::consensus::engine_family(&s.engine)),
         simulation: v2.simulation.map(|s| s.name),
         ranked: v2.ranked,
+        estimated: v2.estimated,
         sources,
         commander: v2.commander,
         field: v2.field,
@@ -255,7 +283,7 @@ pub(super) async fn prewarm(pool: &SqlitePool) -> AppResult<()> {
 /// Empty when the rating can't be derived: a link then shows no rank rather than fail the page.
 pub(crate) async fn ranks(pool: &SqlitePool) -> (HashMap<String, usize>, usize) {
     match table(pool).await {
-        Ok(t) => (t.1.iter().map(|(id, row)| (id.clone(), row.rank)).collect(), t.0.ranked),
+        Ok(t) => (t.1.iter().filter_map(|(id, row)| Some((id.clone(), row.rank?))).collect(), t.0.ranked),
         Err(e) => {
             tracing::warn!(error = ?e, "public rating v2 unavailable for precon links");
             (HashMap::new(), 0)
@@ -263,7 +291,7 @@ pub(crate) async fn ranks(pool: &SqlitePool) -> (HashMap<String, usize>, usize) 
     }
 }
 
-/// Attach rating v2 to every row it ranks, and each source's commander figures to every row.
+/// Attach rating v2 to every row it ranks or estimates, and each source's commander figures to every row.
 /// The rating is `None` when no real-game source is enabled, when it ranks nothing, or when it can't
 /// be derived: the pages then keep meta rank v1 rather than fail. The enabled real-game sources come
 /// back either way, so their figures keep their credit and sort without a rating.
@@ -276,7 +304,7 @@ pub(super) async fn assign(pool: &SqlitePool, rows: &mut [Precon]) -> AppResult<
         }
     };
     let (info, by_id, lists) = &*table;
-    let active = info.ranked > 0;
+    let active = info.ranked + info.estimated > 0;
     for row in rows.iter_mut() {
         row.v2 = by_id.get(&row.id).cloned();
         row.commander_games = lists.get(&row.id).cloned().unwrap_or_default();
@@ -285,5 +313,5 @@ pub(super) async fn assign(pool: &SqlitePool, rows: &mut [Precon]) -> AppResult<
             row.meta = None;
         }
     }
-    Ok(((info.ranked > 0).then(|| info.clone()), info.sources.clone()))
+    Ok((active.then(|| info.clone()), info.sources.clone()))
 }

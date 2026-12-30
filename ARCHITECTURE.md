@@ -3172,7 +3172,7 @@ published before the split, so a later import of them is still pre-split evidenc
 own and keeps its own label; a precon shows the source with the newest snapshot, the others
 beside it.
 
-Rating v2 (`evidence-weighted-v2`, `GET /api/precons/rating-v2`, the Lab precon page, Ask Claude and
+Rating v2 (`evidence-weighted-v2.1` since 29 Dec 2026, "Ranks need real stock games" below; `GET /api/precons/rating-v2`, the Lab precon page, Ask Claude and
 MCP `precon`) uses the datasets and the newest global run. The simulation counts beside real games
 only if that run passed the time-split test (v2's error interval below real-only's); otherwise
 real games stand alone and the simulation ranks only precons without them. Each estimate carries a
@@ -3265,6 +3265,45 @@ points. A standing is therefore read from the source's all-time record, every ga
 recency-weighted, so a precon can rank low on recent games and stand ahead on its record. On the data
 of 13 Nov 2026 that gives 5 ahead (Planeswalker Party, Tricky Terrain, Multiverse Reforged, Lorehold
 Spirit, Veloci-Ramp-Tor), 9 behind, 71 in the pack and 3 with too few games.
+
+**Ranks need real stock games, and those games carry the weight (Bryan, 2026-12-29).** Bryan, looking at
+2013's Nature of the Beast and Power Hungry in first and second place: "Doesn't seem like there's any real
+data here"; then, on the fix: "You can maybe even add a check flag that moves them to an estimated one. We
+should definitely weight the stock win rate pretty heavily for sure." What was wrong, on that day's data:
+
+- *No stock games behind the top.* 82 of 178 ranked precons had no recorded stock-list games. Their rate
+  came from the simulation and Mythic Tools' figure for any list under the commander, fitted on precons
+  released since April 2022 and used on ones back to 2011. Forge and Phase both put Nature of the Beast
+  near last; 525 people's own Marath decks put it first.
+- *Made-up certainty.* The simulation's and the fit's error was the plain residual spread less the plain
+  average sampling noise. A few thinly played precons' noise swamped it, so every estimate used the 1.0
+  floor (±1.6 points, worth about 1,700 games). Measured properly, the simulation's error is about 6.
+- *Most of the record thrown away.* The rate read only games between snapshots, halved every 180 days.
+
+What `evidence-weighted-v2.1` does instead: a precon's real rate is its whole stock record at full weight
+(`precon_evidence::record`; a stock list never changes, so old games still describe it). `calibration::fit`
+measures a predictor's own error with Paule and Mandel's estimator, and that sets how far the simulation
+pulls a record: with 500 or more games the record has about 75% of the weight, with 100 to 300 about 40%.
+Only precons with 40 or more recorded stock games are ranked. The others get an estimate with `rank: null`,
+listed after the ranked ones, or among them when "Mix estimated decks into the ranking" (`est=1`) is
+ticked. An estimate uses a commander's figure only for precons released since the oldest one it was tested
+on; older ones use the simulation alone, which plays the stock list itself.
+
+Checked by freezing the snapshots at five dates and scoring on the games played after each (52 to 71
+precons a date). Squared error, old method then new, each including the later games' own sampling noise:
+
+| Frozen at | Old | New |
+|---|---|---|
+| 7 Aug | 17.4 | 12.1 |
+| 7 Sep | 13.7 | 8.6 |
+| 29 Oct | 52.5 | 30.4 |
+| 18 Nov | 19.7 | 14.9 |
+| 1 Dec | 20.1 | 16.2 |
+
+The Forge strengths are the current ones at every date; they come from simulated games only. This replaces
+the recency weighting and the 40-game cap described above, for the rating, the time-split test and the
+standing alike. Recent rates and trends are still shown. Mythic's figure alone predicts the later games
+about as well, but it describes the commander, so it stays out of the ranks.
 
 ### Polish runs (2026-10-31)
 

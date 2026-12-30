@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { EvidenceSection, trendText } from "./Evidence";
-import type { PreconEvidence } from "./api";
+import { EvidenceSection, RatingV2Section, trendText } from "./Evidence";
+import type { PreconEvidence, RatingV2 } from "./api";
 
 const evidence: PreconEvidence = {
   real: {
@@ -47,5 +47,24 @@ describe("EvidenceSection", () => {
     expect(trendText(-1.24)).toBe("Falling about 1.2 points a month.");
     expect(trendText(0.2)).toBe("Steady over the snapshots.");
     expect(trendText(null)).toBeNull();
+  });
+});
+
+describe("RatingV2Section", () => {
+  const v2: RatingV2 = {
+    method: "evidence-weighted-v2.1", as_of: "2026-12-29T00:00:00Z", split: "2026-11-17T00:00:00Z", ranked: 96, estimated: 82, gate_passed: true, note: "",
+    simulation: null, calibration: null,
+    precons: [
+      { precon: "played", rate: 25.3, lo: 23.7, hi: 26.9, real_share: 0.85, rank: 4, rank_lo: 1, rank_hi: 9 },
+      { precon: "unplayed", rate: 19.2, lo: 15.1, hi: 23.3, real_share: 0, rank: null, rank_lo: null, rank_hi: null },
+    ],
+  };
+  it("ranks a precon people have played", () => {
+    expect(renderToStaticMarkup(<RatingV2Section v2={v2} id="played" />)).toContain(", rank 4 of 96, somewhere from 1 to 9.");
+  });
+  it("says an estimate isn't ranked", () => {
+    const html = renderToStaticMarkup(<RatingV2Section v2={v2} id="unplayed" />);
+    expect(html).toContain("an estimate and not ranked: too few recorded games of the stock list.");
+    expect(html).not.toContain("null");
   });
 });

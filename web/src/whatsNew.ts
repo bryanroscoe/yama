@@ -15,6 +15,16 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-29-precon-ranks",
+    date: "2026-12-29",
+    title: "Precon ranks now need real games",
+    items: [
+      "A precon is ranked only once people have recorded at least 40 games with its stock list. The rest are listed after the ranked ones with an estimated win rate and no rank. Tick Mix estimated decks into the ranking to see where they'd fall.",
+      "A deck's own record counts for much more, and all of it counts, not only recent games. Checked against games played later, the new ranks were closer every time.",
+    ],
+    link: { to: "/precons", label: "See the ranking" },
+  },
+  {
     id: "2026-12-29-paper-size-layout",
     date: "2026-12-29",
     title: "A new paper is laid out for its own size",

@@ -388,12 +388,14 @@ async fn calibration_and_rating_v2_follow_the_snapshots_and_the_run() {
     assert!(calibrate(&pool, None, at("2026-10-29"), at("2026-10-29")).await.is_err());
 
     let v2 = rating_v2(&pool, at("2026-10-29")).await.unwrap();
-    assert_eq!(v2.ranked, 13);
+    assert_eq!((v2.ranked, v2.estimated), (12, 1));
     let unrated = v2.precons.iter().find(|e| e.precon == "unrated").unwrap();
-    assert_eq!(unrated.real_share, 0.0);
+    assert_eq!((unrated.real_share, unrated.rank, unrated.rank_lo, unrated.rank_hi), (0.0, None, None, None), "no stock games: an estimate, no rank");
+    assert_eq!(unrated.sim_rate, Some(unrated.rate), "the simulation is all it has");
+    assert_eq!(v2.precons.last().unwrap().precon, "unrated", "estimates follow the ranked precons");
     let top = v2.precons.iter().find(|e| e.precon == "deck-11").unwrap();
     assert!(top.real_share > 0.0 && top.real_share <= 1.0);
-    assert!(top.rank_lo <= top.rank && top.rank <= top.rank_hi);
+    assert!(top.rank.is_some() && top.rank_lo <= top.rank && top.rank <= top.rank_hi);
     if !v2.gate_passed {
         assert_eq!(top.real_share, 1.0, "without a passed gate real games stand alone");
     }
@@ -683,7 +685,7 @@ async fn commander_field_with(mythic: impl Fn(usize, f64) -> f64, strength: Opti
         }
         precon(&pool, &id, &id, None, None).await;
         let cards = json!([{"name": format!("c{i}"), "oracle_id": format!("c{i}"), "qty": 1, "board": "commander"}]).to_string();
-        sqlx::query("UPDATE precons SET cards = ? WHERE id = ?").bind(cards).bind(&id).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE precons SET cards = ?, released = '2024-02-09' WHERE id = ?").bind(cards).bind(&id).execute(&pool).await.unwrap();
         let rate = 14.0 + 1.5 * i as f64;
         if i < 12 {
             stock.push(precon_obs(&id, &id, "2026-10-17", 2000, rate, SHA_A));
@@ -704,15 +706,16 @@ async fn commander_field_with(mythic: impl Fn(usize, f64) -> f64, strength: Opti
 }
 
 #[tokio::test]
-async fn a_commander_figure_that_predicts_stock_games_ranks_precons_without_them() {
+async fn a_commander_figure_that_predicts_stock_games_estimates_precons_without_them() {
     // Mythic's rate runs about twice the stock rate (mixed pod sizes), with a little wobble.
     let (_, v2) = commander_field(|i, rate| (2.0 * rate + [0.5, -0.5, 0.3][i % 3]) / 100.0).await;
     let t = v2.commander.as_ref().unwrap();
     assert_eq!((t.source.as_str(), t.precons), ("Mythic Tools", 12));
     assert!(t.used, "{t:?}");
     assert!(t.error_with.unwrap() < t.error_without.unwrap());
-    let new = v2.precons.iter().find(|p| p.precon == "deck-12").expect("ranked from its commander figure");
+    let new = v2.precons.iter().find(|p| p.precon == "deck-12").expect("estimated from its commander figure");
     assert_eq!((new.real_share, new.commander_source.as_deref()), (0.0, Some("Mythic Tools")));
+    assert_eq!(new.rank, None, "a commander figure never ranks a stock list");
     assert!((new.rate - 32.0).abs() < 1.5, "mapped onto the stock scale: {}", new.rate);
     assert!(new.hi - new.lo < 10.0);
     let stocked = v2.precons.iter().find(|p| p.precon == "deck-11").unwrap();
@@ -730,8 +733,8 @@ async fn a_commander_figure_that_predicts_stock_games_ranks_precons_without_them
     assert_eq!(standing("deck-12"), None);
 }
 
-#[tokio::test]
-async fn a_standing_reads_the_whole_record_not_the_recent_games() {
+/// Ten precons with a thousand games at 12% to 30%, then sixty more that all ran at 20%.
+async fn long_records() -> (SqlitePool, String) {
     let (_, pool) = app().await;
     let (owner, _) = user(&pool, "bryan@example.com").await;
     enable(&pool, &owner, "Playgroup.gg").await.unwrap();
@@ -739,34 +742,59 @@ async fn a_standing_reads_the_whole_record_not_the_recent_games() {
     for i in 0..10 {
         let id = format!("deck-{i:02}");
         precon(&pool, &id, &id, None, None).await;
-        // A thousand games at 12% to 30%, then sixty more that all ran at 20%.
         let before = 12.0 + 2.0 * i as f64;
         snapshots.push(precon_obs(&id, &id, "2026-08-06", 1000, before, SHA_A));
         snapshots.push(precon_obs(&id, &id, "2026-10-17", 1060, (1000.0 * before + 60.0 * 20.0) / 1060.0, SHA_A));
     }
+    // A perfect record on a handful of games.
+    precon(&pool, "handful", "handful", None, None).await;
+    snapshots.push(precon_obs("handful", "handful", "2026-10-17", 39, 95.0, SHA_A));
     import(&pool, &owner, &document("playgroup-history", snapshots)).await;
+    (pool, owner)
+}
+
+#[tokio::test]
+async fn a_rank_and_a_standing_read_the_whole_record() {
+    let (pool, _) = long_records().await;
     let v2 = rating_v2_with(&pool, at("2026-10-29"), load(&pool, at("2026-10-29")).await.unwrap()).await.unwrap();
     let of = |id: &str| v2.precons.iter().find(|p| p.precon == id).unwrap();
-    // The rank's estimate is the recent games: every precon near 20%.
-    assert!((of("deck-00").rate - 20.0).abs() < 0.5 && (of("deck-09").rate - 20.0).abs() < 0.5, "{} {}", of("deck-00").rate, of("deck-09").rate);
-    // The standing is the record: 12.5% and 29.4% over a thousand games stand apart.
+    // Until 29 Dec 2026 only the last sixty games counted, which put every precon near 20%.
+    assert!((of("deck-00").rate - 12.45).abs() < 0.1 && (of("deck-09").rate - 29.43).abs() < 0.1, "{} {}", of("deck-00").rate, of("deck-09").rate);
+    assert_eq!((of("deck-09").rank, of("deck-00").rank), (Some(1), Some(10)));
     assert_eq!(v2.field.unwrap().precons, 10);
     assert_eq!(of("deck-00").standing, Some(calibration::Standing::Behind));
     assert_eq!(of("deck-09").standing, Some(calibration::Standing::Ahead));
 }
 
-#[test]
-fn a_thin_recent_rate_gives_way_to_the_all_time_figure_at_no_more_than_forty_games() {
-    let recent = |games: u64, rate: f64| history::Recent { rate, games, effective_games: games as f64 * 0.8, from: at("2026-08-06"), to: at("2026-10-28"), half_life_days: 180 };
-    // Enough new games: the recent rate, at its own weight.
-    assert_eq!(real_estimate(Some(&recent(60, 30.0)), 20.0, 500), calibration::Real { rate: 30.0, effective_games: 48.0 });
-    // Two new games on top of 70: the all-time figure, trusted as 40 games, not 2 and not 72.
-    assert_eq!(real_estimate(Some(&recent(2, 100.0)), 24.3, 72), calibration::Real { rate: 24.3, effective_games: 40.0 });
-    // A long record with few new games isn't counted in full either, and a short one isn't padded.
-    assert_eq!(real_estimate(Some(&recent(16, 28.0)), 27.6, 184).effective_games, 40.0);
-    assert_eq!(real_estimate(Some(&recent(6, 20.0)), 17.1, 35).effective_games, 35.0);
-    // One snapshot, so nothing to say how new the games are: the all-time figure as it is.
-    assert_eq!(real_estimate(None, 21.0, 306), calibration::Real { rate: 21.0, effective_games: 306.0 });
+#[tokio::test]
+async fn too_few_stock_games_give_an_estimate_and_no_rank() {
+    let (pool, _) = long_records().await;
+    let v2 = rating_v2_with(&pool, at("2026-10-29"), load(&pool, at("2026-10-29")).await.unwrap()).await.unwrap();
+    assert_eq!((v2.ranked, v2.estimated), (10, 1));
+    let handful = v2.precons.iter().find(|p| p.precon == "handful").unwrap();
+    assert_eq!((handful.rank, handful.standing), (None, Some(calibration::Standing::Thin)));
+    assert!(handful.lo > 50.0, "its estimate would have come first");
+    assert!(v2.precons.iter().filter_map(|p| p.rank).eq(1..=10), "the ranks count only the ranked");
+}
+
+#[tokio::test]
+async fn a_commander_figure_says_nothing_about_precons_older_than_its_test() {
+    // As `with_a_simulation...`, with release dates: deck-12 came out before every tested precon.
+    let sim = |i: usize| Some([0.9, 1.1, 1.0, 1.2, 0.8][i % 5]);
+    let (pool, _) = commander_field_with(|i, rate| (2.0 * rate + [0.5, -0.5, 0.3][i % 3]) / 100.0, Some(&sim)).await;
+    sqlx::query("UPDATE precons SET released = '2022-04-29'").execute(&pool).await.unwrap();
+    sqlx::query("UPDATE precons SET released = '2013-11-01' WHERE id = 'deck-12'").execute(&pool).await.unwrap();
+    let v2 = rating_v2_with(&pool, at("2026-10-29"), load(&pool, at("2026-10-29")).await.unwrap()).await.unwrap();
+    assert_eq!(v2.commander.as_ref().unwrap().oldest_release.as_deref(), Some("2022-04-29"));
+    let of = |id: &str| v2.precons.iter().find(|p| p.precon == id).unwrap();
+    assert_eq!(of("deck-13").commander_source.as_deref(), Some("Mythic Tools"));
+    let old = of("deck-12");
+    assert_eq!((old.commander_source.as_deref(), Some(old.rate)), (None, old.sim_rate), "the simulation alone, which plays the stock list");
+    assert!(old.hi - old.lo > of("deck-13").hi - of("deck-13").lo, "and it's less sure");
+    // With no release dates at all, nothing says which decks the test speaks for.
+    sqlx::query("UPDATE precons SET released = NULL").execute(&pool).await.unwrap();
+    let v2 = rating_v2_with(&pool, at("2026-10-29"), load(&pool, at("2026-10-29")).await.unwrap()).await.unwrap();
+    assert!(!v2.commander.as_ref().unwrap().used && v2.precons.iter().all(|p| p.commander_source.is_none()));
 }
 
 #[tokio::test]
@@ -775,7 +803,7 @@ async fn a_commander_figure_that_predicts_nothing_stays_out() {
     let t = v2.commander.as_ref().unwrap();
     assert!(!t.used, "{t:?}");
     assert!(v2.precons.iter().all(|p| p.commander_source.is_none()));
-    assert!(!v2.precons.iter().any(|p| p.precon == "deck-12"), "no simulation and no stock games: unranked");
+    assert!(!v2.precons.iter().any(|p| p.precon == "deck-12"), "no simulation and no stock games: no estimate");
 }
 
 #[tokio::test]
@@ -787,7 +815,7 @@ async fn with_a_simulation_the_commander_figure_joins_it_and_never_stands_alone(
     let t = v2.commander.as_ref().unwrap();
     assert!(t.used, "{t:?}");
     assert_eq!(t.precons, 12, "tested on the precons with stock games and a strength");
-    let new = v2.precons.iter().find(|p| p.precon == "deck-12").expect("ranked from the simulation and its commander figure");
+    let new = v2.precons.iter().find(|p| p.precon == "deck-12").expect("estimated from the simulation and its commander figure");
     assert_eq!(new.commander_source.as_deref(), Some("Mythic Tools"));
     assert!((new.rate - 32.0).abs() < 2.0, "{}", new.rate);
     assert!(

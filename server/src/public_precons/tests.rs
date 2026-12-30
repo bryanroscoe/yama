@@ -765,7 +765,7 @@ async fn rating_v2_ranks_the_public_pages_once_a_real_game_source_is_enabled() {
     assert_eq!((m.source.as_str(), m.commander.as_str(), m.games, m.decks), ("Mythic Tools", "Commander", 7984, Some(3077)));
     assert!((m.rate - 44.35).abs() < 1e-9);
     let v2_before = island.v2.as_ref().unwrap();
-    assert_eq!((v2_before.rank, v2_before.real_share), (1, 1.0), "Mythic never enters the rank");
+    assert_eq!((v2_before.rank, v2_before.real_share), (Some(1), 1.0), "Mythic never enters the rank");
 
     // Each evidence column sorts, best first, decks without it last.
     let sorted = |s: &str| {
@@ -787,7 +787,7 @@ async fn rating_v2_ranks_the_public_pages_once_a_real_game_source_is_enabled() {
     let (_, _, html) = request(&app, "/precons", &[]).await;
     assert!(html.contains("Meta rank (rating v2) ranks 1 precon by"), "only the island deck has real games");
     assert!(html.contains(" stock decks</p>"), "the hero counts the catalog");
-    assert!(html.contains("real games of stock lists (Playgroup.gg)"), "Mythic isn't named as an input to the rank");
+    assert!(html.contains("from every recorded real game of the stock list (Playgroup.gg)"), "Mythic isn't named as an input to the rank");
     assert!(html.contains("Playgroup.gg: Playgroup.gg / Arcane Digital B.V. &lt;script&gt;x&lt;/script&gt;. License: CC BY 4.0."));
     assert!(html.contains("<span class=\"source-chip\">Mythic Tools, by commander</span>"));
     assert!(html.contains("<strong>44.4%</strong> Mythic Tools, any list: 7,984 games"));
@@ -890,7 +890,7 @@ async fn a_precon_page_shows_the_full_power_breakdown() {
 fn a_standing_shows_as_a_label_in_the_table_and_a_sentence_on_the_page() {
     use crate::precon_evidence::calibration::{Field, Standing};
     let field = Field { mean: 20.8, spread: 2.8, precons: 61 };
-    let row = |standing| v2::Row { rank: 3, rank_lo: 1, rank_hi: 9, rate: 26.9, lo: 23.6, hi: 30.2, real_share: 1.0, commander_source: None, standing, real: None };
+    let row = |standing| v2::Row { rank: Some(3), rank_lo: Some(1), rank_hi: Some(9), rate: 26.9, lo: 23.6, hi: 30.2, real_share: 1.0, sim_rate: None, commander_source: None, standing, real: None };
     let table = html::rating_v2(&row(Some(Standing::Ahead)), Some(&field), false);
     assert!(table.contains("<small class=\"standing\">Ahead of the pack</small>"), "{table}");
     let page = html::rating_v2(&row(Some(Standing::Ahead)), Some(&field), true);
@@ -902,4 +902,97 @@ fn a_standing_shows_as_a_label_in_the_table_and_a_sentence_on_the_page() {
     // No stock games, or no field to place it in: nothing is said.
     assert!(!html::rating_v2(&row(None), Some(&field), true).contains("class=\"standing\""));
     assert!(!html::rating_v2(&row(Some(Standing::Ahead)), None, false).contains("class=\"standing\""));
+}
+
+#[test]
+fn an_estimate_shows_no_rank_and_a_rank_shows_what_it_rests_on() {
+    let row = |rank, real_share, commander_source: Option<&str>| v2::Row {
+        rank, rank_lo: rank, rank_hi: rank, rate: 25.3, lo: 23.7, hi: 26.9, real_share, sim_rate: Some(22.1),
+        commander_source: commander_source.map(str::to_string), standing: None, real: None,
+    };
+    let ranked = html::rating_v2(&row(Some(4), 0.85, None), None, false);
+    assert!(ranked.contains("<span class=\"meta-rank\">#4</span>") && ranked.contains("<small>85% stock games, 15% simulation</small>"), "{ranked}");
+    let estimated = html::rating_v2(&row(None, 0.0, Some("Mythic Tools")), None, false);
+    assert!(estimated.contains("Estimated, not ranked") && estimated.contains("25.3% est. (23.7–26.9%)") && !estimated.contains('#'), "{estimated}");
+    let page = html::rating_v2(&row(None, 0.0, None), None, true);
+    assert!(page.contains("How this estimate is made") && page.contains("The simulation alone gives the estimate.") && !page.contains("would say"), "{page}");
+    assert!(!page.contains("Rank range"));
+    let page = html::rating_v2(&row(None, 0.0, Some("Mythic Tools")), None, true);
+    assert!(page.contains("The simulation alone would say 22.1%."), "{page}");
+}
+
+#[tokio::test]
+async fn estimated_decks_follow_the_ranked_ones_unless_mixed_in() {
+    let (st, dir, _) = fixture().await;
+    publish(&st.pool, manifest(), dir.path()).await.unwrap();
+    let mut rows = catalog(&st.pool).await.unwrap().precons;
+    assert_eq!(rows.len(), 2);
+    let row = |rank, lo| Some(v2::Row { rank, rank_lo: rank, rank_hi: rank, rate: lo + 2.0, lo, hi: lo + 4.0, real_share: 0.0, sim_rate: None, commander_source: None, standing: None, real: None });
+    for p in &mut rows {
+        p.v2 = if p.id == "forest-deck" { row(None, 25.0) } else { row(Some(1), 20.0) };
+    }
+    let order = |f: Filters| {
+        let mut rows = rows.clone();
+        f.apply(&mut rows).unwrap();
+        rows.into_iter().map(|p| p.id).collect::<Vec<_>>()
+    };
+    assert_eq!(order(Filters::default()), ["island-deck", "forest-deck"], "the estimate is higher, but nobody has played it");
+    assert_eq!(order(Filters { est: "1".into(), ..Default::default() }), ["forest-deck", "island-deck"]);
+    assert!(Filters { est: "11111".into(), ..Default::default() }.apply(&mut rows.clone()).is_err());
+}
+
+#[tokio::test]
+async fn the_page_heads_the_estimates_and_ranks_a_deck_at_forty_stock_games() {
+    let (st, dir, _) = fixture().await;
+    publish(&st.pool, manifest(), dir.path()).await.unwrap();
+    let (owner, _) = testutil::user(&st.pool, "bryan@example.com").await;
+    crate::precon_evidence::enable(&st.pool, &owner, "Playgroup.gg").await.unwrap();
+    let sha = "a".repeat(64);
+    let doc = |id: &str, slug: &str, name: &str, games: u64, rate: f64| {
+        json!({"schema":"yama-dataset/1","id":id,"title":id,"generated_at":"2026-10-28T00:00:00Z",
+            "source":{"name":"Playgroup.gg","url":"https://playgroup.gg/research","attribution":"Playgroup.gg","license":"CC BY 4.0"},
+            "method":"Recovered dated aggregate snapshots","coverage":{},
+            "sources":[{"sha256":sha,"url":"https://playgroup.gg/commander/precons","retrieved_at":"2026-10-28T00:00:00Z","source_as_of":null,"captured_at":null,"flags":[],"transformation":null,"original_response_sha256":null}],
+            "records":[{"id":id,"kind":"performance","entity":format!("playgroup:precon:{slug}"),"sources":[sha],"data":{
+                "entity_id":format!("playgroup:precon:{slug}"),"entity_name":name,"entity_kind":"precon",
+                "metric":"source_reported_normalized_4p_win_rate_percent","value":rate,"source_reported_games":games,
+                "cohort":"https://playgroup.gg/commander/precons","source_entity_url":format!("https://playgroup.gg/sets/cmd/precons/{slug}"),
+                "observation_period":{"kind":"cumulative_snapshot","source_as_of":"2026-10-17T16:00:00Z","start":null},"quality_flags":[]}}]})
+    };
+    let import = async |d: serde_json::Value| {
+        crate::datasets::import(&st.pool, &owner, &serde_json::to_vec(&d).unwrap(), false).await.unwrap();
+    };
+    import(doc("island", "island-deck", "Island Deck", 447, 20.5)).await;
+    import(doc("forest", "forest-deck", "Forest <Deck>", 39, 90.0)).await;
+    let app = crate::routes::app(st.clone());
+    let at = |html: &str, what: &str| html.find(what).unwrap_or_else(|| panic!("{what} is missing"));
+    // The table's own links: the featured deck and the charts link to decks too.
+    let (island, forest) = ("class=\"deck-link\" href=\"/precons/island-deck\"", "class=\"deck-link\" href=\"/precons/forest-deck\"");
+
+    // 39 games: unranked under its heading, however high its rate, and not the featured deck.
+    let (_, _, html) = request(&app, "/precons", &[]).await;
+    assert!(html.contains("2 of 2 decks: 1 ranked, 1 estimated"));
+    assert_eq!(html.matches("<tr class=\"table-break\">").count(), 1);
+    assert!(at(&html, island) < at(&html, "class=\"table-break\"") && at(&html, "class=\"table-break\"") < at(&html, forest));
+    assert!(html.contains("The estimates come from the few there are."), "no simulation is chosen here");
+    let hero = &html[at(&html, "Experimental rank #1")..at(&html, "The rankings")];
+    assert!(hero.contains("Island Deck") && !hero.contains("Forest"));
+
+    // Mixed in: first by its estimate, with the box checked, no heading and still no rank.
+    let (_, _, html) = request(&app, "/precons?est=1", &[]).await;
+    assert!(at(&html, forest) < at(&html, island));
+    assert!(!html.contains("class=\"table-break\"") && html.contains("Estimated, not ranked"));
+    let (_, input) = html.split_once("name=\"est\"").expect("the check box");
+    assert!(input[..input.find('>').unwrap()].contains("checked"));
+
+    // Alone on the page, the estimate keeps its heading.
+    let (_, _, html) = request(&app, "/precons?q=forest", &[]).await;
+    assert!(html.contains("1 of 2 decks: 0 ranked, 1 estimated") && html.contains("class=\"table-break\""));
+
+    // One more game and it's ranked.
+    let mut forty = doc("forest", "forest-deck", "Forest <Deck>", 40, 90.0);
+    forty["generated_at"] = json!("2026-10-29T00:00:00Z");
+    import(forty).await;
+    let (_, _, html) = request(&app, "/precons", &[]).await;
+    assert!(html.contains("2 of 2 decks</p>") && !html.contains("class=\"table-break\""), "nothing is left to estimate");
 }

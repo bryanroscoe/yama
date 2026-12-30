@@ -24,7 +24,7 @@ const MIN_SIM_VARIANCE: f64 = 1.0;
 pub struct Real {
     /// Percent.
     pub rate: f64,
-    /// Games behind it, after recency weighting.
+    /// Games behind it.
     pub effective_games: f64,
 }
 impl Real {
@@ -39,9 +39,8 @@ impl Real {
     }
 }
 
-/// Fewest recorded stock games before a precon is placed against the field: an interval's
-/// worth. A standing is read from the source's all-time record, every game at full weight
-/// (`precon_evidence::rating_v2_from`).
+/// Fewest recorded stock games before a precon is ranked and placed against the field. Both read
+/// the source's all-time record, every game at full weight (`precon_evidence::record`).
 pub const MIN_STANDING_GAMES: f64 = 40.0;
 /// The spread is never read as less than this many points, so a quiet sample can't make every
 /// small difference look real.
@@ -149,37 +148,17 @@ pub fn combine(real: Option<Real>, sim: Option<f64>, m: Option<&Mapping>) -> Opt
     }
 }
 
-/// Weighted least squares of real rate on log strength, over precons with both.
+/// Real rate fitted on log strength, over precons with both ([`fit`]).
 pub fn mapping(cases: &[Case]) -> Option<Mapping> {
-    let pts: Vec<(f64, f64, f64, f64)> = cases
+    let points: Vec<(Vec<f64>, Real)> = cases
         .iter()
         .filter_map(|c| {
             let (r, s) = (c.train?, c.sim?);
-            (s > 0.0).then(|| (s.ln(), r.rate, 1.0 / (r.variance() + MIN_SIM_VARIANCE), r.variance()))
+            (s > 0.0).then(|| (vec![s.ln()], r))
         })
         .collect();
-    if pts.len() < MIN_CASES {
-        return None;
-    }
-    let w: f64 = pts.iter().map(|p| p.2).sum();
-    let mx = pts.iter().map(|p| p.0 * p.2).sum::<f64>() / w;
-    let my = pts.iter().map(|p| p.1 * p.2).sum::<f64>() / w;
-    let sxx: f64 = pts.iter().map(|p| p.2 * (p.0 - mx).powi(2)).sum();
-    if sxx <= 0.0 {
-        return None;
-    }
-    let slope = pts.iter().map(|p| p.2 * (p.0 - mx) * (p.1 - my)).sum::<f64>() / sxx;
-    let intercept = my - slope * mx;
-    // Residual spread beyond what the real rates' own sampling noise explains.
-    let n = pts.len() as f64;
-    let residual = pts.iter().map(|p| (p.1 - intercept - slope * p.0).powi(2)).sum::<f64>() / (n - 2.0).max(1.0);
-    let noise = pts.iter().map(|p| p.3).sum::<f64>() / n;
-    Some(Mapping {
-        intercept,
-        slope,
-        sim_variance: (residual - noise).max(MIN_SIM_VARIANCE),
-        precons: pts.len(),
-    })
+    let f = fit(&points)?;
+    Some(Mapping { intercept: f.coefficients[0], slope: f.coefficients[1], sim_variance: f.variance, precons: f.precons })
 }
 
 /// Real rate regressed on one or more predictors (the simulation's log strength, a commander's
@@ -203,12 +182,14 @@ fn weight(r: &Real) -> f64 {
     1.0 / (r.variance() + MIN_SIM_VARIANCE)
 }
 
-/// Solve `a · x = b` by Gaussian elimination with partial pivoting; `None` when singular.
+/// Solve `a · x = b` by Gaussian elimination with partial pivoting; `None` when singular. What
+/// rounding leaves of a constant predictor's pivot grows with its scale, so the cutoff does too.
 fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
     let n = b.len();
+    let scale: Vec<f64> = (0..n).map(|i| a[i][i].abs()).collect();
     for col in 0..n {
         let pivot = (col..n).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs()))?;
-        if a[pivot][col].abs() < 1e-12 {
+        if a[pivot][col].abs() <= 1e-10 * scale[col] {
             return None;
         }
         a.swap(col, pivot);
@@ -229,36 +210,63 @@ fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
     x.iter().all(|v| v.is_finite()).then_some(x)
 }
 
-/// Weighted least squares of real rate on the predictors, weighted like [`mapping`]. Every point
-/// needs the same number of predictors; too few points (fewer than [`MIN_CASES`] or than the
-/// coefficients need) give `None`.
+/// Least squares of real rate on the predictors, each point weighted by its sampling variance plus
+/// `extra`: the coefficients, and the weighted sum of squared residuals.
+fn weighted_fit(points: &[(Vec<f64>, Real)], extra: f64) -> Option<(Vec<f64>, f64)> {
+    let k = 1 + points.first()?.0.len();
+    let mut a = vec![vec![0.0; k]; k];
+    let mut b = vec![0.0; k];
+    for (x, r) in points {
+        let w = 1.0 / (r.variance() + extra);
+        let at = |i: usize| if i == 0 { 1.0 } else { x[i - 1] };
+        for i in 0..k {
+            b[i] += w * at(i) * r.rate;
+            for j in 0..k {
+                a[i][j] += w * at(i) * at(j);
+            }
+        }
+    }
+    let c = solve(a, b)?;
+    let q = points
+        .iter()
+        .map(|(x, r)| {
+            let predicted = c[0] + c[1..].iter().zip(x).map(|(b, x)| b * x).sum::<f64>();
+            (r.rate - predicted).powi(2) / (r.variance() + extra)
+        })
+        .sum();
+    Some((c, q))
+}
+
+/// Real rate fitted on the predictors, with the predictors' own error measured beside it: the
+/// variance which, added to each point's sampling noise, makes the residuals as large as they
+/// should be (Paule and Mandel's estimator), never under [`MIN_SIM_VARIANCE`]. Until 29 Dec 2026
+/// the error was the plain residual spread less the plain average noise. A few thinly played
+/// precons' noise swamped it, so it always read as the floor: on that day's data 1.0 where the
+/// simulation's own error was about 6, which let the simulation outweigh hundreds of real games.
+///
+/// Every point needs the same number of predictors; too few points (fewer than [`MIN_CASES`] or
+/// than the coefficients need) give `None`.
 pub fn fit(points: &[(Vec<f64>, Real)]) -> Option<Fit> {
     let k = 1 + points.first()?.0.len();
     if points.len() < MIN_CASES.max(k + 2) || points.iter().any(|(x, _)| x.len() + 1 != k || x.iter().any(|v| !v.is_finite())) {
         return None;
     }
-    let mut a = vec![vec![0.0; k]; k];
-    let mut b = vec![0.0; k];
-    for (x, r) in points {
-        let w = weight(r);
-        let row: Vec<f64> = std::iter::once(1.0).chain(x.iter().copied()).collect();
-        for i in 0..k {
-            b[i] += w * row[i] * r.rate;
-            for j in 0..k {
-                a[i][j] += w * row[i] * row[j];
-            }
+    let expected = (points.len() - k) as f64;
+    let (mut lo, mut hi) = (MIN_SIM_VARIANCE, 1e4);
+    // The residual sum only falls as the variance grows, so halve the range around the match.
+    if weighted_fit(points, lo)?.1 <= expected {
+        hi = lo;
+    }
+    while hi - lo > 1e-3 {
+        let mid = (lo + hi) / 2.0;
+        if weighted_fit(points, mid)?.1 > expected {
+            lo = mid;
+        } else {
+            hi = mid;
         }
     }
-    let coefficients = solve(a, b)?;
-    let predict = |x: &[f64]| coefficients[0] + coefficients[1..].iter().zip(x).map(|(b, x)| b * x).sum::<f64>();
-    let n = points.len() as f64;
-    let residual = points.iter().map(|(x, r)| (r.rate - predict(x)).powi(2)).sum::<f64>() / (n - k as f64).max(1.0);
-    let noise = points.iter().map(|(_, r)| r.variance()).sum::<f64>() / n;
-    Some(Fit {
-        coefficients,
-        variance: (residual - noise).max(MIN_SIM_VARIANCE),
-        precons: points.len(),
-    })
+    let (coefficients, _) = weighted_fit(points, hi)?;
+    Some(Fit { coefficients, variance: hi, precons: points.len() })
 }
 
 /// Leave-one-out error: each point predicted by a fit on all the others, squared and weighted like
@@ -548,6 +556,34 @@ mod tests {
         assert!(fit(&pts[..5]).is_none(), "too few points");
         let flat: Vec<(Vec<f64>, Real)> = (0..10).map(|i| (vec![1.0], real(20.0 + i as f64))).collect();
         assert!(fit(&flat).is_none(), "a constant predictor can't be fitted beside the intercept");
+        // Rounding must not pass one off as a predictor either, at any scale.
+        for x in [0.4, 40.0, 4000.0] {
+            let flat: Vec<(Vec<f64>, Real)> =
+                (0..40).map(|i| (vec![x], Real { rate: 20.0 + 0.5 * (i % 2) as f64, effective_games: 10_000.0 })).collect();
+            assert!(fit(&flat).is_none() && loo_error(&flat).is_none(), "constant {x}");
+        }
+    }
+
+    #[test]
+    fn a_fit_measures_the_predictors_own_error_despite_thin_precons() {
+        // The predictor misses each precon by three points either way: a variance of about 9.
+        let points = |thin: usize| -> Vec<(Vec<f64>, Real)> {
+            (0..60)
+                .map(|i| {
+                    let x = (i % 10) as f64;
+                    let games = if i < thin { 15.0 } else { 3000.0 };
+                    (vec![x], Real { rate: 15.0 + x + [3.0, -3.0][(i / 10) % 2], effective_games: games })
+                })
+                .collect()
+        };
+        let clean = fit(&points(0)).unwrap();
+        assert!(clean.variance > 7.0 && clean.variance < 11.0, "{}", clean.variance);
+        // Twenty barely played precons, whose noise averaged in would read as no error at all.
+        let pts = points(20);
+        let average_noise = pts.iter().map(|(_, r)| r.variance()).sum::<f64>() / 60.0;
+        assert!(average_noise > 20.0, "{average_noise}");
+        let mixed = fit(&pts).unwrap();
+        assert!(mixed.variance > 4.0 && mixed.variance < 11.0, "{}", mixed.variance);
     }
 
     #[test]

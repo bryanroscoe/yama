@@ -288,17 +288,31 @@ pub struct Filters {
     pub set: String,
     #[serde(default)]
     pub s: String,
+    /// "1": by meta rank, put the estimated precons where their estimates fall instead of after the
+    /// ranked ones. They get no rank either way.
+    #[serde(default)]
+    pub est: String,
     #[serde(default)]
     pub page: usize,
 }
 
 impl Filters {
+    fn mix_estimates(&self) -> bool {
+        self.est == "1"
+    }
+
+    /// Whether the rows are in meta rank order, the default.
+    fn by_meta(&self) -> bool {
+        !matches!(self.s.as_str(), "upgradeability" | "name" | "year" | "real" | "commander" | "power" | "bracket" | "sealed" | "rank")
+    }
+
     fn apply(&self, rows: &mut Vec<Precon>) -> AppResult<()> {
         if self.q.len() > 200
             || self.c.len() > 5
             || self.y.len() > 4
             || self.set.len() > 12
             || self.s.len() > 20
+            || self.est.len() > 4
             || self.m.len() > 20
         {
             return Err(AppError::bad("Precon filters are too long"));
@@ -403,10 +417,17 @@ impl Filters {
                     rank(a).cmp(&rank(b))
                 }
                 _ => {
-                    // Rating v2 when a real-game source is enabled, then the v1 meta rank.
+                    // Rating v2 when a real-game source is enabled, then the v1 meta rank. Its ranked
+                    // precons first, then the estimated ones (or both together), each by the low end
+                    // of the interval, which is what the ranks follow.
+                    let group = |p: &Precon| match &p.v2 {
+                        Some(v) if v.rank.is_some() || self.mix_estimates() => 0,
+                        Some(_) => 1,
+                        None => 2,
+                    };
+                    let low = |p: &Precon| p.v2.as_ref().map_or(0.0, |v| v.lo);
                     let key = |p: &Precon| {
                         (
-                            p.v2.as_ref().map(|v| v.rank).unwrap_or(usize::MAX),
                             p.meta.as_ref().map(|m| m.rank).unwrap_or(usize::MAX),
                             if p.meta.is_none() {
                                 p.rating
@@ -419,7 +440,7 @@ impl Filters {
                             },
                         )
                     };
-                    key(a).cmp(&key(b))
+                    group(a).cmp(&group(b)).then_with(|| low(b).total_cmp(&low(a))).then_with(|| key(a).cmp(&key(b)))
                 }
             };
             ordering

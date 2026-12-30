@@ -38,8 +38,9 @@ than raw wins, so these are approximations without binomial intervals.";
 pub const COMMANDER_NOTE: &str = "Every list recorded under this commander: stock and upgraded lists, pod sizes and power levels mixed. \
 Not a rating of this precon's list and never part of its real-game rate.";
 pub const ALL_LISTS_NOTE: &str = "Wins over every game the source recorded under this commander: stock and upgraded lists, every pod size \
-and power level. Not a rating of this precon's list. It counts toward rating v2 only for a precon without stock games, and only while \
-it passes the leave-one-out test (the estimate's commander_source names it then).";
+and power level. Not a rating of this precon's list. It counts toward rating v2 only for a precon without stock games, \
+released since the oldest precon it could be tested on, and only while it passes that leave-one-out test (the estimate's \
+commander_source names it then).";
 const PRECON_PREFIX: &str = "playgroup:precon:";
 const COMMANDER_PREFIX: &str = "playgroup:commander:";
 /// Commander windows to show, in order of preference.
@@ -724,7 +725,7 @@ pub struct CalibrationReport {
 }
 
 pub const CALIBRATION_METHOD: &str = "Everything known at the split date predicts each precon's implied rate on the games played after it. \
-Real games only uses the recent rate from snapshots up to the split. Simulation only maps the source's log strength to a rate with a \
+Real games only uses the whole record up to the split. Simulation only maps the source's log strength to a rate with a \
 regression fitted on pre-split real rates. Meta rank v1 adds the two percentile ranks (ranks only). Rating v2 weights the real rate and \
 the mapped simulation by their precision. Scores: rank correlation with the held-out rates (90% bootstrap interval over precons) and \
 the held-out error weighted by held-out games. Rating v2 passes only if its error beats real games alone with an interval clear of zero.";
@@ -1152,7 +1153,7 @@ async fn calibrate_with(
             None => (&primary.history, None),
         };
         // Every history here has a snapshot (the cohorts are filtered to those that do).
-        let train = then.and_then(|t| t.snapshots.last().map(|last| real_estimate(t.recent.as_ref(), last.rate, last.games)));
+        let train = then.and_then(|t| t.snapshots.last().map(record));
         // Held out: the games after the split's newest snapshot, on the same unbroken chain.
         let holdout = then.and_then(|t| {
             let (first, last) = (t.snapshots.last()?, after_split(now, t)?);
@@ -1237,7 +1238,7 @@ async fn calibration_route(
     Ok(Json(calibrate(&st.pool, Some(&user.id), split, as_of).await?))
 }
 
-pub const V2_METHOD: &str = "evidence-weighted-v2";
+pub const V2_METHOD: &str = "evidence-weighted-v2.1";
 
 /// One precon's combined estimate.
 #[derive(Debug, Clone, Serialize)]
@@ -1252,10 +1253,15 @@ pub struct V2Estimate {
     /// The commander-only source (Mythic Tools) whose figure the estimate used, for a precon without stock games.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commander_source: Option<String>,
-    pub rank: usize,
+    /// What the simulation alone would say, percent, on the same scale; None when it didn't play the list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sim_rate: Option<f64>,
+    /// Among the precons with at least [`calibration::MIN_STANDING_GAMES`] recorded stock games. None:
+    /// the rate is an estimate for a list hardly anyone has recorded playing, so it isn't ranked.
+    pub rank: Option<usize>,
     /// 90% range of the rank, by simulation from each estimate's uncertainty.
-    pub rank_lo: usize,
-    pub rank_hi: usize,
+    pub rank_lo: Option<usize>,
+    pub rank_hi: Option<usize>,
     /// Where its whole record of stock games puts it against the average precon; None without
     /// stock games or without a field to place it in.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1275,18 +1281,21 @@ pub struct RatingV2 {
     /// The commander-only source's leave-one-out test, when there is one.
     pub commander: Option<CommanderTest>,
     pub split: DateTime<Utc>,
+    /// Precons with a rank, and those with only an estimate.
     pub ranked: usize,
+    pub estimated: usize,
     /// The precons with enough recorded stock games to place, their average and spread.
     pub field: Option<calibration::Field>,
     pub precons: Vec<V2Estimate>,
     pub note: &'static str,
 }
 
-const V2_NOTE: &str = "Experimental. Real games and the simulation's strength on one scale, each weighted by how precise it has \
-proved: the simulation counts beside real games only if it passed the time-split test, and otherwise ranks only precons without \
-real games. For those, a commander-only source's figure (Mythic Tools' games under the same commander) joins the simulation when, \
-fitted on the precons with stock games and each left out in turn, it predicts their rates better than the simulation alone. Ranked \
-by the low end of each 90% interval, so thin evidence can't top the list. Not a forecast for any particular table.";
+const V2_NOTE: &str = "Experimental. A precon is ranked on its stock list's whole record of real games, pulled toward what the \
+simulation expects by how few games it has; the simulation counts only if it passed the time-split test, and by the error it has \
+actually shown. Precons with fewer than 40 recorded stock games get an estimate and no rank: the simulation, joined by a \
+commander-only source's figure (Mythic Tools' games under the same commander) when that predicts the precons with stock games \
+better, and only for precons released since the oldest one it was tested on. Ranked by the low end of each 90% interval, so thin \
+evidence can't top the list. Not a forecast for any particular table.";
 
 /// Whether a commander-only source earns a place in rating v2, for precons without stock games.
 #[derive(Debug, Clone, Serialize)]
@@ -1299,6 +1308,10 @@ pub struct CommanderTest {
     pub error_without: Option<f64>,
     pub error_with: Option<f64>,
     pub used: bool,
+    /// The release date of the oldest precon it was tested on. Older ones don't use the figure: their
+    /// commanders' games are mostly people's own decks, and nothing shows it still says anything about
+    /// the stock list (it put 2013's Nature of the Beast first, near the bottom of both simulations).
+    pub oldest_release: Option<String>,
 }
 
 /// A commander-only source fitted onto the stock-list scale.
@@ -1306,16 +1319,18 @@ struct CommanderModel {
     /// Its figure (percent) by catalog precon.
     figures: HashMap<String, f64>,
     /// The tested fit: rate on (log strength, figure) with a simulation, else on the figure alone.
-    /// Its variance is the leave-one-out error beyond sampling noise.
+    /// Its variance is the larger of the fit's own and the leave-one-out error beyond sampling noise.
     fit: Option<calibration::Fit>,
     with_sim: bool,
+    /// Precons released before the oldest tested one, or with no release date.
+    untested: HashSet<String>,
     test: CommanderTest,
 }
 
 impl CommanderModel {
     /// The estimate and its variance for a precon without stock games, when the figure passed its test.
     fn estimate(&self, id: &str, sim: Option<f64>) -> Option<(f64, f64, String)> {
-        if !self.test.used {
+        if !self.test.used || self.untested.contains(id) {
             return None;
         }
         let c = *self.figures.get(id)?;
@@ -1335,8 +1350,9 @@ impl CommanderModel {
 /// with stock games, and it has one snapshot, so the time-split test can't judge it.
 fn commander_model(
     evidence: &HashMap<String, PreconEvidence>,
-    reals: &HashMap<&str, calibration::Real>,
+    reals: &BTreeMap<&str, calibration::Real>,
     simulation: Option<&SimSource>,
+    released: &HashMap<String, String>,
 ) -> Option<CommanderModel> {
     let mut coverage: BTreeMap<&str, usize> = BTreeMap::new();
     for (id, ev) in evidence {
@@ -1363,16 +1379,24 @@ fn commander_model(
         cases.iter().map(|c| ((vec![c.1], c.3), (Vec::new(), c.3))).unzip()
     };
     let (error_without, error_with) = (calibration::loo_error(&without), calibration::loo_error(&with));
-    let used = matches!((error_without, error_with), (Some(a), Some(b)) if b < a);
+    let oldest_release = cases.iter().filter(|c| !with_sim || c.2.is_some()).filter_map(|c| released.get(c.0)).min().cloned();
+    let untested = figures
+        .keys()
+        .filter(|id| oldest_release.as_ref().is_none_or(|oldest| released.get(*id).is_none_or(|r| r < oldest)))
+        .cloned()
+        .collect();
+    // With no tested precon dated, nothing says which releases the test speaks for.
+    let used = oldest_release.is_some() && matches!((error_without, error_with), (Some(a), Some(b)) if b < a);
     let fit = calibration::fit(&with).zip(calibration::loo_variance(&with)).map(|(mut f, variance)| {
-        f.variance = variance;
+        f.variance = f.variance.max(variance);
         f
     });
     Some(CommanderModel {
         figures,
         fit,
         with_sim,
-        test: CommanderTest { source, precons: with.len(), error_without, error_with, used },
+        untested,
+        test: CommanderTest { source, precons: with.len(), error_without, error_with, used, oldest_release },
     })
 }
 
@@ -1390,24 +1414,13 @@ impl Normal {
     }
 }
 
-/// What real games say about a precon, for the rating and for the time-split test.
-/// - With at least an interval's worth of games between its snapshots: the recency-weighted
-///   rate from those games.
-/// - With fewer: the source's all-time rate, trusted no more than an interval's worth of games.
-///   Few new games say little about now, and most of the record is older than the first
-///   snapshot; counted in full, an old record would outrank every fresh one (a 184-game precon
-///   with 16 new games came out first). The cap also keeps precision the same on both sides of
-///   the 40-game line.
-/// - With no games between snapshots to read (one snapshot): the all-time figure as it is.
-///
-/// Until 2026-11-13 any recent rate won, so two new games between snapshots stood in for a
-/// precon with 72 on record and gave it 37.6% with a 0 to 98% interval.
-fn real_estimate(recent: Option<&history::Recent>, all_time_rate: f64, all_time_games: u64) -> calibration::Real {
-    match recent {
-        Some(r) if r.games >= history::MIN_INTERVAL_GAMES => calibration::Real { rate: r.rate, effective_games: r.effective_games },
-        Some(_) => calibration::Real { rate: all_time_rate, effective_games: (all_time_games as f64).min(history::MIN_INTERVAL_GAMES as f64) },
-        None => calibration::Real { rate: all_time_rate, effective_games: all_time_games as f64 },
-    }
+/// What real games say about a precon, for the rating, its standing and the time-split test: the
+/// source's whole record, every game at full weight. A stock list never changes, so its old games
+/// still describe it. Until 29 Dec 2026 the rating read only the games between snapshots, weighted
+/// toward recent ones; frozen at five dates from August to December and scored on the games played
+/// after each, the whole record predicted them better every time (docs/public-precons.md).
+fn record(latest: &Snapshot) -> calibration::Real {
+    calibration::Real { rate: latest.rate, effective_games: latest.games as f64 }
 }
 
 /// Shared dataset evidence kept in memory until its inputs change (keyed by
@@ -1499,32 +1512,23 @@ pub async fn rating_v2_from(
     let current: Vec<calibration::Case> = evidence
         .iter()
         .filter_map(|(id, ev)| {
-            let real = ev.real.as_ref()?;
-            let train = Some(real_estimate(real.history.recent.as_ref(), real.latest.rate, real.latest.games));
             Some(calibration::Case {
                 precon: id.clone(),
-                train,
+                train: Some(record(&ev.real.as_ref()?.latest)),
                 holdout: None,
                 sim: simulation.as_ref().and_then(|s| s.strengths.get(id).copied()),
             })
         })
         .collect();
     let mapping = calibration::mapping(&current);
-    let reals: HashMap<&str, calibration::Real> = current.iter().filter_map(|c| Some((c.precon.as_str(), c.train?))).collect();
-    // A standing reads every recorded stock game at full weight, not the recency-weighted
-    // estimate the rank uses. Precons sit a few points apart and only the whole record has the
-    // games to show it: on the live data of 13 Nov 2026 the recency-weighted rates spread no
-    // wider than their own sampling noise (variance 14.6 against 14.3), so nothing stood apart,
-    // while the all-time records spread 2.8 points beyond theirs.
-    let records: std::collections::BTreeMap<&str, calibration::Real> = evidence
-        .iter()
-        .filter_map(|(id, ev)| {
-            let real = ev.real.as_ref()?;
-            Some((id.as_str(), calibration::Real { rate: real.latest.rate, effective_games: real.latest.games as f64 }))
-        })
+    let reals: BTreeMap<&str, calibration::Real> = current.iter().filter_map(|c| Some((c.precon.as_str(), c.train?))).collect();
+    let field = calibration::field(&reals.values().copied().collect::<Vec<_>>());
+    let released: HashMap<String, String> = sqlx::query_as::<_, (String, String)>("SELECT id, released FROM precons WHERE released IS NOT NULL")
+        .fetch_all(pool)
+        .await?
+        .into_iter()
         .collect();
-    let field = calibration::field(&records.values().copied().collect::<Vec<_>>());
-    let commander = commander_model(&evidence, &reals, simulation.as_ref());
+    let commander = commander_model(&evidence, &reals, simulation.as_ref(), &released);
     let mut ids: Vec<&str> = reals.keys().copied().collect();
     if let Some(s) = &simulation {
         ids.extend(s.strengths.keys().map(String::as_str).filter(|id| !reals.contains_key(id)));
@@ -1534,63 +1538,76 @@ pub async fn rating_v2_from(
     }
     ids.sort();
     ids.dedup();
-    // (precon, rate, variance, real share, the commander source when its figure counted)
-    let mut rows: Vec<(String, f64, f64, f64, Option<String>)> = Vec::new();
+    let z = 1.644_853_626_951_472_2;
+    let low = |rate: f64, var: f64| (rate - z * var.sqrt()).max(0.0);
+    // The ranked ones with their variance, which the rank ranges redraw.
+    let mut ranked: Vec<(V2Estimate, f64)> = Vec::new();
+    let mut estimated: Vec<V2Estimate> = Vec::new();
     for id in ids {
         let real = reals.get(id).copied();
         let sim = simulation.as_ref().and_then(|s| s.strengths.get(id).copied()).filter(|s| *s > 0.0);
         // Without stock games, a commander figure that passed its test joins the simulation.
-        if real.is_none() {
-            if let Some((rate, var, source)) = commander.as_ref().and_then(|c| c.estimate(id, sim)) {
-                rows.push((id.to_string(), rate, var, 0.0, Some(source)));
-                continue;
-            }
-        }
+        let by_commander = if real.is_none() { commander.as_ref().and_then(|c| c.estimate(id, sim)) } else { None };
         // Without a passed gate, the simulation only speaks for precons real games don't cover.
-        let sim = if gate_passed || real.is_none() { sim } else { None };
-        let Some((rate, var)) = calibration::combine(real, sim, mapping.as_ref()) else {
-            continue;
+        let counted = if gate_passed || real.is_none() { sim } else { None };
+        let (rate, var, commander_source) = match by_commander {
+            Some((rate, var, source)) => (rate, var, Some(source)),
+            None => match calibration::combine(real, counted, mapping.as_ref()) {
+                Some((rate, var)) => (rate, var, None),
+                None => continue,
+            },
         };
-        let real_share = match (real, sim.is_some() && mapping.is_some()) {
+        let real_share = match (real, counted.is_some() && mapping.is_some()) {
             (Some(r), true) => (1.0 / r.variance()) / (1.0 / var),
             (Some(_), false) => 1.0,
             (None, _) => 0.0,
         };
-        rows.push((id.to_string(), rate, var, real_share, None));
-    }
-    let z = 1.644_853_626_951_472_2;
-    let low = |rate: f64, var: f64| (rate - z * var.sqrt()).max(0.0);
-    // Rank ranges: redraw every estimate from its uncertainty and rank again by the same low end.
-    let n = rows.len();
-    let mut draws: Vec<Vec<usize>> = vec![Vec::with_capacity(1000); n];
-    let mut rng = Normal(0x9e37_79b9_7f4a_7c15);
-    for _ in 0..1000 {
-        let sample: Vec<f64> = rows.iter().map(|r| low(r.1 + r.2.sqrt() * rng.next(), r.2)).collect();
-        for i in 0..n {
-            draws[i].push(1 + sample.iter().filter(|x| **x > sample[i]).count());
+        let estimate = V2Estimate {
+            precon: id.to_string(),
+            rate,
+            lo: low(rate, var),
+            hi: (rate + z * var.sqrt()).min(100.0),
+            real_share,
+            commander_source,
+            sim_rate: sim.zip(mapping.as_ref()).map(|(s, m)| m.rate(s)),
+            rank: None,
+            rank_lo: None,
+            rank_hi: None,
+            standing: field.as_ref().zip(real).map(|(f, r)| calibration::standing(r, f)),
+        };
+        // A rank is for lists people have recorded playing; anything less is an estimate.
+        if real.is_some_and(|r| r.effective_games >= calibration::MIN_STANDING_GAMES) {
+            ranked.push((estimate, var));
+        } else {
+            estimated.push(estimate);
         }
     }
-    let mut precons: Vec<V2Estimate> = rows
-        .iter()
-        .zip(draws.iter_mut())
-        .map(|((id, rate, var, share, commander_source), d)| {
+    // Rank ranges: redraw every ranked rate from its uncertainty and rank again by the same low end.
+    let mut draws: Vec<Vec<usize>> = vec![Vec::with_capacity(1000); ranked.len()];
+    let mut rng = Normal(0x9e37_79b9_7f4a_7c15);
+    for _ in 0..1000 {
+        let sample: Vec<f64> = ranked.iter().map(|(e, var)| low(e.rate + var.sqrt() * rng.next(), *var)).collect();
+        for (i, d) in draws.iter_mut().enumerate() {
+            d.push(1 + sample.iter().filter(|x| **x > sample[i]).count());
+        }
+    }
+    let lows: Vec<f64> = ranked.iter().map(|(e, _)| e.lo).collect();
+    let mut precons: Vec<V2Estimate> = ranked
+        .into_iter()
+        .zip(draws)
+        .map(|((mut e, _), mut d)| {
             d.sort_unstable();
-            V2Estimate {
-                precon: id.clone(),
-                rate: *rate,
-                lo: low(*rate, *var),
-                hi: (rate + z * var.sqrt()).min(100.0),
-                real_share: *share,
-                commander_source: commander_source.clone(),
-                // Ranked by the low end of the 90% interval, so a few lucky games can't top the list.
-                rank: 1 + rows.iter().filter(|r| low(r.1, r.2) > low(*rate, *var) + 1e-9).count(),
-                rank_lo: d[d.len() / 20],
-                rank_hi: d[d.len() - 1 - d.len() / 20],
-                standing: field.as_ref().zip(records.get(id.as_str())).map(|(f, r)| calibration::standing(*r, f)),
-            }
+            // Ranked by the low end of the 90% interval, so a few lucky games can't top the list.
+            e.rank = Some(1 + lows.iter().filter(|l| **l > e.lo + 1e-9).count());
+            e.rank_lo = Some(d[d.len() / 20]);
+            e.rank_hi = Some(d[d.len() - 1 - d.len() / 20]);
+            e
         })
         .collect();
     precons.sort_by(|a, b| a.rank.cmp(&b.rank).then(a.precon.cmp(&b.precon)));
+    estimated.sort_by(|a, b| b.lo.total_cmp(&a.lo).then(a.precon.cmp(&b.precon)));
+    let (ranked, estimates) = (precons.len(), estimated.len());
+    precons.append(&mut estimated);
     Ok(RatingV2 {
         method: V2_METHOD,
         as_of,
@@ -1600,7 +1617,8 @@ pub async fn rating_v2_from(
         calibration,
         commander: commander.map(|c| c.test),
         split,
-        ranked: precons.len(),
+        ranked,
+        estimated: estimates,
         field,
         precons,
         note: V2_NOTE,

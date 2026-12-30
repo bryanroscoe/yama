@@ -833,17 +833,17 @@ async fn precon(pool: &SqlitePool, id: &str) -> AppResult<String> {
     if let Some(e) = v2.precons.iter().find(|e| e.precon == id) {
         let _ = writeln!(
             out,
-            "Rating v2 (experimental, {}): about {:.1}% expected wins in 4-player pods (90% interval {:.1} to {:.1}), rank {} of {} (range {} to {}), {:.0}% of its weight from real games. The simulation {} beside real games in the time-split test. {}",
+            "Rating v2 (experimental, {}): about {:.1}% expected wins in 4-player pods (90% interval {:.1} to {:.1}), {}, {:.0}% of its weight from real games. The simulation {} beside real games in the time-split test. {}",
             v2.method,
             e.rate,
             e.lo,
             e.hi,
-            e.rank,
-            v2.ranked,
-            e.rank_lo,
-            e.rank_hi,
+            match (e.rank, e.rank_lo, e.rank_hi) {
+                (Some(rank), Some(lo), Some(hi)) => format!("rank {rank} of {} (range {lo} to {hi})", v2.ranked),
+                _ => "an estimate, not ranked: too few recorded games of the stock list".into(),
+            },
             e.real_share * 100.0,
-            if v2.gate_passed { "earned a place" } else { "did not earn a place, so it only ranks precons without real games" },
+            if v2.gate_passed { "earned a place" } else { "did not earn a place, so it only estimates precons without real games" },
             v2.note
         );
     }

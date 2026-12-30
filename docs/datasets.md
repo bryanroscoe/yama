@@ -176,7 +176,8 @@ snapshots. This is the one place cumulative snapshots are differenced: for conse
 snapshots n₁ < n₂ games with rates r₁, r₂, the games between them imply
 (n₂r₂ − n₁r₁)/(n₂ − n₁). Gaps under 40 new games are pooled with the next snapshot. The
 recent rate weights each interval by its games and by recency at its midpoint (180-day half-life);
-the trend is the games-weighted slope across three or more intervals. The source reports a
+the trend is the games-weighted slope across three or more intervals. Both are shown, not rated: since
+29 Dec 2026 rating v2 reads the newest snapshot's whole record. The source reports a
 normalised 4-player rate rather than wins, so these are approximations with no binomial
 interval. A falling game count restarts the history; agreeing duplicates count once;
 conflicting, partial-capture, flagged, future and out-of-range figures are left out with a note.
