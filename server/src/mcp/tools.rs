@@ -517,7 +517,7 @@ pub(super) const TOOLS: &[Tool] = &[
                 "op_id":{"type":"string","minLength":8,"maxLength":64,"pattern":"^[A-Za-z0-9_-]+$","description":"Your own id for this change, so a retry makes it once."}
             },"required":["project","version","cards","op_id"],"additionalProperties":false})
         },
-        kind: Kind::Write { destroys: false },
+        kind: Kind::Write { destroys: true },
         offer: Offer::Everyone,
         search: false,
         handler: run!(super::print::remove),

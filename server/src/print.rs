@@ -731,13 +731,13 @@ pub enum Base {
     /// the write transaction (used by MCP's `set_print_project_art`).
     InProgress(i64),
     /// Cards added at the end of this version (the MCP's add_to_print_project): also refused when
-    /// the project was marked done or printed since the caller checked, when it had `logs` print
-    /// log entries (test sheets aside).
-    Append { version: i64, logs: i64 },
+    /// the project was marked done or printed since the caller checked, when its print log (test
+    /// sheets aside) is no longer `logs` ([`log_key`]).
+    Append { version: i64, logs: String },
     /// Card lines taken out or their counts changed at this version (the MCP's
     /// remove_from_print_project): refused, as `Append`, when the project was marked done or
     /// printed since the caller checked; the op is recorded with the save, so a retry finds it.
-    Lines { version: i64, logs: i64, op: LinesOp },
+    Lines { version: i64, logs: String, op: LinesOp },
 }
 
 /// The op a `Base::Lines` save records in `print_project_ops`.
@@ -749,21 +749,28 @@ pub struct LinesOp {
 
 /// Refused (a conflict saying `refusal`) when the project is no longer in progress, or has another
 /// number of print log entries (test sheets aside) than the caller saw.
-async fn check_unchanged(tx: &mut Transaction<'_, Sqlite>, owner: &str, id: &str, logs: i64, refusal: &str) -> AppResult<()> {
-    let (status, now_logs): (String, i64) = sqlx::query_as(
-        "SELECT status, (SELECT COUNT(*) FROM print_log WHERE owner_id = ? AND project_id = ? AND mode != 'alignment') FROM print_projects WHERE id = ? AND owner_id = ?",
-    )
-    .bind(owner)
-    .bind(id)
-    .bind(id)
-    .bind(owner)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or(AppError::NotFound("print project"))?;
-    if status != "in_progress" || now_logs != logs {
+async fn check_unchanged(tx: &mut Transaction<'_, Sqlite>, owner: &str, id: &str, logs: &str, refusal: &str) -> AppResult<()> {
+    let status: String = sqlx::query_scalar("SELECT status FROM print_projects WHERE id = ? AND owner_id = ?")
+        .bind(id)
+        .bind(owner)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or(AppError::NotFound("print project"))?;
+    if status != "in_progress" || log_key(&printed_rows(&mut **tx, owner, id).await?) != logs {
         return Err(AppError::Conflict(refusal.into()));
     }
     Ok(())
+}
+
+/// A project's print log entries (test sheets aside): id, page range and sheets, by id.
+pub async fn printed_rows<'e, E: sqlx::SqliteExecutor<'e>>(e: E, owner: &str, id: &str) -> AppResult<Vec<(String, Option<String>, i64)>> {
+    Ok(sqlx::query_as("SELECT id, pages, sheets FROM print_log WHERE owner_id = ? AND project_id = ? AND mode != 'alignment' ORDER BY id").bind(owner).bind(id).fetch_all(e).await?)
+}
+
+/// The print log as a caller saw it: an entry added, removed or replaced since (the same number
+/// of entries, another sheet printed) is a change.
+pub fn log_key(rows: &[(String, Option<String>, i64)]) -> String {
+    rows.iter().map(|(id, pages, sheets)| format!("{id}\u{1f}{}\u{1f}{sheets}", pages.as_deref().unwrap_or(""))).collect::<Vec<_>>().join("\u{1e}")
 }
 
 /// Save a project: make it, or replace its name and document. Returns it as stored.
@@ -790,11 +797,11 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
         }
         Base::Lines { version, logs, op } => {
             op_record = Some(op);
-            check_unchanged(&mut tx, owner, id, logs, "This project was marked done or printed while the change was being checked. Nothing was changed; read it again and decide again.").await?;
+            check_unchanged(&mut tx, owner, id, &logs, "This project was marked done or printed while the change was being checked. Nothing was changed; read it again and decide again.").await?;
             Base::Version(version)
         }
         Base::Append { version, logs } => {
-            check_unchanged(&mut tx, owner, id, logs, "This project was marked done or printed while the cards were being looked up. Nothing was added; read it again and decide again.").await?;
+            check_unchanged(&mut tx, owner, id, &logs, "This project was marked done or printed while the cards were being looked up. Nothing was added; read it again and decide again.").await?;
             Base::Version(version)
         }
         b => b,

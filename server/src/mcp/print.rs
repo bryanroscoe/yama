@@ -877,9 +877,9 @@ pub(super) async fn append(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     let mut cards = p["doc"]["cards"].as_array().cloned().unwrap_or_default();
     // Printed already: new cards go after the last card, so only in print order "added", and
     // only when every sheet printed is full of the cards before them (a printed sheet unchanged).
-    let printed: Vec<(Option<String>, i64)> =
-        sqlx::query_as("SELECT pages, sheets FROM print_log WHERE owner_id = ? AND project_id = ? AND mode != 'alignment'").bind(&user.id).bind(&id).fetch_all(pool).await?;
-    let logs = printed.len() as i64;
+    let rows = print::printed_rows(pool, &user.id, &id).await?;
+    let logs = print::log_key(&rows);
+    let printed: Vec<(Option<String>, i64)> = rows.into_iter().map(|(_, pages, sheets)| (pages, sheets)).collect();
     let full_printed: Vec<&(Option<String>, i64)> = printed.iter().filter(|(pages, _)| !is_reprint_pages(pages.as_deref())).collect();
     if !full_printed.is_empty() {
         let logged = full_printed.iter().map(|(pages, sheets)| last_sheet_printed(pages.as_deref(), *sheets)).max().unwrap_or(0);
@@ -1103,6 +1103,10 @@ pub(super) async fn remove(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         return Err(AppError::bad(format!("Print project {id} is marked done: cards are changed only on one in progress. Mark it in progress first if it isn't finished.")));
     }
     if p["version"].as_i64() != Some(version) {
+        // The same call, sent twice at once, may have just been saved by the other.
+        if let Some(done) = lines_op_before(pool, &user.id, op, &id, &asked).await? {
+            return Ok(format!("{done}\n{}", detail(pool, &user.id, &id).await?));
+        }
         return Err(AppError::Conflict(format!("Print project {id} is at version {}, not {version}: it changed since it was read. Read it again (get_print_projects) and decide again.", p["version"])));
     }
     let before = p["doc"]["cards"].as_array().cloned().unwrap_or_default();
@@ -1140,9 +1144,9 @@ pub(super) async fn remove(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         return Ok(format!("Print project {id} already prints those lines that way; nothing was changed.\n{}", detail(pool, &user.id, &id).await?));
     }
     // Printed already: only slots after the last sheet printed may change.
-    let printed: Vec<(Option<String>, i64)> =
-        sqlx::query_as("SELECT pages, sheets FROM print_log WHERE owner_id = ? AND project_id = ? AND mode != 'alignment'").bind(&user.id).bind(&id).fetch_all(pool).await?;
-    let logs = printed.len() as i64;
+    let rows = print::printed_rows(pool, &user.id, &id).await?;
+    let logs = print::log_key(&rows);
+    let printed: Vec<(Option<String>, i64)> = rows.into_iter().map(|(_, pages, sheets)| (pages, sheets)).collect();
     let full_printed: Vec<&(Option<String>, i64)> = printed.iter().filter(|(pages, _)| !is_reprint_pages(pages.as_deref())).collect();
     if !full_printed.is_empty() {
         let logged = full_printed.iter().map(|(pages, sheets)| last_sheet_printed(pages.as_deref(), *sheets)).max().unwrap_or(0);
@@ -1162,10 +1166,13 @@ pub(super) async fn remove(c: Ctx<'_>, args: &Value) -> AppResult<String> {
             return Err(AppError::bad(format!("printed_sheets: its print log goes up to sheet {logged}, past {said_sheets}.")));
         }
         let sheet = print::sheet(settings);
-        let fixed = (said_sheets * sheet.slots.max(0)) as usize;
+        if sheet.slots <= 0 {
+            return Err(AppError::bad(format!("Print project {id} has been printed and its sheet leaves no slot to print in: set its layout in Yama first, or make a new project.")));
+        }
+        let fixed = said_sheets.checked_mul(sheet.slots).and_then(|n| usize::try_from(n).ok()).ok_or_else(|| AppError::bad("printed_sheets: too large"))?;
         let (was, now) = (placements(&sheet, &before), placements(&sheet, &after));
         if let Some(moved) = (0..fixed).find(|&i| was.get(i).cloned().flatten() != now.get(i).cloned().flatten()) {
-            let slots = sheet.slots.max(1) as usize;
+            let slots = sheet.slots as usize;
             return Err(AppError::bad(format!(
                 "Print project {id}: that change would alter printed sheet {} (slot {} of {}), up to sheet {said_sheets} printed. Only cards after the printed sheets can change; make a new project for a reprint.",
                 moved / slots + 1,
@@ -4043,12 +4050,34 @@ mod tests {
         assert!(!err && said.contains("now version 3"), "{said}");
         let (err, said) = call(&app, &key, "remove_from_print_project", remove(3, "print-000003", json!([{"card": "l9"}]), json!({"printed_sheets": 0}))).await;
         assert!(err, "{said}");
+        let (err, said) = call(&app, &key, "remove_from_print_project", remove(3, "print-000003", json!([{"card": "l9"}]), json!({"printed_sheets": i64::MAX}))).await;
+        assert!(err && said.contains("too large"), "{said}");
+        // A log entry replaced while a change was checked (as many entries, another sheet printed): the save is refused.
+        let doc_now = || async { serde_json::from_str::<Value>(&sqlx::query_scalar::<_, String>("SELECT doc FROM print_projects WHERE id = 'proj-print-0001'").fetch_one(&pool).await.unwrap()).unwrap() };
+        let seen = crate::print::log_key(&crate::print::printed_rows(&pool, &a, "proj-print-0001").await.unwrap());
+        sqlx::query("DELETE FROM print_log WHERE id = 'log-p1'").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO print_log (id, owner_id, project_id, project_name, mode, sheets, pages, printed_at) VALUES ('log-p2', ?, 'proj-print-0001', 'Printed', 'fronts', 2, '1-2', 'now')").bind(&a).execute(&pool).await.unwrap();
+        let (doc3, copies3) = crate::print::clean_doc(&doc_now().await).unwrap();
+        let op = crate::print::LinesOp { op_id: "print-race-01".into(), asked: "x".into(), summary: "x".into() };
+        let raced = crate::print::save(&pool, &a, "proj-print-0001", "Printed", &doc3, copies3, crate::print::Base::Lines { version: 3, logs: seen, op }, None).await;
+        assert!(matches!(raced, Err(crate::error::AppError::Conflict(_))), "{raced:?}");
+        // Every slot left empty: nothing can be shown to stay where it was, so nothing changes.
+        let mut skipped = doc_now().await;
+        skipped["settings"]["skip"] = json!((0..9).collect::<Vec<i64>>());
+        let (mut skipped, copies) = crate::print::clean_doc(&skipped).unwrap();
+        assert_eq!(crate::print::sheet(&skipped["settings"]).slots, 0, "{}", skipped["settings"]);
+        crate::print::save(&pool, &a, "proj-print-0001", "Printed", &skipped, copies, crate::print::Base::Version(3), None).await.unwrap();
+        let (err, said) = call(&app, &key, "remove_from_print_project", remove(4, "print-000003", json!([{"card": "l9"}]), json!({"printed_sheets": 2}))).await;
+        assert!(err && said.contains("leaves no slot"), "{said}");
+        skipped["settings"]["skip"] = json!([]);
+        let (unskipped, copies) = crate::print::clean_doc(&skipped).unwrap();
+        crate::print::save(&pool, &a, "proj-print-0001", "Printed", &unskipped, copies, crate::print::Base::Version(4), None).await.unwrap();
         // Sorted by name, a change would move printed cards.
         let mut sorted = serde_json::from_str::<Value>(&sqlx::query_scalar::<_, String>("SELECT doc FROM print_projects WHERE id = 'proj-print-0001'").fetch_one(&pool).await.unwrap()).unwrap();
         sorted["settings"]["sort"] = json!("name");
         let (sorted, copies) = crate::print::clean_doc(&sorted).unwrap();
-        crate::print::save(&pool, &a, "proj-print-0001", "Printed", &sorted, copies, crate::print::Base::Version(3), None).await.unwrap();
-        let (err, said) = call(&app, &key, "remove_from_print_project", remove(4, "print-000004", json!([{"card": "l9"}]), json!({"printed_sheets": 1}))).await;
+        crate::print::save(&pool, &a, "proj-print-0001", "Printed", &sorted, copies, crate::print::Base::Version(5), None).await.unwrap();
+        let (err, said) = call(&app, &key, "remove_from_print_project", remove(6, "print-000004", json!([{"card": "l9"}]), json!({"printed_sheets": 2}))).await;
         assert!(err && said.contains("sorts its cards by name"), "{said}");
     }
 

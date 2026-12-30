@@ -17,7 +17,7 @@ get_print_projects	read
 make_print_project	write
 update_print_project	write
 add_to_print_project	write
-remove_from_print_project	write
+remove_from_print_project	destructive
 set_print_project_art	write
 record_print_batch	write
 get_print_profiles	read
@@ -126,7 +126,7 @@ get_print_projects	read
 make_print_project	write
 update_print_project	write
 add_to_print_project	write
-remove_from_print_project	write
+remove_from_print_project	destructive
 set_print_project_art	write
 record_print_batch	write
 get_print_profiles	read
@@ -235,7 +235,7 @@ get_print_projects	read
 make_print_project	write
 update_print_project	write
 add_to_print_project	write
-remove_from_print_project	write
+remove_from_print_project	destructive
 set_print_project_art	write
 record_print_batch	write
 get_print_profiles	read
@@ -344,7 +344,7 @@ get_print_projects	read
 make_print_project	write
 update_print_project	write
 add_to_print_project	write
-remove_from_print_project	write
+remove_from_print_project	destructive
 set_print_project_art	write
 record_print_batch	write
 get_print_profiles	read
@@ -453,7 +453,7 @@ get_print_projects	read
 make_print_project	write
 update_print_project	write
 add_to_print_project	write
-remove_from_print_project	write
+remove_from_print_project	destructive
 set_print_project_art	write
 record_print_batch	write
 get_print_profiles	read
@@ -560,7 +560,7 @@ get_print_projects	read
 make_print_project	write
 update_print_project	write
 add_to_print_project	write
-remove_from_print_project	write
+remove_from_print_project	destructive
 set_print_project_art	write
 record_print_batch	write
 get_print_profiles	read
