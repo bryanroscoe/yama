@@ -803,6 +803,22 @@ struct UpdateMe {
     advanced: Option<bool>,
 }
 
+/// A name someone goes by, as typed: trimmed, not blank, without line breaks or control
+/// characters, and at most `MAX_NAME` characters.
+pub(crate) fn chosen_name(name: &str) -> AppResult<&str> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(AppError::bad("your name can't be blank"));
+    }
+    if name.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')) {
+        return Err(AppError::bad("your name can't hold line breaks or control characters"));
+    }
+    if name.chars().count() > MAX_NAME {
+        return Err(AppError::bad(format!("your name can have at most {MAX_NAME} characters")));
+    }
+    Ok(name)
+}
+
 /// `PATCH /api/me`: change the name you go by, or turn Advanced on or off. The name is what
 /// playgroup members and the people you play with see; it starts as the Google profile's name
 /// and was fixed from then on. Shared pages never show it (they go by the handle). Refused while
@@ -811,18 +827,7 @@ async fn update_me(State(st): State<AppState>, CurrentUser(mut user): CurrentUse
     if body.display_name.is_none() && body.advanced.is_none() {
         return Err(AppError::bad("nothing to change"));
     }
-    let name = body.display_name.as_deref().map(str::trim);
-    if let Some(name) = name {
-        if name.is_empty() {
-            return Err(AppError::bad("your name can't be blank"));
-        }
-        if name.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')) {
-            return Err(AppError::bad("your name can't hold line breaks or control characters"));
-        }
-        if name.chars().count() > MAX_NAME {
-            return Err(AppError::bad(format!("your name can have at most {MAX_NAME} characters")));
-        }
-    }
+    let name = body.display_name.as_deref().map(chosen_name).transpose()?;
     st.limits.profile_writes.check_user(&user)?;
     if let Some(name) = name {
         sqlx::query("UPDATE users SET display_name = ? WHERE id = ?").bind(name).bind(&user.id).execute(&st.pool).await?;
