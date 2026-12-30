@@ -7,7 +7,7 @@ files:
   - web/src/print/GearParts.tsx
   - web/src/print/Presets.tsx
   - web/src/print/print.css
-looked: 2026-12-29 f24d6e9d8c5f every step on a real server with made-up data, laptop and phone
+looked: 2026-12-29 6fe9dbff7c3f local copy, laptop and phone; profiles one to a line, two papers merged, and a paper not calibrated; the rest of the Works list not repeated
 worked: 2026-12-29 f24d6e9d8c5f every step on a real server with made-up data, laptop and phone
 ---
 

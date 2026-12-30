@@ -850,6 +850,11 @@ button.pp-zoom-button.quiet.is-small {
   grid-template-columns: 132px minmax(0, 1fr);
 }
 
+/* Several in one fact, each its own when a long one wraps. */
+.pp-preset-facts dd > div + div {
+  margin-top: var(--s-1);
+}
+
 .pp-gauge-result {
   display: grid;
   gap: var(--s-1);

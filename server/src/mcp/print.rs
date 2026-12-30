@@ -1849,7 +1849,7 @@ pub(super) fn colour_words(s: &Value) -> Option<String> {
 fn delete_profile(a: &mut print::gear::Account, wanted: &str) -> AppResult<String> {
     use print::gear::pick;
     let Some(p) = a.profiles.iter().find(|p| p.id == wanted).cloned() else {
-        return Err(AppError::NotFound("print profile by that id: delete takes an id, not a name (get_print_profiles lists them)"));
+        return Err(AppError::NotFound("print profile with that id (delete takes an id, not a name: get_print_profiles lists them)"));
     };
     let stored: Value = serde_json::from_str(&p.settings).unwrap_or(Value::Null);
     let own: Vec<&str> = a
@@ -1863,11 +1863,12 @@ fn delete_profile(a: &mut print::gear::Account, wanted: &str) -> AppResult<Strin
     if ![&p.printer_id, &p.paper_id, &p.cutter_id].iter().all(|id| id.is_empty()) {
         said.push_str(" The printer, paper and cutter it named stay, with the numbers and sheets saved for them.");
     }
+    let mut lost: Vec<String> = own.iter().map(|w| format!("its own {w}")).collect();
     if sheets > 0 {
-        let _ = write!(said, " {sheets} sheet{} logged only on it went with it.", if sheets == 1 { "" } else { "s" });
+        lost.push(format!("{sheets} sheet{} logged only on it", if sheets == 1 { "" } else { "s" }));
     }
-    if !own.is_empty() {
-        let _ = write!(said, " So did its own {}.", own.join(", "));
+    if !lost.is_empty() {
+        let _ = write!(said, " Deleted with it: {}.", lost.join(", "));
     }
     said.push_str(" A project that used it keeps its layout and the numbers it was last saved with.");
     if p.is_default {
@@ -3197,7 +3198,7 @@ mod tests {
         let (err, said) = call(&app, &a_key, "record_print_calibration", json!({"profile": tray, "sheet": sheet("2026-12-29", 0.0, 0.3, 0.0)})).await;
         assert!(!err, "{said}");
         let (err, gone) = call(&app, &a_key, "save_print_profile", json!({"delete": true, "profile": tray})).await;
-        assert!(!err && gone.contains("Deleted print profile \"Tray\"") && gone.contains("1 sheet logged only on it went with it. So did its own back alignment"), "{gone}");
+        assert!(!err && gone.contains("Deleted print profile \"Tray\"") && gone.contains("Deleted with it: its own back alignment, 1 sheet logged only on it."), "{gone}");
         let (err, msg) = call(&app, &a_key, "save_print_profile", json!({"delete": true, "profile": tray})).await;
         assert!(err, "{msg}");
         let named: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM print_profiles WHERE owner_id = ? AND name = ?").bind(&a).bind(&tray).fetch_one(&pool).await.unwrap();
