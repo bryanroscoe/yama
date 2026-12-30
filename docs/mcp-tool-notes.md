@@ -72,8 +72,10 @@ game updates and existing member mappings are reused.
 - Real results are playgroup.gg's, with dated history: the all-time rate, an approximate recent
   rate between snapshots and its trend, or the commander's own figure when the list isn't rated.
 - `evidence.all_lists` adds Mythic Tools' wins over every list under the exact commanders. They
-  count toward the rating only for a precon without stock games that passed the leave-one-out
-  test.
+  count toward the rating only for a precon without stock games, released since the oldest precon
+  the figure could be tested on, and only while it passes the leave-one-out test.
+- A null rank in rating v2 means fewer than 40 recorded games of the stock list. Its win rate is an
+  estimate, mostly from simulation: say so, and never quote a place in the ranking for it.
 - Upgradeability grades run from 1 to 5 and come with their reasons, card examples and named
   reviews. A grade without support is null: that is not a low grade.
 - Each commander configuration has its own grade and comparison list. A swap that keeps the

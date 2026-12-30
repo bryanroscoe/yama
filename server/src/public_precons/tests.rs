@@ -964,7 +964,7 @@ async fn the_page_heads_the_estimates_and_ranks_a_deck_at_forty_stock_games() {
     };
     import(doc("island", "island-deck", "Island Deck", 447, 20.5)).await;
     import(doc("forest", "forest-deck", "Forest <Deck>", 39, 90.0)).await;
-    let app = crate::app(st.clone());
+    let app = crate::routes::app(st.clone());
     let at = |html: &str, what: &str| html.find(what).unwrap_or_else(|| panic!("{what} is missing"));
     let (island, forest) = ("href=\"/precons/island-deck\"><", "href=\"/precons/forest-deck\"><");
 
