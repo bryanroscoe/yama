@@ -11,7 +11,7 @@ files:
   - web/src/decks/listReading.ts
   - web/src/decks/VisibilityChoice.tsx
   - web/src/decks/ChooseHandle.tsx
-looked: 2026-12-27 375dbde6dc23 laptop and phone, first screens, production
+looked: 2026-12-30 c353ea198e5b local copy, laptop and phone, first screens
 worked: never
 ---
 

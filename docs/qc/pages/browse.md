@@ -5,8 +5,8 @@ routes:
   - /decks/browse/people
 files:
   - web/src/browse/
-looked: 2026-12-27 4cf9db9d873c laptop and phone, first screens, production
-worked: never
+looked: 2026-12-30 e7a192574fd1 local copy, laptop and phone, first screens, signed out, signed in and without JavaScript
+worked: 2026-12-30 e7a192574fd1 local copy, laptop and phone, first screens, signed out, signed in and without JavaScript
 ---
 
 Find a deck someone made public, or someone with public decks. For anyone. Shoot it signed out as well.

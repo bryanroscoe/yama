@@ -6,8 +6,8 @@ routes:
 files:
   - web/src/shared/
   - server/src/sharing/pages.rs
-looked: never
-worked: never
+looked: 2026-12-30 6f8911e988e7 local copy, laptop and phone, first screens, signed out, signed in and without JavaScript
+worked: 2026-12-30 6f8911e988e7 local copy, laptop and phone, first screens, signed out, signed in and without JavaScript
 ---
 
 Someone's public deck, and everything they share. Often the first page of Yama a stranger sees, so it is the app's own deck page and Decks list, without what is the owner's.

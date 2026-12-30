@@ -13,7 +13,7 @@ routes:
 files:
   - web/src/plan/
   - web/src/research/
-looked: never
+looked: 2026-12-30 c9df2c63fa18 local copy, laptop and phone, first screens of the list or deck page only
 worked: never
 ---
 

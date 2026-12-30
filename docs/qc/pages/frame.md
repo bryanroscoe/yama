@@ -27,7 +27,7 @@ files:
   - web/src/components/InstallBanner.tsx
   - web/src/components/RequireAccount.tsx
   - web/src/components/QueryError.tsx
-looked: never
+looked: 2026-12-30 48d23b43bc66 local copy, laptop and phone, first screens
 worked: never
 ---
 

@@ -8,7 +8,7 @@ files:
   - web/src/decks/SharingSettings.tsx
   - web/src/decks/ShareDeck.tsx
   - web/src/decks/share.css
-looked: 2026-12-27 fe817ce1dcaa laptop and phone, first screens, production
+looked: 2026-12-30 931fa6bafacd local copy, laptop and phone, first screens
 worked: never
 ---
 
