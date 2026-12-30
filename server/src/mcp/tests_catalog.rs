@@ -802,7 +802,7 @@ fn the_short_list_stands_on_its_own() {
 async fn the_short_list_answers_only_for_its_tools() {
     let (app, pool) = app().await;
     let (_, session) = user(&pool, "chat@example.com").await;
-    let mcp = key(&app, &session).await;
+    let mcp = key(&app, &session, Some("mcp")).await;
     let ask = |method: &'static str, params: Value| {
         let (app, mcp) = (app.clone(), mcp.clone());
         async move {
