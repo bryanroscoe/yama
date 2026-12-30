@@ -130,6 +130,13 @@ USAGE:
                                              100, and a label the deck's lists already have.
                                              Prints the cards in and out against the main
                                              deck; --dry-run prints them and writes nothing
+  yama-server deck share --owner EMAIL (--deck NAME | --all) --visibility private|link|public
+                         [--dry-run]
+                                             Change who can see a deck, or every live deck, as
+                                             Sharing does on the web, and print each deck's link.
+                                             Archived decks and ones a moderator took down stay
+                                             as they are, and so does what new decks start as.
+                                             --dry-run prints it and writes nothing
   yama-server collection add-deck --owner EMAIL --deck NAME [--move-same-printing |
                               --skip-same-printing] [--dry-run] [--json]
                                              Put the deck's cards in its deck box (made and
@@ -195,6 +202,11 @@ USAGE:
   yama-server user session EMAIL [--hours N]  Print a session token for EMAIL's existing
                                              account, good for N hours (default 2, at most
                                              24), for the polish screenshots (docs/polish.md)
+  yama-server user profile EMAIL [--handle HANDLE] [--name NAME] [--dry-run]
+                                             Set the account's handle (its profile is
+                                             /u/HANDLE), the name it goes by, or both, held to
+                                             the web's rules; if one is refused neither
+                                             changes. --dry-run checks and writes nothing
   yama-server user worker-key EMAIL --hash SHA256 [--days N] [--name NAME]
                                              Register a lab worker key (docs/lab-workers.md)
                                              that the worker machine made itself: only its
@@ -306,6 +318,10 @@ async fn main() -> anyhow::Result<()> {
             println!("{}", decks::cli::configure(&pool, &decks::cli::Configure::parse(&args[2..])?).await?);
             Ok(())
         }
+        Some("deck") if args.get(1).is_some_and(|a| a == "share") => {
+            println!("{}", sharing::cli::share(&pool, cfg.public_url.as_deref(), &sharing::cli::Share::parse(&args[2..])?).await?);
+            Ok(())
+        }
         Some("deck") => {
             let owner = flag_value(&args, "--owner").context("--owner EMAIL is required")?;
             let deck = flag_value(&args, "--deck").context("--deck NAME is required")?;
@@ -315,7 +331,7 @@ async fn main() -> anyhow::Result<()> {
                     let to = flag_value(&args, "--to").context("--to NEW is required")?;
                     decks::cli::rename(&pool, &owner, &deck, &to).await?
                 }
-                _ => anyhow::bail!("usage: yama-server deck archive|rename|configure --owner EMAIL --deck NAME [--to NEW | --name LABEL --list FILE [--dry-run]]"),
+                _ => anyhow::bail!("usage: yama-server deck archive|rename|configure|share --owner EMAIL --deck NAME [--to NEW | --name LABEL --list FILE [--dry-run] | --visibility private|link|public [--dry-run]]"),
             };
             println!("{done}");
             Ok(())
@@ -517,6 +533,10 @@ async fn main() -> anyhow::Result<()> {
                 // Only the token on stdout, so a script can read it (web/scripts/polish).
                 println!("{}", auth::cli_session(&pool, email, hours).await?);
                 eprintln!("A session for {email}, good for {hours} hours. It signs in as them: keep it private.");
+                Ok(())
+            }
+            Some("profile") => {
+                println!("{}", sharing::cli::profile(&pool, cfg.public_url.as_deref(), &sharing::cli::Profile::parse(&args[2..])?).await?);
                 Ok(())
             }
             Some("worker-key") => {

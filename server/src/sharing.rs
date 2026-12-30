@@ -14,6 +14,7 @@
 pub(crate) mod browse;
 #[cfg(test)]
 mod browse_tests;
+pub(crate) mod cli;
 mod html;
 mod report;
 mod want_sources;
@@ -251,36 +252,40 @@ struct SharingUpdate {
     share_lab_results: Option<bool>,
 }
 
+/// Give `user` the handle they chose, as typed, or with none take theirs away (and with it the
+/// profile). Refuses one that is badly shaped, reserved, filtered or someone else's.
+async fn set_handle(conn: &mut sqlx::SqliteConnection, user: &str, chosen: Option<&str>) -> AppResult<()> {
+    let handle = chosen.map(parse_handle).transpose()?;
+    if let Some(h) = &handle {
+        // The public text filter's words (`moderation/text.rs`): a handle is public by
+        // nature. Checked when one is chosen, not when one is looked up (`parse_handle`), so
+        // a handle someone already has keeps working and they can keep it.
+        let mine: Option<String> = sqlx::query_scalar("SELECT handle FROM users WHERE id = ?").bind(user).fetch_one(&mut *conn).await?;
+        if mine.as_deref() != Some(h.as_str()) && !crate::moderation::text::handle_ok(h) {
+            return Err(AppError::bad("that handle can't be used; pick another"));
+        }
+        let taken: Option<String> = sqlx::query_scalar("SELECT id FROM users WHERE handle = ? AND id <> ?").bind(h).bind(user).fetch_optional(&mut *conn).await?;
+        if taken.is_some() {
+            return Err(AppError::Conflict("That handle is taken. Pick another.".into()));
+        }
+    }
+    let res = sqlx::query("UPDATE users SET handle = ? WHERE id = ?").bind(&handle).bind(user).execute(&mut *conn).await;
+    if let Err(sqlx::Error::Database(e)) = &res
+        && e.is_unique_violation()
+    {
+        return Err(AppError::Conflict("That handle is taken. Pick another.".into()));
+    }
+    res?;
+    Ok(())
+}
+
 async fn put_sharing(State(st): State<AppState>, CurrentUser(user): CurrentUser, Json(body): Json<SharingUpdate>) -> AppResult<Json<Sharing>> {
     if let Some(v) = &body.new_deck_visibility {
         visibility(v)?;
     }
     if let Some(h) = &body.handle {
-        let h = match h.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
-            Some(h) => Some(parse_handle(h)?),
-            None => None,
-        };
-        if let Some(h) = &h {
-            // The public text filter's words (`moderation/text.rs`): a handle is public by
-            // nature. Checked when one is chosen, not when one is looked up (`parse_handle`), so
-            // a handle someone already has keeps working and they can keep it.
-            let mine: Option<String> = sqlx::query_scalar("SELECT handle FROM users WHERE id = ?").bind(&user.id).fetch_one(&st.pool).await?;
-            if mine.as_deref() != Some(h.as_str()) && !crate::moderation::text::handle_ok(h) {
-                return Err(AppError::bad("that handle can't be used; pick another"));
-            }
-            let taken: Option<String> =
-                sqlx::query_scalar("SELECT id FROM users WHERE handle = ? AND id <> ?").bind(h).bind(&user.id).fetch_optional(&st.pool).await?;
-            if taken.is_some() {
-                return Err(AppError::Conflict("That handle is taken. Pick another.".into()));
-            }
-        }
-        let res = sqlx::query("UPDATE users SET handle = ? WHERE id = ?").bind(&h).bind(&user.id).execute(&st.pool).await;
-        if let Err(sqlx::Error::Database(e)) = &res
-            && e.is_unique_violation()
-        {
-            return Err(AppError::Conflict("That handle is taken. Pick another.".into()));
-        }
-        res?;
+        let mut conn = st.pool.acquire().await?;
+        set_handle(&mut conn, &user.id, h.as_deref().map(str::trim).filter(|h| !h.is_empty())).await?;
     }
     if let Some(v) = &body.new_deck_visibility {
         sqlx::query("UPDATE users SET new_deck_visibility = ? WHERE id = ?").bind(v).bind(&user.id).execute(&st.pool).await?;
@@ -312,6 +317,22 @@ async fn share_all(State(st): State<AppState>, CurrentUser(user): CurrentUser, J
     set_live_decks(&mut tx, &user.id, v).await?;
     tx.commit().await?;
     Ok(Json(sharing(&st.pool, &user.id).await?))
+}
+
+/// One deck to a visibility, with a share token if it has none. The caller checks whose deck it
+/// is. A deck an admin took down stays private until an admin restores it (`moderation.rs`).
+pub(crate) async fn set_deck(conn: &mut sqlx::SqliteConnection, id: &str, v: &str) -> AppResult<()> {
+    if v != "private" {
+        crate::moderation::refuse_if_taken_down(&mut *conn, id).await?;
+    }
+    sqlx::query("UPDATE decks SET visibility = ?, share_token = COALESCE(share_token, ?), updated_at = ? WHERE id = ?")
+        .bind(v)
+        .bind(new_token())
+        .bind(now())
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
 }
 
 /// Every live deck of `owner` to one visibility, each with a share token of its own.

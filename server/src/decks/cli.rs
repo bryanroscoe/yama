@@ -165,6 +165,49 @@ pub async fn rename(pool: &SqlitePool, owner_email: &str, deck: &str, to: &str) 
     Ok(format!("renamed {name} to {} ({id})", to.trim()))
 }
 
+/// A command's arguments, read strictly: anything unknown, repeated or without its value is
+/// refused, so a mistyped `--dry-run` can't become a real run.
+pub struct Flags {
+    values: HashMap<String, String>,
+    switches: Vec<String>,
+}
+
+impl Flags {
+    /// `usage` is what `command` takes, for the message: `values` are followed by a value and
+    /// `switches` stand alone.
+    pub fn parse(command: &str, usage: &str, values: &[&str], switches: &[&str], args: &[String]) -> anyhow::Result<Flags> {
+        let mut flags = Flags { values: HashMap::new(), switches: vec![] };
+        let mut args = args.iter();
+        while let Some(flag) = args.next() {
+            if switches.contains(&flag.as_str()) {
+                flags.switches.push(flag.clone());
+                continue;
+            }
+            if !values.contains(&flag.as_str()) {
+                bail!("{command} doesn't take {flag:?}; it takes {usage}");
+            }
+            let given = args.next().filter(|v| !v.starts_with("--")).with_context(|| format!("{flag} needs a value"))?;
+            if flags.values.insert(flag.clone(), given.clone()).is_some() {
+                bail!("{flag} is given twice");
+            }
+        }
+        Ok(flags)
+    }
+
+    pub fn take(&mut self, flag: &str) -> Option<String> {
+        self.values.remove(flag)
+    }
+
+    /// The value of a flag the command can't do without; `what` names it ("EMAIL").
+    pub fn need(&mut self, flag: &str, what: &str) -> anyhow::Result<String> {
+        self.take(flag).with_context(|| format!("{flag} {what} is required"))
+    }
+
+    pub fn on(&self, switch: &str) -> bool {
+        self.switches.iter().any(|s| s == switch)
+    }
+}
+
 /// What `deck configure` was asked for.
 #[derive(Debug, PartialEq)]
 pub struct Configure {
@@ -176,34 +219,16 @@ pub struct Configure {
 }
 
 impl Configure {
-    /// The arguments after `deck configure`. Anything unknown, repeated or without its value is
-    /// refused: a mistyped `--dry-run` must not become a real run.
+    /// The arguments after `deck configure`.
     pub fn parse(args: &[String]) -> anyhow::Result<Configure> {
-        let (mut owner, mut deck, mut label, mut list, mut dry_run) = (None, None, None, None, false);
-        let mut args = args.iter();
-        while let Some(flag) = args.next() {
-            let value = match flag.as_str() {
-                "--dry-run" => {
-                    dry_run = true;
-                    continue;
-                }
-                "--owner" => &mut owner,
-                "--deck" => &mut deck,
-                "--name" => &mut label,
-                "--list" => &mut list,
-                other => bail!("deck configure doesn't take {other:?}; it takes --owner EMAIL --deck NAME --name LABEL --list FILE [--dry-run]"),
-            };
-            let given = args.next().filter(|v| !v.starts_with("--")).with_context(|| format!("{flag} needs a value"))?;
-            if value.replace(given.clone()).is_some() {
-                bail!("{flag} is given twice");
-            }
-        }
+        let usage = "--owner EMAIL --deck NAME --name LABEL --list FILE [--dry-run]";
+        let mut flags = Flags::parse("deck configure", usage, &["--owner", "--deck", "--name", "--list"], &["--dry-run"], args)?;
         Ok(Configure {
-            owner_email: owner.context("--owner EMAIL is required")?,
-            deck: deck.context("--deck NAME is required")?,
-            label: label.context("--name LABEL is required")?,
-            list: list.context("--list FILE is required")?.into(),
-            dry_run,
+            owner_email: flags.need("--owner", "EMAIL")?,
+            deck: flags.need("--deck", "NAME")?,
+            label: flags.need("--name", "LABEL")?,
+            list: flags.need("--list", "FILE")?.into(),
+            dry_run: flags.on("--dry-run"),
         })
     }
 }

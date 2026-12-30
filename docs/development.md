@@ -72,6 +72,8 @@ one-off commands against the same database:
 ./target/debug/yama-server deck rename --owner you@example.com --deck "riders of rohan" --to "Rohan"   # or: deck archive
 ./target/debug/yama-server deck configure --owner you@example.com --deck "riders of rohan" --name "Bracket 3" --list bracket-3.txt --dry-run
                                         # a new configuration of the deck with the file's list; drop --dry-run to make it
+./target/debug/yama-server deck share --owner you@example.com --all --visibility public --dry-run   # or: --deck "riders of rohan"
+./target/debug/yama-server user profile you@example.com --handle rohan --name "Sam" --dry-run       # either or both
 ./target/debug/yama-server import-calendar  # upcoming sets and Commander precon lists, once (daily with YAMA_AUTO_IMPORT=1)
 ./target/debug/yama-server import-plan ../commander-decks/data/planner/yama-plan.json --owner you@example.com --dry-run
                                         # prints the import report; drop --dry-run to import
@@ -87,6 +89,15 @@ one-off commands against the same database:
 proxy mark the deck already has for that card. A deck keeps one printing and one proxy mark per card, the
 first the list names; the command says which lines' it leaves out. It writes nothing when a card is unknown, the list isn't a legal
 100, or the deck already has a list with that label.
+
+`deck share` changes who can see one live deck, or all of them, by the web's own rules, and prints
+each deck's visibility before and after with its link. Archived decks stay as they are. A deck a
+moderator took down stays private: `--all` says so and `--deck` is refused. What the account's new
+decks start as, and whether its public decks may be listed in Browse, are the owner's to choose and
+don't change. `user profile` sets an account's handle and the name it goes by, checked as Sharing and
+account settings check them; when one is refused, neither changes. Both refuse an unknown or
+turned-off account and an argument they don't know, and `--dry-run` runs every check and writes
+nothing.
 
 `commander-decks` is a separate, private repository of deck lists and scripts; the paths above
 show the shapes these commands read. Other commands (`import-dataset`, `commander-evidence`,

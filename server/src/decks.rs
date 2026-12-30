@@ -1739,9 +1739,9 @@ async fn update_deck(
     }
     // Everything the request leaves alone is read here, inside the write transaction, so a
     // change to another field can't put back a name or box that someone changed meanwhile.
-    type Kept = (String, Option<String>, Option<String>, Option<i64>, String, Option<String>, Option<String>, Option<String>);
-    let (name, container, folder, bracket, visibility, parent_id, configuration, description): Kept =
-        sqlx::query_as("SELECT name, container_id, folder, bracket, visibility, parent_id, configuration, description FROM decks WHERE id = ? AND owner_id = ?")
+    type Kept = (String, Option<String>, Option<String>, Option<i64>, Option<String>, Option<String>, Option<String>);
+    let (name, container, folder, bracket, parent_id, configuration, description): Kept =
+        sqlx::query_as("SELECT name, container_id, folder, bracket, parent_id, configuration, description FROM decks WHERE id = ? AND owner_id = ?")
             .bind(&id)
             .bind(&user.id)
             .fetch_one(&mut *tx)
@@ -1771,9 +1771,8 @@ async fn update_deck(
         Some(n) if n.trim() != name => deck_name(&n)?,
         _ => name,
     };
-    // A deck an admin took down stays private until an admin restores it (`moderation.rs`).
-    if body.visibility.as_deref().is_some_and(|v| v != "private") {
-        crate::moderation::refuse_if_taken_down(&mut tx, &id).await?;
+    if let Some(v) = &body.visibility {
+        crate::sharing::set_deck(&mut tx, &id, v).await?;
     }
     let configuration = match body.configuration {
         Some(label) => configuration_label(label.as_deref())?,
@@ -1783,14 +1782,13 @@ async fn update_deck(
         return Err(AppError::bad("set deck ownership on its main deck"));
     }
     sqlx::query(
-        "UPDATE decks SET name = ?, folder = ?, container_id = ?, bracket = ?, visibility = ?, parent_id = ?, configuration = ?,
+        "UPDATE decks SET name = ?, folder = ?, container_id = ?, bracket = ?, parent_id = ?, configuration = ?,
                 description = ?, share_token = COALESCE(share_token, ?), updated_at = ? WHERE id = ?",
     )
     .bind(name)
     .bind(new_folder.unwrap_or(folder))
     .bind(body.container_id.unwrap_or(container))
     .bind(body.bracket.unwrap_or(bracket))
-    .bind(body.visibility.unwrap_or(visibility))
     .bind(body.parent_id.unwrap_or(parent_id))
     .bind(configuration)
     .bind(new_description.unwrap_or(description))

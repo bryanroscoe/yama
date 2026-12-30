@@ -97,7 +97,9 @@ Public (on the profile once it has a handle; a public deck can be listed in Brow
 search engines). Adding a deck asks who can
 see it (Public, Link only or Private) on the save step. The choice starts as the account's
 setting and is remembered for the next deck; each deck's Share button says who can see it and
-changes it afterwards. Check a deck's save has the same choice. A deck made without that step (copied from a precon, a Mythic Tools deck
+changes it afterwards. Since 29 Dec 2026 an admin can also change it from the server's command line, for
+one deck or all of an account's (`yama-server deck share`), and set the account's handle and name
+(`yama-server user profile`; [development.md](development.md#server-commands)). Check a deck's save has the same choice. A deck made without that step (copied from a precon, a Mythic Tools deck
 import, an assistant's staged deck) says what it starts as first; one Yama makes from a collection
 box or a plan's list always starts Private. A first public deck asks for a handle (on the save step and
 in the deck's Share sheet). Without one the deck is public by link; it joins the profile once a
