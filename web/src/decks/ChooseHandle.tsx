@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api, type Sharing } from "../api";
 import { useMe } from "../auth";
 import { Button, ErrorText, Field } from "../components/ui";
+import { forgetPublicPages } from "../shared/data";
 
 /** A handle as it would be stored: trimmed, without a leading @, lowercase. */
 export function typedHandle(raw: string): string {
@@ -27,6 +28,7 @@ export function useSaveHandle() {
     mutationFn: (handle: string) => api<Sharing>("/api/me/sharing", { method: "PUT", json: { handle: typedHandle(handle) } }),
     onSuccess: (s) => {
       qc.setQueryData(["sharing", userId], s);
+      forgetPublicPages(qc);
       void qc.invalidateQueries({ queryKey: ["decks"] });
       void qc.invalidateQueries({ queryKey: ["deck"] });
     },

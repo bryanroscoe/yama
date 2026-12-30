@@ -8,6 +8,7 @@ import { useCopy, VISIBILITY_CHOICES } from "./ShareDeck";
 import "./share.css";
 import { ask } from "../components/confirm";
 import { PublicDefaultDialog } from "./PublicDefaultPrompt";
+import { forgetPublicPages } from "../shared/data";
 
 /** A handle being typed, and the saved handle it was typed over. */
 export interface TypedHandle {
@@ -40,6 +41,7 @@ export function SharingSettings() {
   const [asking, setAsking] = useState(false);
   const done = (s: Sharing) => {
     qc.setQueryData(["sharing", userId], s);
+    forgetPublicPages(qc);
     void qc.invalidateQueries({ queryKey: ["decks"] });
     void qc.invalidateQueries({ queryKey: ["deck"] });
   };

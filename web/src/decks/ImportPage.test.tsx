@@ -21,6 +21,8 @@ const server = vi.hoisted(() => ({
   hold: null as Promise<void> | null,
   /** The commander's line is misspelt: it matches no card, and the preview suggests the card. */
   typo: false,
+  /** The shared deck's owner has stopped sharing it. */
+  revoked: false,
 }));
 
 const card = (oracle_id: string, name: string, board: string, extra: object = {}) => ({
@@ -53,6 +55,8 @@ vi.mock("../api", async (original) => ({
             }]
           : (server.two ? ["Riders of Rohan", "Second deck"] : ["Riders of Rohan"]).map((name) => ({ name, unknown: [], commander_marked: true, commander_guessed: false, cards: [card("o-cmd", "Test Commander", "commander", { can_be_commander: true, type_line: "Legendary Creature" }), card("o-sol", "Sol Ring", "main")] })),
       });
+    if (path === "/api/public/decks/tok")
+      return server.revoked ? Promise.reject(new Error("Not found")) : Promise.resolve({ name: "Theirs", handle: "friend", text: "1 Sol Ring" });
     if (path === "/api/decks" && method === "POST") return Promise.resolve({ id: "d1" });
     if (path === "/api/decks") return Promise.resolve([]);
     return Promise.resolve(null);
@@ -73,6 +77,7 @@ beforeEach(() => {
   server.two = false;
   server.hold = null;
   server.typo = false;
+  server.revoked = false;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -113,14 +118,14 @@ function typeHandle(text: string) {
   });
 }
 
-async function open() {
+async function open(at = "/decks/import") {
   const router = createMemoryRouter(
     [
       { path: "/decks/import", element: <ImportPage /> },
       { path: "/decks/:id", element: <p>The deck</p> },
       { path: "/decks", element: <p>Decks</p> },
     ],
-    { initialEntries: ["/decks/import"] },
+    { initialEntries: [at] },
   );
   await act(async () => {
     root.render(
@@ -165,6 +170,23 @@ describe("who can see a deck being added", () => {
     await act(async () => button("Add the deck")!.click());
     await until(() => router.state.location.pathname === "/decks/d1", "the save");
     expect(server.sent.find((c) => c.path === "/api/decks" && c.method === "POST")!.json).toMatchObject({ visibility: "link" });
+  });
+});
+
+describe("a copy of a shared deck", () => {
+  it("is read again on each visit, so a list no longer shared isn't filled in", async () => {
+    const box = () => host.querySelector("textarea")?.value ?? "";
+    await open("/decks/import?shared=tok");
+    await until(() => box().includes("Sol Ring"), "the shared list");
+
+    act(() => root.unmount());
+    // A closed page's answer goes on the next tick.
+    await new Promise((r) => setTimeout(r, 10));
+    server.revoked = true;
+    root = createRoot(host);
+    await open("/decks/import?shared=tok");
+    await until(() => host.textContent!.includes("That shared deck isn't available"), "the refusal");
+    expect(box()).toBe("");
   });
 });
 

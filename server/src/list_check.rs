@@ -78,12 +78,24 @@ struct CheckRequest {
 
 /// The printing behind a card's market price, as the deck page names it.
 #[derive(Serialize)]
-struct Printing {
+pub(crate) struct Printing {
     scryfall_id: String,
     set_code: String,
     set_name: String,
     collector_number: String,
     date: String,
+}
+
+impl From<&crate::deck_prices::Cheapest> for Printing {
+    fn from(p: &crate::deck_prices::Cheapest) -> Self {
+        Printing {
+            scryfall_id: p.scryfall_id.clone(),
+            set_code: p.set_code.clone(),
+            set_name: p.set_name.clone(),
+            collector_number: p.collector_number.clone(),
+            date: p.date.clone(),
+        }
+    }
 }
 
 /// One card of the list, shaped like the deck page's entry without anything of an account's.
@@ -213,13 +225,7 @@ async fn check_list(pool: &SqlitePool, text: &str, picked: &[String]) -> AppResu
                 entry: c.clone(),
                 card: card.cloned(),
                 cheapest_usd: price.map(|p| p.usd),
-                cheapest_printing: price.map(|p| Printing {
-                    scryfall_id: p.scryfall_id.clone(),
-                    set_code: p.set_code.clone(),
-                    set_name: p.set_name.clone(),
-                    collector_number: p.collector_number.clone(),
-                    date: p.date.clone(),
-                }),
+                cheapest_printing: price.map(Printing::from),
                 produced_mana: produced.get(&c.oracle_id).cloned().flatten(),
                 can_lead: card.is_some_and(crate::decks::can_lead),
             }

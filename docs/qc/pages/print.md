@@ -12,7 +12,7 @@ files:
   - web/src/print/ShareDialog.tsx
   - web/src/print/BatchDialog.tsx
   - web/src/print/print.css
-looked: 2026-12-29 44727ee75b3e projects, new, log and a shared page; laptop and phone, made-up data; the log's cut file notice not shown this time
+looked: 2026-12-30 6a6230073345 local copy, laptop and phone, first screens of the list or deck page only
 worked: never
 ---
 

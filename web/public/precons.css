@@ -129,9 +129,9 @@ nav a[aria-current=page],nav a:hover {
   padding:32px 0 28px
 }
 .hero-copy h1 {
-  font-size:88px;
-  line-height:.88;
-  margin-bottom:22px
+  font-size:64px;
+  line-height:.94;
+  margin-bottom:16px
 }
 .hero-copy>.dim {
   margin-top:16px;
@@ -560,7 +560,7 @@ textarea {
   max-width:850px
 }
 .art-heading h1 {
-  font-size:80px;
+  font-size:64px;
   margin-bottom:14px
 }
 .art-heading>p:not(.eyebrow) {
@@ -822,7 +822,9 @@ dd {
   white-space:nowrap;
   border:0
 }
-@media(min-width:1000px) {
+/* The left rail takes 232 px of a window from 900 px up (site-frame-v1.css), so the page's own
+   breakpoints count it: 1132 px of window is the 900 px of page they were drawn for. */
+@media(min-width:1232px) {
   .public-table:has(th:nth-child(6)) th:first-child {
     width:31%
   }
@@ -837,12 +839,9 @@ dd {
     padding-inline:10px
   }
 }
-@media(max-width:900px) {
+@media(max-width:1132px) {
   .public-hero {
     gap:28px
-  }
-  .hero-copy h1 {
-    font-size:72px
   }
   .source-strip>a {
     margin-left:0
@@ -922,9 +921,6 @@ dd {
   .table-note span {
     max-width:43ch
   }
-  .art-heading h1 {
-    font-size:64px
-  }
   .public-art {
     min-height:340px;
     padding-inline:28px
@@ -945,8 +941,7 @@ dd {
     padding:24px 0
   }
   .hero-copy h1 {
-    font-size:64px;
-    line-height:.9
+    font-size:48px
   }
   .hero-copy .lede {
     font-size:16px
@@ -1084,7 +1079,7 @@ dd {
     padding:26px 24px 52px
   }
   .art-heading h1 {
-    font-size:56px;
+    font-size:48px;
     line-height:.95
   }
   .art-heading>p:not(.eyebrow) {
@@ -1268,7 +1263,7 @@ summary, .more-filters summary { min-height:44px; align-content:center; }
 .share-finish { display:none; }
 /* Scryfall's art crop is 626 px wide: on wide screens it stays a window on the right, near its
    own size, and the wash takes it into the panel on the left, where the text sits. */
-@media(min-width:901px) {
+@media(min-width:1133px) {
   .public-art { --art-w:min(100%,820px); }
   .public-art>img { left:auto; width:var(--art-w); }
   /* A long title stays left of the art's clear part: it ran across it with no wash under the words. */
@@ -1355,6 +1350,7 @@ summary, .more-filters summary { min-height:44px; align-content:center; }
 /* 220px, not 280px: at tablet width the three panels fit one row instead of leaving one alone. */
 /* Cards in a row share its height: with align-items:start the four ended at four different depths. */
 .public-evidence { grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); }
+@media(min-width:601px) and (max-width:1132px) { .public-evidence { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 /* The interval's viewBox is 160 wide; at 100% width it was drawn centred, out of line with the text. */
 .public-panel .interval { width:160px; }
 /* The upgrade rubric (the only class-less table): its header and grades were centred,
@@ -1365,7 +1361,7 @@ table:not([class]) tbody th { white-space:nowrap; }
 /* "Other commander options" sat right under the open-able row above it. */
 .public-panel details + h3 { margin-top:24px; }
 /* Centred cells put each row's big figures (#1, 45.3%, 19.7%, $59.67) at different heights. */
-@media(min-width:901px) { .public-table td,.public-table tbody th { vertical-align:top; } }
+@media(min-width:1133px) { .public-table td,.public-table tbody th { vertical-align:top; } }
 /* "Sources & method ↗" broke over two lines beside the heading on phones (it fits on one). */
 .evidence-heading>a { white-space:nowrap; max-width:none; }
 .public-panel { padding:24px; }
@@ -1450,7 +1446,7 @@ a.source-chip:hover,a.source-chip:focus-visible {
 /* One line each when a commander leads more than one precon. */
 .commander-precon { display:block; margin-top:4px; }
 .commander-precon a { color:var(--text); }
-@media(min-width:901px) and (pointer:fine) {
+@media(min-width:1133px) and (pointer:fine) {
   .commander-table .commander-sources summary { min-height:24px; }
 }
 /* A phone row is the commander with its win rate beside it, then one line for the games with the
@@ -1590,5 +1586,5 @@ a.source-chip:hover,a.source-chip:focus-visible {
 .public-table .table-break strong { display:block; font-size:18px; }
 .public-table .table-break small { display:block; margin-top:4px; }
 .public-table .table-break:hover { background:none; }
-@media(max-width:900px) { .public-table tr.table-break { border-bottom:0; padding-bottom:0; } .public-table .table-break th { padding:16px 0 20px; } }
+@media(max-width:1132px) { .public-table tr.table-break { border-bottom:0; padding-bottom:0; } .public-table .table-break th { padding:16px 0 20px; } }
 @media(max-width:600px) { .public-filters>label.check { flex-basis:100%; } }

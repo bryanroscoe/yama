@@ -2,10 +2,11 @@
 .landing { max-width: 1320px; margin-inline: auto; padding: env(safe-area-inset-top) clamp(16px, 4vw, 48px) 28px; }
 .landing a:focus-visible, .landing-signin:focus-visible { outline: 2px solid var(--text); outline-offset: 5px; }
 /* The header and footer are the public pages' own (public/site-frame-v1.css); here they take the
-   landing's width instead of the reference pages'. */
-.landing .site-frame-header,
+   landing's width instead of the reference pages'. On a laptop the header is the left rail. */
 .landing .site-frame-footer { max-width: none; padding-inline: 0; }
-.landing .site-frame-header { border-bottom: 1px solid var(--line); }
+@media (max-width: 899px) {
+  .landing .site-frame-header { max-width: none; padding-inline: 0; border-bottom: 1px solid var(--line); }
+}
 .landing .site-frame-footer { margin-top: 0; }
 .landing-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; grid-template-areas: "hero signin" "explore signin" "account account"; gap: 32px; padding-block: 32px 48px; }
 .landing-hero.art-panel { grid-area: hero; min-height: 340px; display: grid; }

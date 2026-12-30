@@ -65,7 +65,8 @@ part of it). "Gap" rows are the backlog, in rough priority order inside each are
 | Add a deck's cards to the collection, optionally as proxies (Collect) | Collect sheet | `collect_deck` (staged; `same_printing` moves, adds or skips; `copies` names exact copies, for a card in several printings) | Both (2026-12-27): choosing which copies are proxies is the sheet's only, the tool follows the deck's marks and `copies`; exact copies are MCP only |
 | Deck check: scan or tick the cards physically in the box | Check, Scan pages | — | UI only (physical; camera) |
 | Share a deck (visibility, new link) | Share deck | — | **Gap (MCP)**, privacy-sensitive: stage it, never apply from Ask Claude |
-| Browse public decks (search, commander, colors, bracket, started from a precon) | Browse | `browse_public_decks` | Both (2026-11-12): the tool calls `sharing::browse::listed`, the function the page's route calls |
+| Browse public decks (search, commander, colors, bracket, started from a precon) | Browse | `browse_public_decks` | Both (2026-11-12): the tool calls `sharing::browse::listed`, the function the page's route calls. The page's sorts are its own; the tool lists the newest first |
+| Find people with public decks | Browse, People | `browse_public_decks` (search `@handle`) | The page only (30 Dec 2026): the tool finds one person's decks by handle, not the list of people |
 | Send a deck to Mythic Tools | Deck page | — | UI only (outside service hand-off) |
 | Archidekt link (send a deck to your own Archidekt account) | Deck page, More | — | UI only (outside service sign-in) |
 | Online play support (what the engine can't run) | Stats tab | — | **Gap (MCP)**, read |

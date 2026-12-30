@@ -15,6 +15,17 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-30-public-decks",
+    date: "2026-12-30",
+    title: "Public decks look like your own",
+    items: [
+      "A shared deck now opens as a full deck page: the art, every way to view the cards, a sample hand and the Stats tab. Profiles look like your Decks list. Neither needs an account.",
+      "Browse has a People tab with everyone who shares decks. Search decks by name, commander or @handle, and sort them by newest, name or bracket. Home shows the newest ones.",
+      "New decks now start public on older accounts too, unless you had already chosen what they start as. Decks you already have stay as they are. Sharing settings says which yours is, and changes it.",
+    ],
+    link: { to: "/decks/browse", label: "Browse decks" },
+  },
+  {
     id: "2026-12-30-copy-backs",
     date: "2026-12-30",
     title: "Copy another paper's back alignment",

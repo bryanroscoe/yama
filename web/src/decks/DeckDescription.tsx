@@ -35,7 +35,8 @@ export function whoSees(visibility: Visibility): string {
   return "This deck is private, so only you see it for now. Share the deck and they will see it too.";
 }
 
-function Paragraphs({ text }: { text: string }) {
+/** A description as written: text, never markup. The shared deck page draws it the same way. */
+export function Paragraphs({ text }: { text: string }) {
   return (
     <>
       {descriptionParagraphs(text).map((lines, i) => (

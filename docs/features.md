@@ -92,7 +92,7 @@ configurations, shared plans (groups of builds), copyable links and the account-
 each deck and plan has its own Share control. Trading with a friend is under Collection. A shared deck or collection never shows account details, prices paid,
 notes, containers, proxies, planner plans or games.
 
-Decks are public by default: an account made on or after November 12, 2026 starts its new decks
+Decks are public by default: an account starts its new decks
 Public (on the profile once it has a handle; a public deck can be listed in Browse and found by
 search engines). Adding a deck asks who can
 see it (Public, Link only or Private) on the save step. The choice starts as the account's
@@ -105,10 +105,20 @@ box or a plan's list always starts Private. A first public deck asks for a handl
 in the deck's Share sheet). Without one the deck is public by link; it joins the profile once a
 handle is chosen.
 
-An account from before public by default is asked once, on its Decks page: "Yama decks are now
+Since 30 Dec 2026 that includes accounts from before November 12, 2026, unless the account had
+answered the question below or chosen Link only. One that already had public decks, or chose Link
+only, is asked once, on its Decks page: "Yama decks are now
 public by default. Make yours public?" It chooses what new decks start as (Public, Link only or
 Private) and whether its existing decks change; none changes unless it says so, and until it
 answers its public decks stay on its profile only.
+
+A shared deck (`/d/<token>`) and a profile (`/u/<handle>`) are drawn by the app since 30 Dec 2026,
+with the deck page's own hero, card views and Stats tab, so they look like your own decks. A shared
+deck has Save a copy, Copy link, its other lists in a picker, a sample hand, Export and Report; its
+owner gets Open your deck. A profile has search, colors, bracket and sort once it holds eight decks.
+Neither needs an account. With JavaScript off, and for search engines, the server's own page is in
+the document. The pages the server still draws (precons, commanders, shared notes, collections, the
+text pages) have the app's left rail on a laptop.
 
 Every shared deck and profile page has a Report link: anyone can tell Yama's moderator what is
 wrong with it, without an account, and nothing about the sender is kept. In Admin, Moderation, an
@@ -313,7 +323,7 @@ Since 21 Nov 2026: proxies sort after priced real cards in Most valuable and sho
 
 ### Decks
 
-- Browse (`/decks/browse`, no account needed): decks people have made public, the most recently saved list first, with a search by deck or commander name and filters for commander, colors, declared bracket and "started from a precon" (worked out from the list: it still holds at least half of a precon's own cards). Open one for its full page, or save a copy to your own decks
+- Browse (`/decks/browse`, no account needed): decks people have made public, the most recently saved list first or sorted by name or bracket, with a search by deck name, commander or @handle and filters for commander, colors, declared bracket and "started from a precon" (worked out from the list: it still holds at least half of a precon's own cards). Open one for its full page, or save a copy to your own decks. People (`/decks/browse/people`, since 30 Dec 2026) lists everyone with a public deck, by number of decks or name, with a search by handle and each person's newest decks. Home shows the newest public decks with a way into both
 - A deck's cards show each one's rating mark in the list view and a Rating column in the table (since 8 Dec 2026)
 - The Decks list has folders (set in a deck's settings; imports set one too), a search by name or commander, filters by folder, color and declared bracket, and a sort by name, most recently changed or record (the Mythic Tools folder stays with the decks that import keeps up to date)
 - Since 7 Dec 2026 the Decks list also sorts by "Precon win rate": the model win rate, from the Precons table, of the stock precon each deck was started from (at least half that precon's own cards, basic lands aside, still in the list: the rule Browse uses for "started from a precon"), shown on each tile while sorted that way; decks not started from a rated precon go last. It rates the stock list, not yours. The option shows once a deck reads as started from a precon; `/api/decks` gives each deck's `precon_id`

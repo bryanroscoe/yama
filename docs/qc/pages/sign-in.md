@@ -9,7 +9,7 @@ files:
   - web/src/pages/Landing.tsx
   - web/src/pages/landing.css
   - web/src/oauth/
-looked: 2026-12-30 948ee57fb280 the consent page only, laptop and phone, local; the full list's wording on phone with made-up answers
+looked: 2026-12-30 5fab6839fc5f local copy, laptop and phone, first screens
 worked: never
 ---
 

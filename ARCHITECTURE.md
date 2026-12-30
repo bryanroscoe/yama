@@ -4,9 +4,9 @@ Yama (Yet Another Magic App) is a free Magic: The Gathering app for Commander pl
 in the browser, as an installable web app, and as a sideloaded Android app that updates itself. It
 does two jobs on one account: a **companion** for game night (life
 counter, playgroups and stats, cards, collection, prices, decks) and **online play** against
-friends or AI, with every game stored as a replay. A new account's decks are public by default
-(12 November 2026); an older account's decks, and everything else personal, stay private to the
-account unless its owner shares them ([Public by default and the navigation](#public-by-default-and-the-navigation-2026-11-12)).
+friends or AI, with every game stored as a replay. New decks are public by default
+(12 November 2026; every account since 30 December); everything else personal stays private to the
+account unless its owner shares it ([Public by default and the navigation](#public-by-default-and-the-navigation-2026-11-12)).
 
 This document has two parts:
 
@@ -375,9 +375,9 @@ into `/mcp` with a token scoped to that one question. Details:
 
 - **Owner isolation at every boundary.** Queries bind the owner; worker keys, script keys and
   leased Lab work are scoped to their owner; deleting an account removes its dependent data.
-- **Public pages are a separate projection.** They read only what is public. Since 12 November
-  2026 a new account's decks are public by default; an older account's decks stay as their
-  owner set them until it answers a one-time question, collection and wish list are opt-in,
+- **Public pages are a separate projection.** They read only what is public. New decks are
+  public by default (12 November 2026; every account since 30 December, unless it chose
+  otherwise); no existing deck changes without its owner, collection and wish list are opt-in,
   and playgroups, games and stats are never public
   ([Public by default and the navigation](#public-by-default-and-the-navigation-2026-11-12)). They never show account details, prices paid, notes, containers, proxies or games,
   and a shared plan never shows its owner's answers, ownership or shopping evidence.
@@ -476,7 +476,7 @@ section 4 is the first sketch; the current system is [above](#the-system-at-a-gl
 - **Cards, collection and prices:** [Mana symbols (2026-11-12)](#mana-symbols-2026-11-12), [Release calendar and What's new (2026-10-19)](#release-calendar-and-whats-new-2026-10-19), [A deck's cards in the collection, and Mythic re-imports (2026-10-23)](#a-decks-cards-in-the-collection-and-mythic-re-imports-2026-10-23), [Deck market values (2026-10-27)](#deck-market-values-2026-10-27), [A deck's price two ways (8 December 2026)](#a-decks-price-two-ways-8-december-2026), [Scan this deck (2026-10-29)](#scan-this-deck-2026-10-29), [Mythic Tools bridge (2026-10-31, proposal)](#mythic-tools-bridge-2026-10-31-proposal), [Store trips (2026-11-01)](#store-trips-2026-11-01), [Deleting collection containers (2026-11-02)](#deleting-collection-containers-2026-11-02), [Sell lists for store buylists (2026-11-02)](#sell-lists-for-store-buylists-2026-11-02), [Local buylist offers (2026-11-02)](#local-buylist-offers-2026-11-02), [Price history (2026-11-02)](#price-history-2026-11-02), [New cards' EDHREC rank history (2026-12-06)](#new-cards-edhrec-rank-history-2026-12-06), [A rating for every card (8 December 2026)](#a-rating-for-every-card-8-december-2026), [Recording printed copies in a deck box (2026-11-02)](#recording-printed-copies-in-a-deck-box-2026-11-02), [Sections in boxes, and scanning a box (16 November 2026)](#sections-in-boxes-and-scanning-a-box-16-november-2026).
 - **Decks, plans and sharing:** [Studio cut files for A4 (29 December 2026)](#studio-cut-files-for-a4-29-december-2026), [Printers, papers and cutters (28 December 2026)](#printers-papers-and-cutters-28-december-2026), [Calibrating a profile, not a project (28 December 2026)](#calibrating-a-profile-not-a-project-28-december-2026), [A meter for the cutter: reading the cut test sheet (27 December 2026)](#a-meter-for-the-cutter-reading-the-cut-test-sheet-27-december-2026), [Recommended choices in the print layout (27 December 2026)](#recommended-choices-in-the-print-layout-27-december-2026), [Same end first by hand, and calibration kept by how a sheet feeds (22 December 2026)](#same-end-first-by-hand-and-calibration-kept-by-how-a-sheet-feeds-22-december-2026), [Front in deck + two-sided in clear sleeve as the default for double-faced prints (18 December 2026)](#front-in-deck--two-sided-in-clear-sleeve-as-the-default-for-double-faced-prints-18-december-2026), [Sheet offset labels, outer-margin back cut guides, and trailing-edge + downward positioning (17 December 2026)](#sheet-offset-labels-outer-margin-back-cut-guides-and-trailing-edge--downward-positioning-17-december-2026), [Selective card reprints in Print proxies (17 December 2026)](#selective-card-reprints-in-print-proxies-17-december-2026), [Finished proxy batches in the collection, and adding to a print project (16 December 2026)](#finished-proxy-batches-in-the-collection-and-adding-to-a-print-project-16-december-2026), [Silhouette Electrostatic Mat, direct .studio3 export and Card Maker alignment (15 December 2026)](#silhouette-electrostatic-mat-direct-studio3-export-and-card-maker-alignment-15-december-2026), [Custom proxy cards (14 December 2026)](#custom-proxy-cards-14-december-2026), [Archidekt links (11 December 2026)](#archidekt-links-11-december-2026), [Print builder workbench and WYSIWYG feed directions (10 December 2026)](#print-builder-workbench-and-wysiwyg-feed-directions-10-december-2026), [The scanned card back (10 December 2026)](#the-scanned-card-back-10-december-2026), [Printing and cutting at home, the second day (8 December 2026)](#printing-and-cutting-at-home-the-second-day-8-december-2026), [What the first cut on a Cameo 5 Alpha taught (7 December 2026)](#what-the-first-cut-on-a-cameo-5-alpha-taught-7-december-2026), [Silhouette Card Maker layouts (7 December 2026)](#silhouette-card-maker-layouts-7-december-2026), [Print proxies: quality, upscaling, holo stamps, profiles and the print log (7 December 2026)](#print-proxies-quality-upscaling-holo-stamps-profiles-and-the-print-log-7-december-2026), [Printing proxies at home (6 December 2026)](#printing-proxies-at-home-6-december-2026), [Swap and sort checklists (4 December 2026)](#swap-and-sort-checklists-4-december-2026), [Where a plan came from (21 November 2026)](#where-a-plan-came-from-21-november-2026), [Plans don't wait for approval (20 November 2026)](#plans-dont-wait-for-approval-20-november-2026), [Swappable spares in the deck box (15 November 2026)](#swappable-spares-in-the-deck-box-15-november-2026), [Brackets, deck stats and exports (2026-10-19)](#brackets-deck-stats-and-exports-2026-10-19), [Deck import (2026-10-22)](#deck-import-2026-10-22), [Sharing and deck configurations (2026-10-28)](#sharing-and-deck-configurations-2026-10-28), [Review, installed decks and the Lab tab (2026-10-28)](#review-installed-decks-and-the-lab-tab-2026-10-28), [Check this deck (2026-11-01)](#check-this-deck-2026-11-01), [Deck configurations and quieter editing (2026-11-03)](#deck-configurations-and-quieter-editing-2026-11-03), [One plan page (2026-11-04)](#one-plan-page-2026-11-04), [Printing with MakePlayingCards (2026-11-05)](#printing-with-makeplayingcards-2026-11-05), [Plans: one plan per deck (2026-11-06)](#plans-one-plan-per-deck-2026-11-06), [Site design pass (2026-11-08)](#site-design-pass-2026-11-08), [Public by default and the navigation (2026-11-12)](#public-by-default-and-the-navigation-2026-11-12), [Check a deck without an account (2026-11-12)](#check-a-deck-without-an-account-2026-11-12).
 - **Assistants:** [Ask Claude, the advisor (2026-10-22)](#ask-claude-the-advisor-2026-10-22), [Yama's tools for Claude (MCP, 2026-10-22)](#yamas-tools-for-claude-mcp-2026-10-22).
-- **Navigation:** [Pages in the rail (27 December 2026)](#pages-in-the-rail-27-december-2026), [The slim rail and workspace pages (7 December 2026)](#the-slim-rail-and-workspace-pages-7-december-2026), [Navigation frame (2026-11-12)](#navigation-frame-2026-11-12).
+- **Navigation:** [Public pages drawn by the app (30 December 2026)](#public-pages-drawn-by-the-app-30-december-2026), [Pages in the rail (27 December 2026)](#pages-in-the-rail-27-december-2026), [The slim rail and workspace pages (7 December 2026)](#the-slim-rail-and-workspace-pages-7-december-2026), [Navigation frame (2026-11-12)](#navigation-frame-2026-11-12).
 
 ### The proposal (17 October 2026)
 
@@ -5418,3 +5418,39 @@ that will get updated as features are added." The method is [docs/qc/README.md](
 - **Drift only goes down.** 57 stylesheets hold 715 spacing values, 235 corners and 170 solid colors off the
   scales. (Washes and shadows, which have an opacity, and spacing in em aren't counted.) Rewriting them at once would risk every page, so each file's count is a ceiling
   (`design/system/drift.json`) that is lowered as pages are touched.
+
+### Public pages drawn by the app (30 December 2026)
+
+Bryan, 30 December 2026: "I really want the public commander pages to look a lot more like the
+private commander pages. It's kind of lame they look like they do. Also there needs to be an easier
+way to browse public decks and to browse public users and find decks. Also let's default everybody
+to having their decks be public please."
+
+**A shared deck and a profile are the app's pages.** `/d/<token>` and `/u/<handle>` were Rust HTML
+with their own stylesheet, and drifted from the deck page they stood for. The server now answers
+with the app's own document: the page's title, description, canonical address, `noindex` where it
+applies and link-preview tags in the head, and its old page inside `<noscript>`, so a search engine,
+a link preview and a reader without JavaScript lose nothing. The app then draws the page from
+`GET /api/public/decks/{token}/page` and `GET /api/public/people/{handle}` with the same components
+as the owner's deck page (`web/src/shared/`). Those answers are built from the same public
+projection as before: no account detail, price paid, box, note, proxy, plan, game or ownership.
+The subpages (report forms, downloads, a shared collection or want list) stay server pages.
+
+**Why not restyle the server's page.** A second copy of the hero, the card views and the Stats tab
+in Rust is what had drifted; each change to the deck page would have to be made twice.
+
+**The rest keep their markup and take the app's frame.** Precons, commanders, shared notes and the
+text pages have the app's left rail from 900 px up, in CSS alone (`web/public/site-frame-v1.css`),
+with the Decks pages listed under the tab. Their page titles are the app's size.
+
+**Browse has people.** `/decks/browse/people` lists accounts with a handle and at least one listed
+deck: the handle, how many decks, and the newest few. It shows nothing the profile doesn't. Browse
+also sorts, and finds decks by @handle. Home shows the newest public decks.
+
+**Everyone's default is public.** Migration 0135 covers the accounts from before 12 November that
+never answered the question, were still on Private and had no public deck: new decks start public,
+and the account counts as having taken it on. Private was what every account then started with, so
+one chosen on purpose there can't be told apart; the save step still shows the choice each time.
+Three things don't change: an answer someone gave or a Link only setting, every existing deck's own
+setting, and an older account that already had public decks,
+which is still asked, because its decks were shared when the privacy page said they weren't listed.

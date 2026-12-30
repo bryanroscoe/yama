@@ -10,6 +10,7 @@ describe("the Browse filters in the address", () => {
       colors: "RG",
       bracket: "3",
       precon: "any",
+      sort: "",
       page: 1,
     });
     // What makes no sense is no filter, so an old or mistyped link still shows decks.
@@ -20,7 +21,7 @@ describe("the Browse filters in the address", () => {
     expect(writeFilter(NO_FILTER).toString()).toBe("");
     expect(writeFilter({ ...NO_FILTER, q: "  " }).toString()).toBe("");
     expect(writeFilter({ ...NO_FILTER, q: "atraxa", colors: "WU", page: 2 }).toString()).toBe("q=atraxa&colors=WU&page=3");
-    const round = { q: "100%", commander: "Atraxa, Praetors' Voice", colors: "C", bracket: "4", precon: "goblin-precon", page: 4 };
+    const round = { q: "100%", commander: "Atraxa, Praetors' Voice", colors: "C", bracket: "4", precon: "goblin-precon", sort: "name" as const, page: 4 };
     expect(readFilter(writeFilter(round))).toEqual(round);
   });
 

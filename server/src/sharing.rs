@@ -16,6 +16,8 @@ pub(crate) mod browse;
 mod browse_tests;
 pub(crate) mod cli;
 mod html;
+mod pages;
+mod people;
 mod report;
 mod want_sources;
 mod research;
@@ -44,6 +46,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/me/sharing/decks", post(share_all))
         .route("/api/me/sharing/public-default", post(answer_public_default))
         .route("/api/public/decks/{token}", get(api_deck))
+        // The deck's and the profile's pages in the app, and the people Browse lists.
+        .route("/api/public/decks/{token}/page", get(pages::deck))
+        .route("/api/public/people", get(people::list))
+        .route("/api/public/people/{handle}", get(pages::profile))
         .route("/api/public/browse", get(browse::list))
         .route("/u", get(lookup))
         .route("/u/{handle}", get(html::profile))
@@ -74,7 +80,9 @@ pub fn router() -> Router<AppState> {
 /// Only these GET APIs bypass view-as resolution: their output has no account context.
 pub fn is_public_api(path: &str) -> bool {
     path == "/api/public/browse"
-        || path.strip_prefix("/api/public/decks/").is_some_and(valid_token)
+        || path == "/api/public/people"
+        || path.strip_prefix("/api/public/people/").is_some_and(|h| !h.is_empty() && !h.contains('/'))
+        || path.strip_prefix("/api/public/decks/").is_some_and(|t| valid_token(t.strip_suffix("/page").unwrap_or(t)))
         // A shared print project (print.rs `shared`): its token is 32 hex digits.
         || path.strip_prefix("/api/public/print/").is_some_and(|t| (1..=64).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
@@ -533,6 +541,12 @@ pub(crate) struct SharedDetails {
     /// (basis "shared": nothing the page doesn't already show).
     pub(crate) singles: crate::deck_prices::SinglesValue,
     pub(crate) printings: crate::deck_prices::PrintingsValue,
+    /// Each card's facts, the mana it makes, its cheapest printing and the prices of the
+    /// printings shown, for the page's lines.
+    pub(crate) info: HashMap<String, crate::cards::Card>,
+    pub(crate) produced: HashMap<String, Option<String>>,
+    pub(crate) cheapest: HashMap<String, crate::deck_prices::Cheapest>,
+    pub(crate) shown_prices: crate::deck_prices::PrintingPrices,
     /// The run and the plan's key, when the plan has a paired run with a list this deck or a
     /// listed configuration stands for.
     pub(crate) sim: Option<(crate::lab::RunListItem, String)>,
@@ -578,7 +592,8 @@ pub(crate) async fn shared_details(pool: &SqlitePool, d: &SharedDeck) -> AppResu
         Some(v) => crate::deck_checks::view(pool, Some(v), false).await?.result,
         None => None,
     };
-    let prices = crate::deck_prices::prices_for(pool, &d.list.iter().map(|c| c.oracle_id.as_str()).collect::<Vec<_>>()).await?;
+    let cheapest = crate::deck_prices::cheapest_for(pool, &d.list.iter().map(|c| c.oracle_id.as_str()).collect::<Vec<_>>()).await?;
+    let prices = crate::deck_prices::as_prices(&cheapest);
     // `cards` is `list` as the page shows it, card for card.
     let want = crate::deck_prices::wanted(d.list.iter().zip(&d.cards).map(|(l, c)| (l.oracle_id.as_str(), c.pieces.as_slice())));
     let shown = crate::deck_prices::printing_prices(pool, &want).await?;
@@ -691,6 +706,10 @@ pub(crate) async fn shared_details(pool: &SqlitePool, d: &SharedDeck) -> AppResu
         stats: crate::deck_stats::stats(pool, &d.list, &info).await?,
         singles: crate::deck_prices::singles(&serde_json::to_value(&d.list).map_err(anyhow::Error::from)?, &prices),
         printings,
+        info,
+        produced,
+        cheapest,
+        shown_prices: shown,
         sim,
         sim_matches,
         sim_current: states.first().map(|s| s.0.clone()),
@@ -947,6 +966,10 @@ pub(crate) struct ProfileDeck {
     pub(crate) color_identity: String,
     pub(crate) art: Option<(String, Option<String>, String)>,
     pub(crate) card_count: i64,
+    /// The bracket its owner declares.
+    pub(crate) bracket: Option<i64>,
+    /// When its current list was saved.
+    pub(crate) updated_at: String,
     /// The main list's own label ("Main" unless it has one), as its page names it.
     pub(crate) label: String,
     pub(crate) configurations: Vec<(String, String)>,
@@ -960,6 +983,8 @@ struct PublicRow {
     parent_id: Option<String>,
     configuration: Option<String>,
     current_version_id: Option<String>,
+    bracket: Option<i64>,
+    updated_at: String,
 }
 
 fn display_configuration(label: Option<&str>, name: &str, main: bool) -> String {
@@ -987,7 +1012,9 @@ fn legacy_configuration(label: &str) -> bool {
 
 pub(crate) async fn profile_decks(pool: &SqlitePool, owner: &str) -> AppResult<Vec<ProfileDeck>> {
     let rows: Vec<PublicRow> = sqlx::query_as(
-        "SELECT id, name, share_token, parent_id, configuration, current_version_id FROM decks
+        "SELECT id, name, share_token, parent_id, configuration, current_version_id, bracket,
+                COALESCE((SELECT v.created_at FROM deck_versions v WHERE v.id = decks.current_version_id), created_at) AS updated_at
+         FROM decks
          WHERE owner_id = ? AND archived = 0 AND visibility = 'public' AND taken_down_at IS NULL AND share_token IS NOT NULL
          ORDER BY lower(name)",
     )
@@ -1012,6 +1039,8 @@ pub(crate) async fn profile_decks(pool: &SqlitePool, owner: &str) -> AppResult<V
             color_identity: face.color_identity,
             art: face.art,
             card_count: face.card_count,
+            bracket: r.bracket,
+            updated_at: r.updated_at.clone(),
             label: public_text(&display_configuration(r.configuration.as_deref(), &r.name, r.parent_id.is_none()), true),
             configurations,
         });

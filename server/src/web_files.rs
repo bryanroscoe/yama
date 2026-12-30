@@ -92,6 +92,19 @@ impl WebFiles {
     pub async fn serve(self, req: Request) -> Result<Response, Infallible> {
         let path = req.uri().path().to_string();
         let kind = kind(&path);
+        // The app matches `/D/<token>` and `/d/<token>/` as it does `/d/<token>`, but only the last
+        // is the server's page, with its name, preview and `noindex`: send the others there.
+        if (req.method() == Method::GET || req.method() == Method::HEAD)
+            && let Some(mut to) = shared_page(&path)
+        {
+            if let Some(query) = req.uri().query() {
+                to.push('?');
+                to.push_str(query);
+            }
+            if let Ok(to) = HeaderValue::from_str(&to) {
+                return Ok(with_cache((StatusCode::PERMANENT_REDIRECT, [(header::LOCATION, to)]).into_response(), REVALIDATE));
+            }
+        }
         // For the shell, if this turns out to be an app route: the same conditional and
         // encoding headers.
         let (method, headers) = (req.method().clone(), req.headers().clone());
@@ -107,7 +120,9 @@ impl WebFiles {
         }
         // Shared proxy sheets (/print/s/<token>) are the app's page too: a link share isn't for
         // search engines, and a public one is listed on its owner's profile instead.
-        let unlisted = req_path_is_shared_print(&path);
+        // An address with an escaped first part (`/%64/<token>`) is the app's route too, and
+        // nobody's own link: never one to index.
+        let unlisted = req_path_is_shared_print(&path) || path.split('/').find(|s| !s.is_empty()).is_some_and(|s| s.contains('%'));
         let mut shell = Request::builder().method(method).uri("/index.html").body(Body::empty()).expect("shell request");
         *shell.headers_mut() = headers;
         let res = vary(self.index.oneshot(shell).await?.map(Body::new));
@@ -117,6 +132,20 @@ impl WebFiles {
         }
         Ok(res)
     }
+}
+
+/// The server's own address for a shared deck or a profile written another way (another case, a
+/// slash too many), which the web app would open as the same page. Only ever a path here: `/d/` or
+/// `/u/`, then one part of the address as it was sent.
+fn shared_page(path: &str) -> Option<String> {
+    let mut parts = path.split('/').filter(|s| !s.is_empty());
+    let (first, rest) = (parts.next()?, parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    let at = ["d", "u"].into_iter().find(|p| first.eq_ignore_ascii_case(p))?;
+    let to = format!("/{at}/{rest}");
+    (to != path).then_some(to)
 }
 
 /// A shared print project's page, `/print/s/<token>` (print.rs).
@@ -196,6 +225,28 @@ mod tests {
             assert_eq!(cache(&res), NO_STORE, "{path}");
             assert!(!text(res).await.contains("<title>"), "{path} answered with the shell");
         }
+    }
+
+    #[tokio::test]
+    async fn a_shared_deck_or_profile_written_another_way_goes_to_the_servers_page() {
+        let dir = dist();
+        let files = WebFiles::new(dir.path());
+        for (from, to) in [
+            ("/d/AbC123/", "/d/AbC123"),
+            ("/D/AbC123", "/d/AbC123"),
+            ("/U/Pat/", "/u/Pat"),
+            ("/D/AbC123?tab=stats", "/d/AbC123?tab=stats"),
+        ] {
+            let res = get(&files, from, &[]).await;
+            assert_eq!((res.status(), res.headers()[header::LOCATION].to_str().unwrap()), (StatusCode::PERMANENT_REDIRECT, to), "{from}");
+        }
+        assert_eq!(shared_page("//d//AbC123").as_deref(), Some("/d/AbC123"));
+        // The page itself, what sits under it, and other places aren't sent anywhere.
+        for path in ["/d/AbC123", "/d/AbC123/report", "/d", "/decks/AbC123", "/us/x"] {
+            assert_eq!(shared_page(path), None, "{path}");
+        }
+        assert_eq!(get(&files, "/%64/AbC123", &[]).await.headers()["x-robots-tag"], "noindex");
+        assert!(!get(&files, "/decks/browse", &[]).await.headers().contains_key("x-robots-tag"));
     }
 
     #[tokio::test]

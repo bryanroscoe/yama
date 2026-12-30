@@ -78,7 +78,7 @@ export function patternFor(pathname, matchers) {
     if (m.re.test(pathname) && (!best || m.statics > best.statics)) best = m;
   }
   if (best) return best.pattern;
-  // A server page (/precons/..., /u/..., /d/...): ids and slugs become :id.
+  // A server page (/precons/..., /u/.../wants, /d/.../report): ids and slugs become :id.
   return pathname
     .split("/")
     .map((seg, n) => (n > 1 && seg ? ":id" : seg))
@@ -93,11 +93,9 @@ export const SERVER_ROUTES = [
   "/precons/methodology",
   "/precons/:slug",
   "/commanders",
-  "/u/:handle",
   "/u/:handle/collection",
   "/u/:handle/wants",
   "/u/:handle/report",
-  "/d/:token",
   "/d/:token/report",
   "/print/s/:token/report",
   "/r/:token",
