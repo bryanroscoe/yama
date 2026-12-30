@@ -80,6 +80,9 @@ function ImportEditor() {
     enabled: !!shared,
     retry: false,
     staleTime: Infinity,
+    // Read once while this page is open, so a list being edited isn't replaced, and forgotten
+    // when it closes: its owner may have stopped sharing it by the next visit.
+    gcTime: 0,
   });
   const list = useListImport({
     initialText: () => sharedText(params),
