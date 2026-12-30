@@ -502,11 +502,9 @@ pub(super) const TOOLS: &[Tool] = &[
         name: "remove_from_print_project",
         aliases: &[],
         title: "Take cards out of a proxy print project, or change their copies",
-        description: "Take card lines out of one of their proxy print projects in progress, or change how many copies a line prints, \
-                      leaving its other lines, every picture, the card back, order and settings as they are. Name each line by card \
-                      name or line id (get_print_projects lists both; a name on several lines needs the line id). Give the version \
-                      get_print_projects shows. A project already printed changes only after its printed sheets (printed_sheets): \
-                      a change that would move a card on a printed sheet is refused.",
+        description: "Take card lines out of one of their proxy print projects in progress, or change a line's copies, by card name or \
+                      line id; the rest stays as it is. Give the version get_print_projects shows. A printed project changes only after \
+                      its printed sheets (printed_sheets).",
         schema: || {
             json!({"type":"object","properties":{
                 "project":{"type":"string","maxLength":200,"description":"The project's id or name."},

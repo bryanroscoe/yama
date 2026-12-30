@@ -936,8 +936,10 @@ fn descriptions_are_short_and_written_for_anyone() {
     // especially for the deck") about 390, to about 36,340; get_print_gear, save_print_gear,
     // save_print_numbers, save_printer_preset and record_studio_calibration (28 Dec 2026, Bryan:
     // "save these different offsets to the concept of a printer, cutter, and/or paper") about
-    // 1,050, to about 37,390.
-    assert!(total <= 37_500, "the descriptions are {total} characters in all");
+    // 1,050, to about 37,390; remove_from_print_project and set_print_project_art's card back (30 Dec
+    // 2026, an assistant cutting a project from 11 cards to 8 had to make a new one, with the
+    // default card back) about 330, to about 37,720.
+    assert!(total <= 37_800, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
     for word in his {
