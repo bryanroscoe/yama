@@ -34,7 +34,7 @@
     if (!doc.getElementById("results")) throw new Error("no results");
     return doc;
   };
-  const shown = () => results.querySelectorAll("tbody > tr").length;
+  const shown = () => results.querySelectorAll("tbody > tr:not(.table-break)").length;
   // After rows are appended the server's "Page 2 of 8" no longer describes the list.
   const recount = () => {
     const label = results.querySelector(".pagination > span");

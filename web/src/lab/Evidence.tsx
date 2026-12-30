@@ -104,8 +104,8 @@ export function RatingV2Section({ v2, id }: { v2: RatingV2 | undefined; id: stri
     <section className="lab-real">
       <h3>Rating v2 (experimental)</h3>
       <p style={{ margin: 0 }}>
-        About {rate(e.rate)} expected wins in 4-player pods ({rate(e.lo)} to {rate(e.hi)}), rank {e.rank} of {v2.ranked}
-        {e.rank_lo !== e.rank_hi ? `, somewhere from ${e.rank_lo} to ${e.rank_hi}` : ""}.{" "}
+        About {rate(e.rate)} expected wins in 4-player pods ({rate(e.lo)} to {rate(e.hi)})
+        {e.rank == null ? ", an estimate and not ranked: too few recorded games of the stock list" : `, rank ${e.rank} of ${v2.ranked}${e.rank_lo !== e.rank_hi ? `, somewhere from ${e.rank_lo} to ${e.rank_hi}` : ""}`}.{" "}
         {e.commander_source
           ? `No stock-list games yet: ${e.commander_source}'s games under this commander help estimate it.`
           : real === 100 ? "All of it comes from real games." : real === 0 ? "All of it comes from the simulation." : `${real}% of its weight comes from real games.`}
@@ -113,7 +113,7 @@ export function RatingV2Section({ v2, id }: { v2: RatingV2 | undefined; id: stri
       <p className="lab-note">
         {v2.gate_passed
           ? "The simulation earned its place beside real games in the time-split test."
-          : "The simulation hasn't earned a place beside real games in the time-split test, so it only ranks precons without real games."}
+          : "The simulation hasn't earned a place beside real games in the time-split test, so it only estimates precons without real games."}
       </p>
       <Details label="How it's tested">
         <p>{v2.note}</p>
@@ -122,7 +122,7 @@ export function RatingV2Section({ v2, id }: { v2: RatingV2 | undefined; id: stri
         {v2.commander && (
           <p>
             {v2.commander.source}'s games under the same commander{" "}
-            {v2.commander.used ? "join in for precons without stock games" : "don't join the rank"}: leaving out each of {v2.commander.precons} precons with stock games in turn,
+            {v2.commander.used ? "join in for precons without stock games" : "don't join the estimates"}: leaving out each of {v2.commander.precons} precons with stock games in turn,
             the error was {v2.commander.error_without?.toFixed(1) ?? "unknown"} squared points without them and {v2.commander.error_with?.toFixed(1) ?? "unknown"} with them.
           </p>
         )}

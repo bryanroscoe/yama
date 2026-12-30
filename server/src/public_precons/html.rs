@@ -155,10 +155,14 @@ fn standing_words(s: crate::precon_evidence::calibration::Standing, field: &crat
 }
 
 pub(super) fn rating_v2(v: &v2::Row, field: Option<&crate::precon_evidence::calibration::Field>, detailed: bool) -> String {
-    let mut out = format!(
-        "<span class=\"meta-rank\">#{}</span><small>{:.1}% est. ({:.1}–{:.1}%)</small>",
-        v.rank, v.rate, v.lo, v.hi
-    );
+    let mut out = match v.rank {
+        Some(rank) => format!("<span class=\"meta-rank\">#{rank}</span><small>{:.1}% est. ({:.1}–{:.1}%)</small>", v.rate, v.lo, v.hi),
+        None => format!("<span class=\"dim\">Estimated, not ranked</span><small>{:.1}% est. ({:.1}–{:.1}%)</small>", v.rate, v.lo, v.hi),
+    };
+    if !detailed && v.rank.is_some() {
+        let stock = (100.0 * v.real_share).round();
+        out.push_str(&if stock >= 100.0 { "<small>All from stock games</small>".into() } else { format!("<small>{stock:.0}% stock games, {:.0}% simulation</small>", 100.0 - stock) });
+    }
     let standing = v.standing.zip(field).map(|(s, f)| standing_words(s, f));
     if let Some((label, sentence)) = &standing {
         if detailed {
@@ -170,19 +174,22 @@ pub(super) fn rating_v2(v: &v2::Row, field: Option<&crate::precon_evidence::cali
     if detailed {
         write!(
             out,
-            "<details><summary>How this rank is made</summary><p>Estimated four-player win rate {:.1}%, 90% interval {:.1}–{:.1}%. Rank range {}–{}.</p><p>{}</p>",
+            "<details><summary>{}</summary><p>Estimated four-player win rate {:.1}%, 90% interval {:.1}–{:.1}%.{}</p><p>{}{}</p>",
+            if v.rank.is_some() { "How this rank is made" } else { "How this estimate is made" },
             v.rate,
             v.lo,
             v.hi,
-            v.rank_lo,
-            v.rank_hi,
-            match &v.commander_source {
-                Some(source) => format!(
-                    "No stock-list games yet: {}’s games under this commander help estimate it, mapped onto the stock-list results of the precons that have them.",
-                    e(source)
+            v.rank_lo.zip(v.rank_hi).map(|(lo, hi)| format!(" Rank range {lo}–{hi}.")).unwrap_or_default(),
+            match (&v.commander_source, v.rank) {
+                (Some(source), _) => format!(
+                    "No recorded stock-list games, so it isn’t ranked. The simulation and {} games under this commander give the estimate, mapped onto the stock-list results of the precons that have them.",
+                    possessive(source)
                 ),
-                None => format!("{:.0}% of the estimate’s weight is real games; the rest is the simulation.", 100.0 * v.real_share),
-            }
+                (None, None) if v.real.is_none() => "No recorded stock-list games, so it isn’t ranked. The simulation alone gives the estimate.".into(),
+                (None, None) => format!("Fewer than {:.0} recorded stock-list games, so it isn’t ranked yet.", crate::precon_evidence::calibration::MIN_STANDING_GAMES),
+                (None, Some(_)) => format!("{:.0}% of the estimate’s weight is real games of this stock list; the rest is the simulation.", 100.0 * v.real_share),
+            },
+            v.sim_rate.filter(|_| v.real.is_some() || v.commander_source.is_some()).map(|r| format!(" The simulation alone would say {r:.1}%.")).unwrap_or_default()
         )
         .unwrap();
         if let Some(r) = &v.real {
@@ -582,10 +589,11 @@ fn real(p: &Precon, detailed: bool) -> String {
         };
         write!(
             out,
-            "<span class=\"commander-games\"><strong>{:.1}%</strong> {}, any list: {} games{decks}</span>",
+            "<span class=\"commander-games\"><strong>{:.1}%</strong> {}, any list: {} games{decks}{}</span>",
             f.rate,
             e(&f.source),
-            count(f.games as i64)
+            count(f.games as i64),
+            f.typical.filter(|_| detailed).map(|t| format!(". Typical precon commander: {t:.1}%")).unwrap_or_default()
         )
         .unwrap();
     }
@@ -599,8 +607,8 @@ fn real(p: &Precon, detailed: bool) -> String {
                 e(&f.commander),
                 match counted {
                     Some(source) => format!(
-                        "With no stock-list games yet, {}’s figure helps estimate this deck’s rank, mapped onto the stock-list results of the precons that have them.",
-                        e(source)
+                        "With no stock-list games yet, {} figure helps estimate this deck’s win rate, mapped onto the stock-list results of the precons that have them.",
+                        possessive(source)
                     ),
                     None => "It isn’t part of this deck’s rank.".into(),
                 }
@@ -688,6 +696,7 @@ fn query_sorted(filters: &Filters, sort: &str, page: Option<usize>) -> String {
         ("y", &filters.y),
         ("set", &filters.set),
         ("s", sort),
+        ("est", &filters.est),
     ] {
         if !value.is_empty() {
             q.append_pair(key, value);
@@ -697,6 +706,10 @@ fn query_sorted(filters: &Filters, sort: &str, page: Option<usize>) -> String {
         q.append_pair("page", &page.to_string());
     }
     format!("/precons?{}", e(&q.finish()))
+}
+/// A source's name as an owner, escaped: "Playgroup.gg’s", "Mythic Tools’".
+fn possessive(name: &str) -> String {
+    format!("{}{}", e(name), if name.ends_with('s') { "’" } else { "’s" })
 }
 /// A column heading that sorts the table by it, best first.
 fn sort_heading(filters: &Filters, sort: &str, label: &str, note: &str) -> String {
@@ -738,9 +751,10 @@ pub(super) async fn index(
     let mut body = format!(
         "<section class=\"public-hero\"><div class=\"hero-copy\"><h1>Compare precons.</h1><p class=\"dim\">{total} stock decks</p></div>"
     );
-    let featured_rank = |p: &Precon| p.v2.as_ref().map(|v| v.rank).or(p.meta.as_ref().map(|m| m.rank));
+    let v2_rank = |p: &Precon| p.v2.as_ref().and_then(|v| v.rank);
+    let featured_rank = |p: &Precon| v2_rank(p).or(p.meta.as_ref().map(|m| m.rank));
     let featured = if data.rating_v2.is_some() {
-        data.precons.iter().filter(|p| p.v2.is_some()).min_by_key(|p| p.v2.as_ref().unwrap().rank)
+        data.precons.iter().filter(|p| v2_rank(p).is_some()).min_by_key(|p| v2_rank(p))
     } else {
         data.precons.iter().filter(|p| p.meta.is_some()).min_by_key(|p| p.meta.as_ref().unwrap().rank)
     };
@@ -759,7 +773,7 @@ pub(super) async fn index(
             )
             .unwrap();
         }
-        write!(body,"<div class=\"featured-copy\"><span class=\"source-chip\">Experimental rank #{}</span><h2>{}</h2><p>{}</p>{}<span class=\"featured-link\">View deck <span aria-hidden=\"true\">↗</span></span><small class=\"feature-credit\">{}</small></div></a>",featured_rank(p).unwrap_or_default(),e(&p.name),e(&p.commanders.join(" and ")),if p.meta.as_ref().is_some_and(|m|m.flagged)||p.v2.as_ref().is_some_and(|v|v.real_share==0.0&&v.commander_source.is_none()){"<small class=\"featured-caution\">Simulation limitations apply</small>"}else if p.v2.as_ref().is_some_and(|v|v.commander_source.is_some()){"<small class=\"featured-caution\">No stock-list games yet</small>"}else{""},credit(p)).unwrap();
+        write!(body,"<div class=\"featured-copy\"><span class=\"source-chip\">Experimental rank #{}</span><h2>{}</h2><p>{}</p>{}<span class=\"featured-link\">View deck <span aria-hidden=\"true\">↗</span></span><small class=\"feature-credit\">{}</small></div></a>",featured_rank(p).unwrap_or_default(),e(&p.name),e(&p.commanders.join(" and ")),if p.meta.as_ref().is_some_and(|m|m.flagged){"<small class=\"featured-caution\">Simulation limitations apply</small>"}else{""},credit(p)).unwrap();
     } else {
         body.push_str("<div class=\"hero-note\"><h2>No ranked matches.</h2><a href=\"/precons/methodology\">How we rank ↗</a></div>");
     }
@@ -785,11 +799,22 @@ pub(super) async fn index(
     if let Some(info) = &data.rating_v2 {
         write!(
             body,
-            "<p>Meta rank (rating v2) ranks {} by estimated four-player win rate, from recent real games of stock lists ({}){}. {}</p>",
+            "<p>Meta rank (rating v2) ranks {} by estimated four-player win rate, from every recorded real game of the stock list ({}){}. The more stock games a deck has, the more they count. {}</p>{}",
             if info.ranked == 1 { "1 precon".to_string() } else { format!("{} precons", count(info.ranked as i64)) },
             sources_line(info),
             info.simulation.as_deref().map(|n| format!(" and the simulation: {}", e(n))).unwrap_or_default(),
-            simulation_test(info).to_string() + &commander_test(info)
+            simulation_test(info),
+            if info.estimated == 0 {
+                String::new()
+            } else {
+                format!(
+                    "<p>{} more {} too few recorded stock games to rank. {} an estimate and no rank, listed after the ranked decks unless you mix them in.{}</p>",
+                    count(info.estimated as i64),
+                    if info.estimated == 1 { "has" } else { "have" },
+                    if info.estimated == 1 { "It gets" } else { "Each gets" },
+                    commander_test(info)
+                )
+            }
         )
         .unwrap();
     } else if data.meta_cohort >= 4 {
@@ -819,7 +844,7 @@ pub(super) async fn index(
                 " and, beneath, {}’s games for every list under the same commander. Those mix stock and upgraded lists and every pod size, so they describe the commander{}",
                 e(&by_commander.join(" and ")),
                 match data.rating_v2.as_ref().and_then(|i| i.commander.as_ref()).filter(|t| t.used) {
-                    Some(t) => format!("; {}’s count toward the rank only for precons without stock games, as described above", e(&t.source)),
+                    Some(t) => format!("; {}’s count only toward the estimates of precons without stock games, never a rank", e(&t.source)),
                     None => " and aren’t part of the rank".into(),
                 }
             )
@@ -865,7 +890,17 @@ pub(super) async fn index(
         )
         .unwrap();
     }
-    body.push_str("</select></label><button type=\"submit\" class=\"primary\">Apply</button><details class=\"more-filters\"");
+    body.push_str("</select></label>");
+    let estimated = data.rating_v2.as_ref().map_or(0, |i| i.estimated);
+    if estimated > 0 {
+        write!(
+            body,
+            "<label class=\"check\"><input type=\"checkbox\" name=\"est\" value=\"1\"{}>Mix estimated decks into the ranking</label>",
+            if filters.mix_estimates() { " checked" } else { "" }
+        )
+        .unwrap();
+    }
+    body.push_str("<button type=\"submit\" class=\"primary\">Apply</button><details class=\"more-filters\"");
     if !filters.c.is_empty() || !filters.y.is_empty() || !filters.set.is_empty() {
         body.push_str(" open");
     }
@@ -914,15 +949,23 @@ pub(super) async fn index(
     let start = (current - 1) * 24;
     write!(
         body,
-        "<div id=\"results\" data-matched=\"{matched}\"><p class=\"table-note\">{} of {total} decks</p>",
-        matched
+        "<div id=\"results\" data-matched=\"{matched}\"><p class=\"table-note\">{matched} of {total} decks{}</p>",
+        if estimated > 0 {
+            let shown = |ranked: bool| data.precons.iter().filter(|p| p.v2.as_ref().is_some_and(|v| v.rank.is_some() == ranked)).count();
+            format!(": {} ranked, {} estimated", shown(true), shown(false))
+        } else {
+            String::new()
+        }
     )
     .unwrap();
     if matched == 0 {
         body.push_str("<div class=\"empty-state\"><h2>No matching precons</h2><p>Try a commander, a different color or <a href=\"/precons\">clear the filters</a>.</p></div>");
     } else {
         body.push_str("<div class=\"public-table-wrap\"><table class=\"public-table\"><caption class=\"sr-only\">Stock precon comparison</caption><thead><tr><th scope=\"col\">Stock deck</th>");
-        body.push_str(&sort_heading(&filters, "meta", "Meta rank", if data.rating_v2.is_some() { "Real games and simulation" } else { "Sources combined" }));
+        body.push_str(&sort_heading(&filters, "meta", "Meta rank", match &data.rating_v2 {
+            Some(i) => i.simulation_engine.map_or("Stock games".to_string(), |engine| format!("Stock games, then {engine} simulation")),
+            None => "Sources combined".to_string(),
+        }.as_str()));
         for (i, source) in sources.iter().enumerate() {
             let label = format!("{} model", consensus::engine_family(&source.engine));
             if i == 0 {
@@ -932,10 +975,31 @@ pub(super) async fn index(
             }
         }
         body.push_str(&sort_heading(&filters, "power", "Computed power", "1–10 / plays like bracket"));
-        body.push_str(&sort_heading(&filters, "real", "Real games", if by_commander.is_empty() { "Stock lists" } else { "Stock lists, then any list" }));
+        let typical = data.precons.iter().flat_map(|p| &p.commander_games).find_map(|f| f.typical);
+        let real_note = match (by_commander.is_empty(), typical) {
+            (true, _) => "Stock lists".to_string(),
+            (false, None) => "Stock lists, then any list".into(),
+            (false, Some(t)) => format!("Stock lists, then any list (typically {t:.1}%)"),
+        };
+        body.push_str(&sort_heading(&filters, "real", "Real games", &real_note));
         body.push_str("<th scope=\"col\"><a href=\"/precons/methodology#upgradeability\">Upgradeability</a></th><th scope=\"col\">Sealed market</th></tr></thead><tbody>");
         let field = data.rating_v2.as_ref().and_then(|i| i.field.as_ref());
-        for p in data.precons.iter().skip(start).take(24) {
+        // By meta rank, a heading says where the ranking ends and the estimates begin.
+        let estimate = |p: &Precon| p.v2.as_ref().is_some_and(|v| v.rank.is_none());
+        let first_estimate = (filters.by_meta() && !filters.mix_estimates()).then(|| data.precons.iter().position(estimate)).flatten();
+        for (i, p) in data.precons.iter().enumerate().skip(start).take(24) {
+            if first_estimate == Some(i) {
+                write!(
+                    body,
+                    "<tr class=\"table-break\"><th scope=\"colgroup\" colspan=\"{}\"><strong>Estimated, not ranked</strong><small>Too few recorded games of the stock list to rank. The simulation{} what we have to go on.</small></th></tr>",
+                    6 + sources.len(),
+                    match data.rating_v2.as_ref().and_then(|i| i.commander.as_ref()).filter(|t| t.used) {
+                        Some(t) => format!(" and, for newer decks, {} games under the commander are", possessive(&t.source)),
+                        None => " is".into(),
+                    }
+                )
+                .unwrap();
+            }
             let thumb=p.art.as_ref().map(|a|format!("<img class=\"deck-thumb\" src=\"{}\" alt=\"\" loading=\"lazy\" width=\"64\" height=\"76\">",e(&a.url))).unwrap_or_default();
             write!(body,"<tr><th scope=\"row\"><a class=\"deck-link\" href=\"/precons/{}\">{thumb}<span><strong>{}</strong><small>{}</small><span class=\"deck-meta\">{}<span>{} / {}</span></span></span></a><small class=\"thumb-credit\">{}</small></th><td class=\"meta-cell\" data-label=\"Meta rank\">{}</td>",e(&p.id),e(&p.name),e(&p.commanders.join(" and ")),colors(p),e(&p.set_code),e(p.released.as_deref().and_then(|s|s.get(..4)).unwrap_or("—")),credit(p),meta(p,field,false)).unwrap();
             for source in &sources {
@@ -1134,17 +1198,18 @@ pub(super) async fn methodology(
         "<div class=\"public-intro\"><p class=\"eyebrow\">Sources and methods</p><h1>Precon methodology</h1><p class=\"lede\">How results, upgrade assessments and market references are collected.</p></div><nav class=\"method-nav\" aria-label=\"Methodology sections\"><a class=\"button\" href=\"#upgradeability\">Upgradeability</a><a class=\"button\" href=\"#v2\">Rating v2</a><a class=\"button\" href=\"#meta\">Meta rank v1</a><a class=\"button\" href=\"#simulation\">Simulation</a><a class=\"button\" href=\"#real\">Real games</a><a class=\"button\" href=\"#sources\">Sources</a></nav><div class=\"public-prose\"><section id=\"upgradeability\"><h2>Upgradeability</h2><p>Upgradeability is Yama’s judgment of improvements that retain the precon’s main theme. Each commander configuration has its own assessment, including in-box alternatives and supported on-theme commander swaps. A replacement strategy is a separate deck build. Each grade needs a published guide covering that commander, at least two checked nonstock card examples, and written reasons covering card support, commander payoff and restrictions. The guide supplies evidence; Yama assigns the grade. Reviewer grades remain in their original scales. The old unsupported estimates were withdrawn on October 27, 2026.</p></section><section id=\"meta\"><p class=\"eyebrow\">Experimental / v1</p><h2>What the meta rank means</h2><p>Meta means agreement across evidence sources, rather than a forecast for your local playgroup. We use only stock lists with at least 20 real games and 20 simulated appearances in every published engine. At least four decks must qualify. Unranked decks remain browsable.</p><div class=\"formula\">Meta score = ½ real-game percentile<br>+ ½ mean simulation percentile</div><p>We re-rank each source within that same shared cohort. Higher is better: the lowest value scores 0, the highest 100, with tied values given their average rank. For n decks, percentile = 100 × (number below + (number equal − 1) / 2) / (n − 1). Real games use the reported four-player-normalized win rate; each engine uses its fitted strength. The score’s descending order gives the meta rank; tied scores share a rank. Filtering this page never changes the cohort or rank.</p><p>The two evidence groups have equal editorial weight. Phase and Forge, when both published, share the simulation half; extra runs from one engine cannot add votes. These weights have not been optimized or validated as a win prediction. Prices, popularity and reviewer opinion have no weight. Sources are dated but not age-weighted, so older results need care.</p><p>Engine confidence warnings remain visible and do not change the score or select the cohort: some warnings already use disagreement with real games, so filtering by those warnings would favor agreement by construction. The meta score has no probability interpretation or confidence interval. Large source disagreements and wide simulation intervals remain reasons to inspect a deck.</p><h3>Why there is no blended win-rate forecast yet</h3><p>A simulation’s opponents are a closed precon field; real games have different opponents, pilots and selection effects. Averaging those percentages would hide those differences. We show the separate model and observed win rates. A future forecast needs a declared target field, validation against held-out real results, and an interval that includes calibration error. More simulated games alone cannot establish real-world accuracy.</p></section><section id=\"simulation\"><p class=\"eyebrow\">The lab</p><h2>What simulation measures</h2><p>Four-player stock-precon pods are fitted with a Plackett–Luce finishing-order model, including turn-position effects. The model win rate estimates a deck’s chance against three random opponents from that run’s field. A 25% baseline represents four equally strong decks. Observed wins are the raw fraction of scored appearances won; they can differ because opponents and seats differ.</p><p>Intervals use the published game-cluster bootstrap and their stated coverage level. They describe sampling uncertainty within this simulation, not AI or rules accuracy. Rank ranges can be wide and overlapping. Known engine/AI limitations remain attached to their deck. An unreliable simulation is evidence to investigate, not a reliable power judgment.</p><p>Failures and timeouts are excluded, not counted as losses. Turn/action-cap finishes retained by the analysis have no winner. Legacy imports may carry a generic difficulty label without recording the Forge profile; that profile remains unverified unless the reviewed source notes document it. Each engine keeps its own field, scoring, build and dates; percentiles on a shared subset make orderings comparable, but cannot remove differences in their original opponent fields.</p>",
     );
     let v2_section = format!(
-        "<section id=\"v2\"><p class=\"eyebrow\">Experimental / v2</p><h2>Rating v2: the default rank</h2><p>Rating v2 estimates each stock precon’s four-player win rate from real games, read over time. A real-game source reports cumulative snapshots; the games played between two snapshots give that period’s rate. Periods are pooled to at least 40 games and weighted toward recent play with a 180-day half-life, and a precon’s trend is the change in those rates per month. A precon with fewer than 40 games between its snapshots is rated on the source’s all-time figure instead, trusted as no more than 40 games so an old record can’t outrank fresh ones. Uploading a new dataset revision updates every rank within minutes.</p><h3 id=\"standing\">Standing: ahead of, in or behind the pack</h3><p>Stock precons sit close together. Once each one’s sampling noise is taken out, their real win rates spread only a few points around the average, so a rank alone overstates the differences. Each precon with at least 40 recorded stock games also gets a standing. It reads every recorded game at full weight, where the rank leans on recent ones, because only the whole record has the games to show differences this small. So a precon can rank low on its recent games and still stand ahead on its record. The average is taken over all those precons’ games. A precon’s rate is first pulled toward it by how few games the precon has, because the best and worst records on a short list are partly luck. It stands ahead of the pack or behind it only when the 90% interval of what is left clears the average. Otherwise it is in the pack: its games can’t tell it from average. One with fewer than 40 games isn’t placed. A standing is Yama’s reading of recorded games, not a tier anyone assigned, and not a forecast for your table.</p><p>The simulation joins in only on merit. It is one engine’s games, named below, from tournaments of stock precons in balanced four-player pods, pooled across runs of one engine version and counting only pods of four stock lists. We choose Forge, whose results have tracked real games more closely than Phase’s. Precons are ranked by the low end of their 90% interval, so a deck with a few lucky games can’t top the list. Every few minutes the rating rebuilds a test: freeze everything known six weeks ago, predict each precon’s real games since, and compare. The simulation gets weight beside real games only when that combined prediction beats real games alone, with a 90% interval clear of zero. Until then it ranks only precons with no real games, mapped onto the real-game scale. Each estimated win rate shows a 90% interval, and each rank a range drawn from that uncertainty; the share of weight from real games is on each deck’s page.</p><p>{}</p><p>Real-game results come from different pilots, opponents and selection effects than our simulation, and none of this is a forecast for your table. Decks with no real games, no simulated result and no tested commander figure stay unranked.</p></section>",
+        "<section id=\"v2\"><p class=\"eyebrow\">Experimental / v2</p><h2>Rating v2: the default rank</h2><p>Rating v2 ranks a stock precon on its real games: every game a real-game source has recorded for that exact list, at full weight. The rate is then pulled toward what the simulation expects, by how few games there are. How hard it pulls is measured, not chosen: we compare the simulation with the precons that have real games, take out the luck in their records, and use the error that is left. With around a thousand games a precon’s own record is most of its rating; with a hundred, the simulation still matters. Uploading a new dataset revision updates every rank within minutes.</p><p>Until December 29, 2026 the rating read only recent games and took the simulation as far more exact than it is, so a precon’s own record counted for too little. We checked the change by freezing the data at five past dates and predicting the games played after each: the new method was closer every time.</p><h3 id=\"estimated\">Estimated, not ranked</h3><p>A precon with fewer than 40 recorded stock games gets an estimated win rate and no rank, because nobody has shown how that list does at a table. The estimates follow the ranked decks; “Mix estimated decks into the ranking” puts each where its estimate would fall. An estimate comes from the simulation, which plays the actual stock list. A source that records games by commander can join in for precons released since the oldest one we could test it on. Before that, a commander’s games are mostly people’s own decks, and we have nothing to show that they describe the precon.</p><h3 id=\"standing\">Standing: ahead of, in or behind the pack</h3><p>Stock precons sit close together. Once each one’s sampling noise is taken out, their real win rates spread only a few points around the average, so a rank alone overstates the differences. Each precon with at least 40 recorded stock games also gets a standing. It reads the record alone, without the simulation. The average is taken over all those precons’ games. A precon’s rate is first pulled toward it by how few games the precon has, because the best and worst records on a short list are partly luck. It stands ahead of the pack or behind it only when the 90% interval of what is left clears the average. Otherwise it is in the pack: its games can’t tell it from average. One with fewer than 40 games isn’t placed. A standing is Yama’s reading of recorded games, not a tier anyone assigned, and not a forecast for your table.</p><h3>How the simulation joins in</h3><p>It joins in only on merit. It is one engine’s games, named below, from tournaments of stock precons in balanced four-player pods, pooled across runs of one engine version and counting only pods of four stock lists. We choose Forge, whose results have tracked real games more closely than Phase’s. Precons are ranked by the low end of their 90% interval, so a deck with a few lucky games can’t top the list. Every few minutes the rating rebuilds a test: freeze everything known six weeks ago, predict each precon’s real games since, and compare. The simulation gets weight beside real games only when that combined prediction beats real games alone, with a 90% interval clear of zero. Until then the ranks are real games alone, and it only estimates precons without them, mapped onto the real-game scale. Each estimated win rate shows a 90% interval, and each rank a range drawn from that uncertainty; the share of weight from real games is on each deck’s page.</p><p>{}</p><p>Real-game results come from different pilots, opponents and selection effects than our simulation, and none of this is a forecast for your table. Decks with no real games, no simulated result and no tested commander figure have no estimate either.</p></section>",
         match &rating {
             Some(info) => format!(
-                "Currently {} of the catalog's {total} precons are ranked, as of {}. Real-game sources for stock lists: {}. {}{}{}",
+                "Currently {} of the catalog's {total} precons are ranked, as of {}, and {} more are estimated. Real-game sources for stock lists: {}. {}{}{}",
                 info.ranked,
                 when(&info.as_of.format("%Y-%m-%d").to_string()),
+                info.estimated,
                 sources_line(info),
                 info.simulation.as_deref().map(|n| format!("Simulation: {}. ", e(n))).unwrap_or_default() + simulation_test(info) + &commander_test(info),
                 match commander_sources(&info.sources).as_slice() {
                     [] => String::new(),
-                    names => format!(" Shown beside the rank, not in it: {}, by commander.", e(&names.join(" and "))),
+                    names => format!(" Shown beside the ranks, never in them: {}, by commander.", e(&names.join(" and "))),
                 },
                 source_credits(&info.sources)
             ),
@@ -1178,7 +1243,7 @@ pub(super) async fn methodology(
     } else {
         body.push_str("<p>No simulation ranking has been published yet.</p>");
     }
-    body.push_str("</section><section id=\"real\"><h2>Real-game evidence</h2><p><a href=\"https://playgroup.gg/commander/precons\">Playgroup.gg</a> supplies attributed aggregate stock-precon results, normalized to a four-player baseline. These are not raw binomial win counts. Its source rules describe stock matching and pilot eligibility; the opponents and pilots differ from our simulation. Yama’s catalog rank is among mapped precons and may differ from the source’s full ranking. Open any deck for its game count and fetch date.</p><p>Some sources record games by commander rather than by stock list. <a href=\"https://mythic.tools\">Mythic Tools</a> is one: Yama derives each commander’s wins over every game its players recorded under it. A deck shows that figure as “any list” when its commanders match exactly (a partner pair as a pair). It mixes stock and upgraded lists, pod sizes and power levels, so a 25% rate isn’t the even share for four players and the figure says more about the commander than the stock list. It never changes the rank of a precon with stock games. For a precon without them, rating v2 maps it onto the stock-list scale beside the simulation, fitted on the precons that have stock games, but only while that beats the simulation alone with each of those precons left out in turn (see Rating v2 above). A source that rates stock lists, such as Playgroup.gg, isn’t repeated by commander.</p><p>The same real results may already inform simulation confidence labels. They are not an independent validation set for those labels, the meta score or a future calibrated forecast.</p></section><section id=\"sources\"><p class=\"eyebrow\">Provenance</p><h2>Lists, prices and publication</h2><p><a href=\"https://mtgjson.com/data-models/deck/\">MTGJSON</a> supplies stock-list data. Each published simulation is checked against its original index and stock lists. Changed lists lose the old result; missing results remain missing.</p><p>Singles replacement estimates use TCGplayer market data via <a href=\"https://scryfall.com\">Scryfall</a>. Sealed references use TCGplayer product data via <a href=\"https://tcgcsv.com\">TCGCSV</a>. Each price carries its cached date. Missing copies make a singles total partial; neither estimate proves store availability, a checkout price or resale proceeds. <a href=\"https://edhrec.com/precons\">EDHREC</a> links offer upgrade ideas and guides, not measured win-rate improvements.</p><p>Publication is deliberate. Imports do not automatically replace the reviewed public snapshots. Only stock catalog data and explicitly reviewed benchmark projections are public. Personal decks, collections, games, experiments and account information remain private. Reading these pages never starts simulations.</p><h3>Content rights</h3><p>All rights reserved in Yama’s original software, written analysis and presentation. Third-party material remains with its owners. This notice does not claim exclusive rights in facts, game rules, card lists or ideas. See <a href=\"/tos/#rights\">content rights and reuse</a>.</p></section></div>");
+    body.push_str("</section><section id=\"real\"><h2>Real-game evidence</h2><p><a href=\"https://playgroup.gg/commander/precons\">Playgroup.gg</a> supplies attributed aggregate stock-precon results, normalized to a four-player baseline. These are not raw binomial win counts. Its source rules describe stock matching and pilot eligibility; the opponents and pilots differ from our simulation. Yama’s catalog rank is among mapped precons and may differ from the source’s full ranking. Open any deck for its game count and fetch date.</p><p>Some sources record games by commander rather than by stock list. <a href=\"https://mythic.tools\">Mythic Tools</a> is one: Yama derives each commander’s wins over every game its players recorded under it. A deck shows that figure as “any list” when its commanders match exactly (a partner pair as a pair). It mixes stock and upgraded lists, pod sizes and power levels, so a 25% rate isn’t the even share for four players and the figure says more about the commander than the stock list. It never changes the rank of a precon with stock games. For a precon without them, rating v2’s estimate maps it onto the stock-list scale beside the simulation, fitted on the precons that have stock games, but only while that beats the simulation alone with each of those precons left out in turn, and only for precons released since the oldest of them (see Rating v2 above). A source that rates stock lists, such as Playgroup.gg, isn’t repeated by commander.</p><p>The same real results may already inform simulation confidence labels. They are not an independent validation set for those labels, the meta score or a future calibrated forecast.</p></section><section id=\"sources\"><p class=\"eyebrow\">Provenance</p><h2>Lists, prices and publication</h2><p><a href=\"https://mtgjson.com/data-models/deck/\">MTGJSON</a> supplies stock-list data. Each published simulation is checked against its original index and stock lists. Changed lists lose the old result; missing results remain missing.</p><p>Singles replacement estimates use TCGplayer market data via <a href=\"https://scryfall.com\">Scryfall</a>. Sealed references use TCGplayer product data via <a href=\"https://tcgcsv.com\">TCGCSV</a>. Each price carries its cached date. Missing copies make a singles total partial; neither estimate proves store availability, a checkout price or resale proceeds. <a href=\"https://edhrec.com/precons\">EDHREC</a> links offer upgrade ideas and guides, not measured win-rate improvements.</p><p>Publication is deliberate. Imports do not automatically replace the reviewed public snapshots. Only stock catalog data and explicitly reviewed benchmark projections are public. Personal decks, collections, games, experiments and account information remain private. Reading these pages never starts simulations.</p><h3>Content rights</h3><p>All rights reserved in Yama’s original software, written analysis and presentation. Third-party material remains with its owners. This notice does not claim exclusive rights in facts, game rules, card lists or ideas. See <a href=\"/tos/#rights\">content rights and reuse</a>.</p></section></div>");
     Ok(response(
         &headers,
         page(
@@ -1311,14 +1376,15 @@ fn commander_test(info: &v2::Info) -> String {
     let against = if info.simulation.is_some() { "the simulation alone" } else { "the average" };
     match (t.used, t.error_without, t.error_with) {
         (true, Some(a), Some(b)) => format!(
-            " For precons without stock games, {}’s games under the same commander join in: predicting each of {} precons with stock games from the others, adding them cut the error from {:.1} to {:.1} squared points against {against}.",
-            e(&t.source), t.precons, a, b
+            " For precons without stock games{}, {} games under the same commander join in: predicting each of {} precons with stock games from the others, adding them cut the error from {:.1} to {:.1} squared points against {against}.",
+            t.oldest_release.as_deref().map(|d| format!(" released since {}, the oldest it could be tested on", when(d))).unwrap_or_default(),
+            possessive(&t.source), t.precons, a, b
         ),
         (false, Some(a), Some(b)) => format!(
-            " {}’s games under the same commander don’t join the rank: predicting each of {} precons with stock games from the others, they didn’t beat {against} ({:.1} against {:.1} squared points).",
-            e(&t.source), t.precons, b, a
+            " {} games under the same commander don’t join the estimates: predicting each of {} precons with stock games from the others, they didn’t beat {against} ({:.1} against {:.1} squared points).",
+            possessive(&t.source), t.precons, b, a
         ),
-        _ => format!(" {}’s games under the same commander don’t join the rank: too few precons with stock games to test them.", e(&t.source)),
+        _ => format!(" {} games under the same commander don’t join the estimates: too few precons with stock games to test them.", possessive(&t.source)),
     }
 }
 
@@ -1327,6 +1393,6 @@ fn simulation_test(info: &v2::Info) -> &'static str {
     match (&info.simulation, info.gate_passed) {
         (None, _) => "No simulation is chosen, so only precons with real games are ranked.",
         (Some(_), true) => "The simulation passed the time-split test against later real games, so it is weighed beside them.",
-        (Some(_), false) => "The simulation has not passed the time-split test against later real games, so it only ranks precons without real games.",
+        (Some(_), false) => "The simulation has not passed the time-split test against later real games, so it only estimates precons without real games.",
     }
 }

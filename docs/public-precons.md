@@ -105,6 +105,14 @@ Source checks on 27 October 2026:
 
 The existing `docs/deck-import.md` records source restrictions and disabled link importers. This proposal does not enable those importers or treat a blocked endpoint as a scraping route.
 
+## Rating v2 on the page
+
+The default order. A precon with at least 40 recorded stock-list games is ranked on that whole record,
+pulled toward the simulation by the simulation's measured error. One with fewer gets an estimated rate and
+no rank, listed under "Estimated, not ranked"; the "Mix estimated decks into the ranking" box (`est=1`)
+puts it where its estimate falls. Every deck stays in the list whatever the sort or search. The method,
+why it changed and how it was checked are in ARCHITECTURE.md, "Ranks need real stock games".
+
 ## Experimental Yama meta ranking (design pass)
 
 "Meta ranking" here means combining rankings/evidence across sources. A ranking against a particular local metagame would be a separate experiment with that field specified.

@@ -113,12 +113,13 @@ export interface CalibrationEvaluation {
   mapping: { intercept: number; slope: number; sim_variance: number; precons: number } | null;
   v2_minus_real: [number, [number, number]] | null; gate_passed: boolean; verdict: string;
 }
-export interface V2Estimate { precon: string; rate: number; lo: number; hi: number; real_share: number; commander_source?: string; rank: number; rank_lo: number; rank_hi: number }
+/** `rank` is null for an estimate: too few recorded games of the stock list to rank it. */
+export interface V2Estimate { precon: string; rate: number; lo: number; hi: number; real_share: number; commander_source?: string; sim_rate?: number; rank: number | null; rank_lo: number | null; rank_hi: number | null }
 /** Whether a commander-only source (Mythic Tools) earned a place for precons without stock games: leave-one-out errors in squared points. */
-export interface CommanderTest { source: string; precons: number; error_without: number | null; error_with: number | null; used: boolean }
+export interface CommanderTest { source: string; precons: number; error_without: number | null; error_with: number | null; used: boolean; oldest_release?: string | null }
 /** Rating v2 (server/src/precon_evidence): real games and the simulation on one scale, weighted by measured precision. */
 export interface RatingV2 {
-  method: string; as_of: string; split: string; ranked: number; gate_passed: boolean; note: string;
+  method: string; as_of: string; split: string; ranked: number; estimated: number; gate_passed: boolean; note: string;
   simulation: { kind: string; id: string; name: string; engine: string; created_at: string; precons: number } | null;
   calibration: CalibrationEvaluation | null; commander?: CommanderTest | null; precons: V2Estimate[];
 }
