@@ -26,8 +26,11 @@
 //! - Approving needs the person's own session, from our own page (`Origin` is checked; the cookie
 //!   is SameSite=Lax) and never while an admin views as them (`view_as.rs` refuses the POST
 //!   anyway). Accounts that may not use Yama can't approve, and their tokens stop working.
-//! - Access tokens work only on `/mcp` (`mcp::caller`). `CurrentUser` refuses them outright, so
-//!   every other route answers 401.
+//!   Google's clients (Gemini) are the exception: their guide says the refresh token must stay the
+//!   same, so theirs is returned unchanged with its 30 days started again (`refresh`).
+//! - Access tokens work only on `/mcp` and `/mcp/chat` (`mcp::caller`). `CurrentUser` refuses them
+//!   outright, so every other route answers 401. A sign-in is for one of the two (`Surface`): one
+//!   made for the short list never opens the full one.
 //!
 //! **Where the addresses come from.** YAMA_PUBLIC_URL, never a request's Host header. Without it
 //! every route here is a 404, `/mcp`'s 401 carries a bare `Bearer`, and OAuth tokens are refused.
@@ -149,6 +152,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/.well-known/oauth-protected-resource", get(resource_metadata))
         .route("/.well-known/oauth-protected-resource/mcp", get(resource_metadata))
+        .route("/.well-known/oauth-protected-resource/mcp/chat", get(chat_resource_metadata))
         .route("/.well-known/oauth-authorization-server", get(server_metadata))
         .route("/oauth/register", post(register_route))
         .route("/oauth/token", post(token_route))
@@ -163,6 +167,38 @@ pub fn is_oauth_token(token: &str) -> bool {
     token.starts_with(PREFIX_ACCESS) || token.starts_with(PREFIX_REFRESH)
 }
 
+/// Which address of Yama's tools a sign-in is for, and so which tools it opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    /// `/mcp`: every tool.
+    Full,
+    /// `/mcp/chat`: the short list for chat apps and their directories (`mcp::chat`).
+    Chat,
+}
+
+impl Surface {
+    fn path(self) -> &'static str {
+        match self {
+            Surface::Full => "/mcp",
+            Surface::Chat => "/mcp/chat",
+        }
+    }
+
+    /// The word the pages use for it.
+    fn as_str(self) -> &'static str {
+        match self {
+            Surface::Full => "full",
+            Surface::Chat => "chat",
+        }
+    }
+
+    /// The surface a stored resource is for. Only the path is read: connections made at an older
+    /// address of this server keep working.
+    fn stored(resource: &str) -> Self {
+        if resource.ends_with(Surface::Chat.path()) { Surface::Chat } else { Surface::Full }
+    }
+}
+
 /// Yama's OAuth addresses, all from YAMA_PUBLIC_URL.
 struct Urls {
     base: String,
@@ -172,11 +208,16 @@ impl Urls {
     fn issuer(&self) -> &str {
         &self.base
     }
-    fn resource(&self) -> String {
-        format!("{}/mcp", self.base)
+    fn resource(&self, surface: Surface) -> String {
+        format!("{}{}", self.base, surface.path())
     }
-    fn resource_metadata(&self) -> String {
-        format!("{}/.well-known/oauth-protected-resource/mcp", self.base)
+    fn resource_metadata(&self, surface: Surface) -> String {
+        format!("{}/.well-known/oauth-protected-resource{}", self.base, surface.path())
+    }
+    /// The surface a request's `resource` names, if it is one of this server's.
+    fn surface(&self, raw: &str) -> Option<Surface> {
+        let named = redirect::canonical_resource(raw)?;
+        [Surface::Full, Surface::Chat].into_iter().find(|s| self.resource(*s) == named)
     }
 }
 
@@ -197,12 +238,12 @@ fn ct_eq(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// `/mcp`'s 401 challenge: where the metadata is and which scope to ask for (RFC 9728 5.1).
+/// The tools' 401 challenge: where the metadata is and which scope to ask for (RFC 9728 5.1).
 /// `presented` says a token came and wasn't good (RFC 6750 3.1).
-pub fn challenge(st: &AppState, presented: bool) -> HeaderValue {
+pub fn challenge(st: &AppState, surface: Surface, presented: bool) -> HeaderValue {
     let Some(u) = urls(st) else { return HeaderValue::from_static("Bearer") };
     let error = if presented { r#"error="invalid_token", "# } else { "" };
-    HeaderValue::from_str(&format!(r#"Bearer {error}resource_metadata="{}", scope="{SCOPE_MCP}""#, u.resource_metadata()))
+    HeaderValue::from_str(&format!(r#"Bearer {error}resource_metadata="{}", scope="{SCOPE_MCP}""#, u.resource_metadata(surface)))
         .unwrap_or_else(|_| HeaderValue::from_static("Bearer"))
 }
 
@@ -304,11 +345,12 @@ fn required<'a>(form: &'a HashMap<String, String>, key: &str) -> Result<&'a str,
     form.get(key).map(String::as_str).filter(|v| !v.is_empty()).ok_or_else(|| OAuthError::bad("invalid_request", format!("{key} is missing")))
 }
 
-fn check_resource(urls: &Urls, raw: &str) -> Result<(), OAuthError> {
-    if redirect::canonical_resource(raw).as_deref() == Some(urls.resource().as_str()) {
-        Ok(())
-    } else {
-        Err(OAuthError::bad("invalid_target", format!("Yama's tokens are for {}", urls.resource())))
+/// A token request's `resource`, when it sends one, is the one the sign-in was for.
+fn check_resource(urls: &Urls, form: &HashMap<String, String>, granted: &str) -> Result<(), OAuthError> {
+    let granted = Surface::stored(granted);
+    match form.get("resource") {
+        Some(raw) if urls.surface(raw) != Some(granted) => Err(OAuthError::bad("invalid_target", format!("this sign-in's tokens are for {}", urls.resource(granted)))),
+        _ => Ok(()),
     }
 }
 
@@ -344,9 +386,17 @@ fn clean_name(raw: &str) -> Option<String> {
 // ── metadata ────────────────────────────────────────────────────────────────
 
 async fn resource_metadata(State(st): State<AppState>) -> Response {
-    let Some(u) = urls(&st) else { return not_found() };
+    describe_resource(&st, Surface::Full)
+}
+
+async fn chat_resource_metadata(State(st): State<AppState>) -> Response {
+    describe_resource(&st, Surface::Chat)
+}
+
+fn describe_resource(st: &AppState, surface: Surface) -> Response {
+    let Some(u) = urls(st) else { return not_found() };
     Json(json!({
-        "resource": u.resource(),
+        "resource": u.resource(surface),
         "authorization_servers": [u.issuer()],
         "scopes_supported": [SCOPE_MCP, SCOPE_READ, SCOPE_STAGE, SCOPE_APPLY],
         "bearer_methods_supported": ["header"],
@@ -593,12 +643,16 @@ async fn check_request(st: &AppState, urls: &Urls, p: &AuthParams) -> AppResult<
         Ok(s) => s,
         Err(bad) => return Ok(bounce("invalid_scope", &format!("Yama has no scope \"{bad}\". Ask for mcp."))),
     };
-    if let Some(r) = p.resource.as_deref()
-        && redirect::canonical_resource(r).as_deref() != Some(urls.resource().as_str())
-    {
-        return Ok(bounce("invalid_target", &format!("This sign-in is for Yama's tools at {}.", urls.resource())));
-    }
-    Ok(Checked::Valid(Box::new(Valid { client, redirect_uri, challenge, scope, resource: urls.resource(), state })))
+    // An app that names no resource gets the full address, as before there were two. Its token
+    // works at both.
+    let surface = match p.resource.as_deref() {
+        None => Surface::Full,
+        Some(r) => match urls.surface(r) {
+            Some(s) => s,
+            None => return Ok(bounce("invalid_target", &format!("This sign-in is for Yama's tools at {}.", urls.resource(Surface::Full)))),
+        },
+    };
+    Ok(Checked::Valid(Box::new(Valid { client, redirect_uri, challenge, scope, resource: urls.resource(surface), state })))
 }
 
 fn viewing_refusal(view: &ViewAs) -> AppError {
@@ -634,6 +688,7 @@ async fn check_route(State(st): State<AppState>, MaybeView(view): MaybeView, Cur
                 "scopes": v.scope.split(' ').collect::<Vec<_>>(),
                 "access": asked.as_str(),
                 "access_choices": choices,
+                "tools": Surface::stored(&v.resource).as_str(),
                 "account": {"display_name": user.display_name, "email": user.email},
             })
         }
@@ -770,13 +825,15 @@ async fn token_route(State(st): State<AppState>, ClientAddress(address): ClientA
     answer(out, StatusCode::OK)
 }
 
-/// A new access and refresh token for a grant.
-async fn issue(tx: &mut Transaction<'_, Sqlite>, grant_id: &str, scope: &str) -> sqlx::Result<Value> {
+/// A new access and refresh token for a grant. `kept` is a refresh token to go on using (Google's
+/// clients): it is returned as it is, good for another 30 days.
+async fn issue(tx: &mut Transaction<'_, Sqlite>, grant_id: &str, scope: &str, kept: Option<&str>) -> sqlx::Result<Value> {
     let access = format!("{PREFIX_ACCESS}{}", random_token());
-    let refresh = format!("{PREFIX_REFRESH}{}", random_token());
+    let refresh = kept.map_or_else(|| format!("{PREFIX_REFRESH}{}", random_token()), str::to_string);
     let at = Utc::now();
     for (token, kind, until) in [(&access, "access", at + Duration::seconds(ACCESS_SECONDS)), (&refresh, "refresh", at + Duration::days(REFRESH_DAYS))] {
-        sqlx::query("INSERT INTO oauth_tokens (token_hash, grant_id, kind, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO oauth_tokens (token_hash, grant_id, kind, created_at, expires_at) VALUES (?, ?, ?, ?, ?)
+                     ON CONFLICT (token_hash) DO UPDATE SET expires_at = excluded.expires_at")
             .bind(sha256_hex(token))
             .bind(grant_id)
             .bind(kind)
@@ -833,9 +890,6 @@ async fn exchange_code(st: &AppState, urls: &Urls, client: &Client, form: &HashM
     let code = required(form, "code")?;
     let redirect_uri = required(form, "redirect_uri")?;
     let verifier = required(form, "code_verifier")?;
-    if let Some(r) = form.get("resource") {
-        check_resource(urls, r)?;
-    }
     sweep(&st.pool).await?;
     let hash = sha256_hex(code);
     let row: Option<CodeRow> = sqlx::query_as(
@@ -861,6 +915,7 @@ async fn exchange_code(st: &AppState, urls: &Urls, client: &Client, form: &HashM
     if !pkce_ok(verifier, &row.code_challenge) {
         return Err(OAuthError::grant("code_verifier doesn't match the code_challenge."));
     }
+    check_resource(urls, form, &row.resource)?;
     let user = user_by_id(st, &row.user_id).await?.ok_or_else(|| OAuthError::grant("This account can't use Yama right now."))?;
     let at = now();
     let mut tx = st.pool.begin().await?;
@@ -896,7 +951,7 @@ async fn exchange_code(st: &AppState, urls: &Urls, client: &Client, form: &HashM
     .await?;
     sqlx::query("UPDATE oauth_codes SET grant_id = ? WHERE code_hash = ?").bind(&grant_id).bind(&hash).execute(&mut *tx).await?;
     sqlx::query("UPDATE oauth_clients SET used_at = ? WHERE id = ?").bind(&at).bind(&client.id).execute(&mut *tx).await?;
-    let tokens = issue(&mut tx, &grant_id, &row.scope).await?;
+    let tokens = issue(&mut tx, &grant_id, &row.scope, None).await?;
     tx.commit().await?;
     tracing::info!(user = %user.id, client = %client.id, grant = %grant_id, "oauth app connected");
     Ok(tokens)
@@ -910,6 +965,8 @@ struct RefreshRow {
     client_id: String,
     user_id: String,
     scope: String,
+    resource: String,
+    redirect_uri: String,
     revoked_at: Option<String>,
 }
 
@@ -921,12 +978,9 @@ const REFRESH_REUSED: &str = "This refresh token was already used, so the connec
 
 async fn refresh(st: &AppState, urls: &Urls, client: &Client, form: &HashMap<String, String>) -> Result<Value, OAuthError> {
     let token = required(form, "refresh_token")?;
-    if let Some(r) = form.get("resource") {
-        check_resource(urls, r)?;
-    }
     let hash = sha256_hex(token);
     let row: Option<RefreshRow> = sqlx::query_as(
-        "SELECT t.grant_id, t.expires_at, t.used_at, g.client_id, g.user_id, g.scope, g.revoked_at
+        "SELECT t.grant_id, t.expires_at, t.used_at, g.client_id, g.user_id, g.scope, g.resource, g.redirect_uri, g.revoked_at
            FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id WHERE t.token_hash = ? AND t.kind = 'refresh'",
     )
     .bind(&hash)
@@ -947,6 +1001,7 @@ async fn refresh(st: &AppState, urls: &Urls, client: &Client, form: &HashMap<Str
     if row.expires_at <= now() {
         return Err(OAuthError::grant("This refresh token expired. Sign in again."));
     }
+    check_resource(urls, form, &row.resource)?;
     if let Some(asked) = form.get("scope") {
         let granted: Vec<&str> = row.scope.split(' ').collect();
         // A client may ask again for what it first asked for (`mcp`) after the person gave it
@@ -958,6 +1013,18 @@ async fn refresh(st: &AppState, urls: &Urls, client: &Client, form: &HashMap<Str
     }
     user_by_id(st, &row.user_id).await?.ok_or_else(|| OAuthError::grant("This account can't use Yama right now."))?;
     let mut tx = st.pool.begin().await?;
+    if redirect::is_google(&row.redirect_uri) {
+        // Google's Connected Apps guide: the server must not rotate the refresh token, and
+        // extends the one it gave instead. A rotated one would cut Gemini off an hour in. Taking
+        // the grant's write lock first means a Disconnect either ends this or finds its tokens.
+        let live = sqlx::query("UPDATE oauth_grants SET last_used_at = ? WHERE id = ? AND revoked_at IS NULL").bind(now()).bind(&row.grant_id).execute(&mut *tx).await?;
+        if live.rows_affected() == 0 {
+            return Err(OAuthError::grant("This connection was ended. Sign in again."));
+        }
+        let tokens = issue(&mut tx, &row.grant_id, &row.scope, Some(token)).await?;
+        tx.commit().await?;
+        return Ok(tokens);
+    }
     // Mark it used, keeping the first time if a racing refresh got there first.
     sqlx::query("UPDATE oauth_tokens SET used_at = COALESCE(used_at, ?) WHERE token_hash = ?").bind(now()).bind(&hash).execute(&mut *tx).await?;
     let used: Option<Option<String>> = sqlx::query_scalar("SELECT used_at FROM oauth_tokens WHERE token_hash = ?").bind(&hash).fetch_optional(&mut *tx).await?;
@@ -973,7 +1040,7 @@ async fn refresh(st: &AppState, urls: &Urls, client: &Client, form: &HashMap<Str
         // Revoked meanwhile (Disconnect, or another refresh found a reuse).
         _ => return Err(OAuthError::grant("This connection was ended. Sign in again.")),
     }
-    let tokens = issue(&mut tx, &row.grant_id, &row.scope).await?;
+    let tokens = issue(&mut tx, &row.grant_id, &row.scope, None).await?;
     sqlx::query("UPDATE oauth_grants SET last_used_at = ? WHERE id = ?").bind(now()).bind(&row.grant_id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(tokens)
@@ -1019,22 +1086,25 @@ async fn revoke_route(State(st): State<AppState>, ClientAddress(address): Client
 /// The account a live access token acts for, recording its grant's last use at most once a
 /// minute. The caller still applies the disabled and open sign-up rules (`auth::user_by_id`).
 /// The account an access token is for and what its connection may do; none when the token is
-/// unknown, expired or its connection ended. A connection made before the narrower scopes has
-/// `mcp`, which is everything.
-pub async fn access_token_user(st: &AppState, token: &str) -> AppResult<Option<(String, Access)>> {
+/// unknown, expired, its connection ended, or it was made for the short list and is used on the
+/// full one. A connection made before the narrower scopes has `mcp`, which is everything.
+pub async fn access_token_user(st: &AppState, token: &str, surface: Surface) -> AppResult<Option<(String, Access)>> {
     if urls(st).is_none() {
         return Ok(None);
     }
     let at = now();
-    let row: Option<(String, String, Option<String>, String)> = sqlx::query_as(
-        "SELECT g.id, g.user_id, g.last_used_at, g.scope FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id
+    let row: Option<(String, String, Option<String>, String, String)> = sqlx::query_as(
+        "SELECT g.id, g.user_id, g.last_used_at, g.scope, g.resource FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id
           WHERE t.token_hash = ? AND t.kind = 'access' AND t.expires_at > ? AND g.revoked_at IS NULL",
     )
     .bind(sha256_hex(token))
     .bind(&at)
     .fetch_optional(&st.pool)
     .await?;
-    let Some((grant, user, last, scope)) = row else { return Ok(None) };
+    let Some((grant, user, last, scope, resource)) = row else { return Ok(None) };
+    if surface == Surface::Full && Surface::stored(&resource) == Surface::Chat {
+        return Ok(None);
+    }
     let minute_ago = stamp(Utc::now() - Duration::seconds(60));
     if last.as_deref().is_none_or(|l| l < minute_ago.as_str()) {
         sqlx::query("UPDATE oauth_grants SET last_used_at = ? WHERE id = ?").bind(&at).bind(&grant).execute(&st.pool).await?;
@@ -1050,6 +1120,7 @@ struct AppRow {
     id: String,
     name: Option<String>,
     scope: String,
+    resource: String,
     redirect_uri: String,
     created_at: String,
     last_used_at: Option<String>,
@@ -1064,6 +1135,8 @@ struct ConnectedApp {
     loopback: bool,
     /// read, stage or apply: what it may do with the tools.
     access: &'static str,
+    /// full or chat: which list of tools it opens.
+    tools: &'static str,
     connected_at: String,
     last_used_at: Option<String>,
 }
@@ -1072,7 +1145,7 @@ struct ConnectedApp {
 /// connect to.
 async fn list_apps(State(st): State<AppState>, CurrentUser(user): CurrentUser) -> AppResult<Json<Value>> {
     let rows: Vec<AppRow> = sqlx::query_as(
-        "SELECT g.id, c.name, g.scope, g.redirect_uri, g.created_at, g.last_used_at FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id
+        "SELECT g.id, c.name, g.scope, g.resource, g.redirect_uri, g.created_at, g.last_used_at FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id
           WHERE g.user_id = ? AND g.revoked_at IS NULL
             AND EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.grant_id = g.id AND t.expires_at > ? AND (t.kind = 'access' OR t.used_at IS NULL))
           ORDER BY g.created_at DESC, g.id LIMIT 50",
@@ -1085,11 +1158,16 @@ async fn list_apps(State(st): State<AppState>, CurrentUser(user): CurrentUser) -
         .into_iter()
         .map(|r| {
             let (redirect_host, loopback) = redirect::describe(&r.redirect_uri);
-            ConnectedApp { id: r.id, name: r.name, redirect_host, loopback, access: Access::of(&r.scope).unwrap_or(Access::Read).as_str(), connected_at: r.created_at, last_used_at: r.last_used_at }
+            ConnectedApp { id: r.id, name: r.name, redirect_host, loopback, access: Access::of(&r.scope).unwrap_or(Access::Read).as_str(), tools: Surface::stored(&r.resource).as_str(), connected_at: r.created_at, last_used_at: r.last_used_at }
         })
         .collect();
     let u = urls(&st);
-    Ok(Json(json!({"enabled": u.is_some(), "mcp_url": u.map(|u| u.resource()), "apps": apps})))
+    Ok(Json(json!({
+        "enabled": u.is_some(),
+        "mcp_url": u.as_ref().map(|u| u.resource(Surface::Full)),
+        "chat_url": u.as_ref().map(|u| u.resource(Surface::Chat)),
+        "apps": apps,
+    })))
 }
 
 /// Disconnect one of the caller's apps: all its tokens stop working at once.

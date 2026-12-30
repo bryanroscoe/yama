@@ -36,6 +36,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -59,6 +60,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -155,6 +157,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -301,6 +304,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -341,6 +345,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -369,6 +374,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -397,6 +403,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -660,6 +667,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -765,6 +773,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -1231,6 +1240,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -1767,6 +1777,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -2181,6 +2192,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -2368,6 +2380,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -2401,6 +2414,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -2553,6 +2567,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -2637,6 +2652,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -2662,6 +2678,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -2690,6 +2707,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -2813,6 +2831,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -2853,6 +2872,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -2919,6 +2939,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -2955,6 +2976,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -2991,6 +3013,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -3063,6 +3086,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -3095,6 +3119,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -3148,7 +3173,7 @@
             "type": "string"
           },
           "playgroup": {
-            "description": "Only this playgroup's games, including ones they weren't in: its name or id (list_playgroups).",
+            "description": "Only this playgroup's games, including ones they weren't in: its name or id.",
             "maxLength": 300,
             "type": "string"
           },
@@ -3177,6 +3202,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -3212,6 +3238,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -3363,6 +3390,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -3391,6 +3419,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -3414,6 +3443,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -3434,6 +3464,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -3462,6 +3493,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -3521,6 +3553,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -3549,10 +3582,11 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "The changes you (or another Claude) staged that they haven't applied or discarded yet, with ids, newest first, 25 at a time (next_cursor continues; after a change is applied or discarded, start again without a cursor). A long summary is cut in the list: id gives one change whole, with its details and status, which is the way to check exactly what apply_change would apply. Check here before staging the same change twice.",
+      "description": "The changes you (or another Claude) staged that they haven't applied or discarded yet, with ids, newest first, 25 at a time (next_cursor continues; after a change is applied or discarded, start again without a cursor). A long summary is cut in the list: id gives one change whole, with its details and status, which is the way to check exactly what applying it would do. Check here before staging the same change twice.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -5145,6 +5179,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -5188,6 +5223,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -5229,6 +5265,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -5290,6 +5327,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -5337,6 +5375,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -5413,6 +5452,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": true,
         "readOnlyHint": true
       },
@@ -5490,6 +5530,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -5557,6 +5598,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": true,
         "readOnlyHint": true
       },
@@ -5621,6 +5663,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": true,
         "readOnlyHint": true
       },
@@ -5700,6 +5743,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": true,
         "readOnlyHint": true
       },
@@ -5731,6 +5775,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": true,
         "readOnlyHint": true
       },
@@ -5769,6 +5814,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -5816,6 +5862,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -5893,6 +5940,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -5963,6 +6011,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -6017,6 +6066,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -6092,6 +6142,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -6123,6 +6174,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },
@@ -6218,7 +6270,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Stage creating a deck or replacing one of your own decks with a complete proposed list. Nothing changes until reviewed and applied. Requires a resolvable Commander-legal 100-card list. Printings the list names (\"1 Sol Ring (CMM) 410 *F*\") are kept, one per card. Replacement records the current version and refuses stale application. New decks and version saves are atomic with the change record. Use this after construction, get_public_deck, or restoring a historical list.",
+      "description": "Stage creating a deck or replacing one of your own decks with a complete proposed list. Nothing changes until reviewed and applied. Requires a resolvable Commander-legal 100-card list. Printings the list names (\"1 Sol Ring (CMM) 410 *F*\") are kept, one per card. Replacement records the current version and refuses stale application. New decks and version saves are atomic with the change record. Use this after building a list, reading one from a public page, or restoring an older one.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -6269,6 +6321,7 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
       },

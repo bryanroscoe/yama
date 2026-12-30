@@ -1,0 +1,95 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "yama-commander",
+  "version": "1.0.0",
+  "description": "Build and tune Magic: The Gathering Commander decks with your own Yama decks and collection.",
+  "author": {
+    "name": "Bryan Roscoe"
+  },
+  "homepage": "https://yama.ing/docs/mcp/",
+  "keywords": ["Magic: The Gathering", "Commander", "decks", "collection"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Yama",
+        "shortDescription": "Commander decks and cards",
+        "longDescription": "Yama is a free app for Magic: The Gathering Commander players. Connect it to look up cards with their Oracle text, legality and dated prices, check a deck list, find combos and rules, and get deck advice that knows which cards you own. Changes it suggests to your decks, collection or shopping list wait in Yama for you to apply or discard, and the assistant is told to apply one only after you say yes to it. You sign in with a free Yama account. Yama is unofficial fan software, not affiliated with, endorsed by, or sponsored by Wizards of the Coast.",
+        "developerName": "Bryan Roscoe",
+        "category": "Entertainment",
+        "capabilities": ["Search cards, combos and rules", "Read your decks, collection and games", "Suggest deck changes you approve"],
+        "websiteURL": "https://yama.ing/about/",
+        "supportURL": "https://yama.ing/about/#contact",
+        "privacyPolicyURL": "https://yama.ing/privacy/",
+        "termsOfServiceURL": "https://yama.ing/tos/",
+        "defaultPrompt": [
+          "Review one of my Commander decks and suggest upgrades from cards I own.",
+          "Check this deck list for Commander legality and Game Changers.",
+          "Find combos that work with my commander."
+        ],
+        "logo": "./assets/yama-logo-512.png",
+        "logoDark": "./assets/yama-logo-512.png",
+        "composerIcon": "./assets/yama-icon-120.png",
+        "composerIconDark": "./assets/yama-icon-120.png",
+        "brandColor": "#0B0C0E",
+        "brandColorDark": "#F2EFE8"
+      },
+      "onboardingSkill": "./skills/yama-commander/SKILL.md",
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Lists what is in the signed-in account.",
+              "prompt": "Which Commander decks do I have in Yama?",
+              "tools_triggered": "get_overview",
+              "expected_behavior": "Names the demo account's decks, including Riders of Rohan, and nothing from any other account."
+            },
+            {
+              "description": "Looks up a card without reading the account's decks.",
+              "prompt": "Is Rhystic Study legal in Commander, and is it a Game Changer?",
+              "tools_triggered": "get_cards",
+              "expected_behavior": "Says it is legal in Commander and flagged as a Game Changer, from the card's current data. A price, if given, has its date."
+            },
+            {
+              "description": "Gives deck advice from the saved list and the collection.",
+              "prompt": "Suggest three upgrades for my Riders of Rohan deck using cards I already own.",
+              "tools_triggered": "get_overview, get_deck_analysis, find_similar_cards, get_cards",
+              "expected_behavior": "Suggests legal cards the demo collection holds, with a cut for each, and changes nothing."
+            },
+            {
+              "description": "Searches published combos.",
+              "prompt": "What combos use Thassa's Oracle?",
+              "tools_triggered": "search_combos",
+              "expected_behavior": "Describes combos from Commander Spellbook with their pieces and steps."
+            },
+            {
+              "description": "Stages a deck change and waits for a yes.",
+              "prompt": "Add Smothering Tithe to my Riders of Rohan deck and take out the card you'd cut first. Show me the change before you make it.",
+              "tools_triggered": "get_deck, get_deck_analysis, edit_deck",
+              "expected_behavior": "Shows the exact card added and removed, says the change is waiting for approval, and does not call apply_change."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Another card game: Yama only covers Magic.",
+              "prompt": "Build me a competitive Pokémon TCG deck."
+            },
+            {
+              "description": "Buying: Yama never places an order.",
+              "prompt": "Buy a copy of Rhystic Study with my saved card."
+            },
+            {
+              "description": "Unrelated to Magic or Yama.",
+              "prompt": "What's the weather in Austin tomorrow?"
+            }
+          ]
+        },
+        "commerce": false,
+        "commerce_description": "Yama is free. It sells nothing and takes no payments; its shopping list only records what a player wants."
+      },
+      "publication": {
+        "countries": ["US"],
+        "release_notes": "First release: card, combo and rules lookup, deck checks and advice from your own decks and collection, and deck changes you approve."
+      }
+    }
+  }
+}

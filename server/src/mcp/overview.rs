@@ -10,6 +10,7 @@
 use super::page;
 use crate::advisor::context::plan_state_text;
 use crate::error::{AppError, AppResult};
+use crate::oauth::Surface;
 use serde_json::Value;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -341,12 +342,16 @@ fn note_deck_line(d: &NoteDeck, shown: usize) -> String {
     format!("  - {} (deck key {}): {state}. Builds: {}", clip(d.name.as_deref().unwrap_or(&d.key), NAME), d.key, builds.join("; "))
 }
 
-fn notes_heading(notes: &[Vec<&NoteDeck>]) -> String {
+fn notes_heading(notes: &[Vec<&NoteDeck>], surface: Surface) -> String {
     let decks: usize = notes.iter().map(Vec::len).sum();
     let tracked = notes.iter().flatten().filter(|d| d.tracking.is_some()).count();
+    // The short list has neither tool.
+    let how = match surface {
+        Surface::Full => " (`get_research` reads one; `track_build` makes one build a deck's plan, straight away)",
+        Surface::Chat => "; they are read in Yama",
+    };
     format!(
-        "Notes: {} with {}, {} tracked as a plan. Notes are saved research, kept for reference (`get_research` reads one; `track_build` makes one \
-         build a deck's plan, straight away).",
+        "Notes: {} with {}, {} tracked as a plan. Notes are saved research, kept for reference{how}.",
         plural(notes.len(), "saved note", "saved notes"),
         plural(decks, "deck", "decks"),
         tracked
@@ -379,7 +384,7 @@ fn next_cursor(out: &mut String, cursor: Option<String>) {
     }
 }
 
-pub(super) async fn overview(pool: &SqlitePool, owner: &str, args: &Value) -> AppResult<String> {
+pub(super) async fn overview(pool: &SqlitePool, owner: &str, surface: Surface, args: &Value) -> AppResult<String> {
     let section = match args.get("section").filter(|v| !v.is_null()) {
         None => None,
         Some(Value::String(s)) if ["decks", "plans", "notes"].contains(&s.as_str()) => Some(s.as_str()),
@@ -412,7 +417,7 @@ pub(super) async fn overview(pool: &SqlitePool, owner: &str, args: &Value) -> Ap
             let page = page::page(args, "overview.notes", NOTES_PAGE, MAX_NOTES_PAGE)?;
             let decks = note_decks(pool, owner).await?;
             let notes = by_note(&decks);
-            full_line(&mut out, &notes_heading(&notes));
+            full_line(&mut out, &notes_heading(&notes, surface));
             let mut note = "";
             for d in decks.iter().skip(page.offset).take(page.limit) {
                 if note != d.note {
@@ -427,14 +432,14 @@ pub(super) async fn overview(pool: &SqlitePool, owner: &str, args: &Value) -> Ap
             if args.get("cursor").is_some_and(|c| !c.is_null()) {
                 return Err(AppError::bad("cursor needs the section it came from: decks, plans or notes"));
             }
-            summary(pool, owner, &mut out).await?;
+            summary(pool, owner, surface, &mut out).await?;
         }
     }
     Ok(out)
 }
 
 /// The default answer: counts, and the first few of each kind.
-async fn summary(pool: &SqlitePool, owner: &str, out: &mut String) -> AppResult<()> {
+async fn summary(pool: &SqlitePool, owner: &str, surface: Surface, out: &mut String) -> AppResult<()> {
     out.push_str(
         "Their Yama account at a glance. To list one kind in full, call `get_overview` again with section \"decks\", \"plans\" or \"notes\" \
          (each takes limit and cursor).\n\n",
@@ -473,7 +478,7 @@ async fn summary(pool: &SqlitePool, owner: &str, out: &mut String) -> AppResult<
     let notes = by_note(&decks);
     if !notes.is_empty() {
         out.push('\n');
-        full_line(out, &notes_heading(&notes));
+        full_line(out, &notes_heading(&notes, surface));
         let mut deck_lines = 0;
         let mut complete = notes.len() <= SUMMARY_NOTES;
         for note in notes.iter().take(SUMMARY_NOTES) {

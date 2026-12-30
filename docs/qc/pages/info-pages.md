@@ -14,7 +14,7 @@ files:
   - web/public/docs/
   - web/public/site-prose-v1.css
   - web/public/site-notice.html
-looked: 2026-12-29 f97d3c3352a8 the assistant guide only, laptop and phone, local copy
+looked: 2026-12-30 a47e70fad6ab the assistant guide and privacy page, laptop and phone, local
 worked: never
 ---
 
@@ -29,3 +29,7 @@ Fixed pages of prose.
 
 - Lines of comfortable length on a laptop, and no code block wider than a phone.
 - What they promise is still true: privacy against what Yama really collects.
+
+## Open
+
+- 2026-12-30: the guide's Example requests open with a long section on buying from named local stores, which only fits one person's account. Directory reviewers will read this page: move it down or cut it before submitting (docs/assistant-listings.md).

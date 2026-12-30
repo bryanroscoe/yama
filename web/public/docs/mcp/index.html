@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#0b0c0e" />
-  <meta name="description" content="Connect Claude or Codex to Yama. Build and upgrade Commander decks, research cards and rules, use your collection, and review changes before applying them." />
+  <meta name="description" content="Connect ChatGPT, Claude, Gemini or Codex to Yama. Build and upgrade Commander decks, research cards and rules, use your collection, and review changes before applying them." />
   <link rel="canonical" href="https://yama.ing/docs/mcp/" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/site-frame-v1.css" />
@@ -18,7 +18,7 @@
 <a class="site-frame-search" href="/cards" aria-label="Search cards"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg></a><a class="site-frame-open" href="/">Open Yama</a></header>
   <main id="content">
     <header class="intro">
-      <p class="dim">For Claude, Codex and other assistants</p>
+      <p class="dim">For ChatGPT, Claude, Gemini, Codex and other assistants</p>
       <h1>Yama in your assistant</h1>
       <p class="lead">Build a Commander deck, improve one you own, or understand a tricky interaction. Connect your assistant to the same decks, collection and research tools Yama uses.</p>
       <p>Yama runs the connection itself. You connect to it with your own account; there is no separate package or card database to install. Yama is free. Your assistant's own plan and usage terms still apply.</p>
@@ -44,9 +44,41 @@
     <section id="connect">
       <h2>Connect your assistant</h2>
       <p>First <a href="/">sign in to Yama with a verified Google account</a>. Use that account when the connection opens Yama's approval page. Reading this guide does not require an account.</p>
-      <p>Yama speaks MCP (the Model Context Protocol), which Claude, Codex and other assistants use to reach tools outside themselves. The address of Yama's MCP server is:</p>
-      <pre><code>https://yama.ing/mcp</code></pre>
-      <p>This is a tool endpoint, not a page to open in a browser.</p>
+      <p>Yama speaks MCP (the Model Context Protocol), which assistants use to reach tools outside themselves. For ChatGPT, Claude and Gemini, the address to give is:</p>
+      <pre><code>https://yama.ing/mcp/chat</code></pre>
+      <p>It has the 22 tools people use most in a chat: your decks and collection, card search, combos, rules, precons, and changes that wait for your yes. Claude Code and Codex can take <code>https://yama.ing/mcp</code> instead, which has <a href="#catalog">every tool</a>; upgrade plans, saved research, the lab, EDHREC and reading a deck from another site need that one. Both are addresses for an assistant, not pages to open in a browser.</p>
+
+      <article class="setup" id="chatgpt">
+        <h3>ChatGPT</h3>
+        <p>Yama isn't in ChatGPT's plugin directory yet. Until it is, OpenAI lets you add it yourself only on ChatGPT Business, Enterprise and Edu, on the web:</p>
+        <ol>
+          <li>Open <a href="https://chatgpt.com/plugins">chatgpt.com/plugins</a>, press the plus button and choose <strong>Add custom MCP server</strong>. In a Business workspace, an owner or admin does this.</li>
+          <li>Name it <strong>Yama</strong>, use <code>https://yama.ing/mcp/chat</code> as the server URL and choose <strong>OAuth</strong>. Accept the notice about custom servers, then choose <strong>Create as a plugin</strong> and install it.</li>
+          <li>Sign in to Yama and press <strong>Allow</strong>. In a new chat, type <code>@</code> and pick Yama.</li>
+        </ol>
+        <p class="dim">See <a href="https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta">OpenAI's instructions for custom MCP servers</a> if the menus differ. On other plans, <a href="#codex">Codex</a> can connect today.</p>
+      </article>
+
+      <article class="setup" id="claude-apps">
+        <h3>Claude on the web, desktop or phone</h3>
+        <ol>
+          <li>On Claude's web or desktop app, open <strong>Customize → Connectors</strong> (called <strong>Settings → Connectors</strong> in some versions). Choose <strong>Add</strong>, then <strong>Add custom connector</strong>.</li>
+          <li>Name it <strong>Yama</strong> and use <code>https://yama.ing/mcp/chat</code> as the remote server URL.</li>
+          <li>Use sign-in authentication. If an OAuth client choice is shown, choose <strong>Register automatically</strong>. Connect, sign in to Yama and press <strong>Allow</strong>.</li>
+          <li>Enable Yama for the conversation. Once connected, it also works in Claude's phone apps.</li>
+        </ol>
+        <p class="dim">Your Claude plan or organization may control which connectors you can add. Follow the <a href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp">official Claude connector guide</a> if the menus differ.</p>
+      </article>
+
+      <article class="setup" id="gemini">
+        <h3>Gemini</h3>
+        <ol>
+          <li>In a browser, open <a href="https://gemini.google.com">gemini.google.com</a> and go to <strong>Settings → Connected Apps</strong>. Under <strong>Custom apps</strong>, choose <strong>Add a custom app</strong>.</li>
+          <li>Use <code>https://yama.ing/mcp/chat</code> as the server URL and press <strong>Next</strong>. Yama needs no client ID or secret.</li>
+          <li>Sign in to Yama and press <strong>Allow</strong>. Yama then works in Gemini on your phone too.</li>
+        </ol>
+        <p class="dim">Google offers custom apps in English to people 18 or over in the US, on a personal Google account with Gemini's History turned on. See <a href="https://support.google.com/gemini/answer/17209137">Google's instructions</a> if the menus differ.</p>
+      </article>
 
       <article class="setup" id="claude-code">
         <h3>Claude Code</h3>
@@ -58,17 +90,6 @@
           <li>In the browser, sign in to Yama, review the requested access and press <strong>Allow</strong>. Return to Claude Code and check the connection in <code>/mcp</code>.</li>
         </ol>
         <p class="dim">Already have a Yama connection? Reuse it. See the <a href="https://code.claude.com/docs/en/mcp">official Claude Code MCP instructions</a> for client installation, scopes and connection management.</p>
-      </article>
-
-      <article class="setup" id="claude-apps">
-        <h3>Claude on the web, desktop or phone</h3>
-        <ol>
-          <li>On Claude's web or desktop app, open <strong>Customize → Connectors</strong> (called <strong>Settings → Connectors</strong> in some versions). Choose <strong>Add</strong>, then <strong>Add custom connector</strong>.</li>
-          <li>Name it <strong>Yama</strong> and use <code>https://yama.ing/mcp</code> as the remote server URL.</li>
-          <li>Use sign-in authentication. If an OAuth client choice is shown, choose <strong>Register automatically</strong>. Connect, sign in to Yama and press <strong>Allow</strong>.</li>
-          <li>Enable Yama for the conversation. Once connected, it can also be used from Claude's mobile apps.</li>
-        </ol>
-        <p class="dim">Your Claude plan or organization may control which connectors you can add. Follow the <a href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp">official Claude connector guide</a> if the menus differ.</p>
       </article>
 
       <article class="setup" id="codex">
@@ -269,8 +290,9 @@
     <section id="help">
       <h2>If something does not connect</h2>
       <dl>
-        <dt>The endpoint shows an error in my browser</dt><dd>Use the address in your MCP client. A normal browser visit to <code>/mcp</code> is not the sign-in flow; start authentication from the client.</dd>
+        <dt>The endpoint shows an error in my browser</dt><dd>Use the address in your MCP client. A normal browser visit to it is not the sign-in flow; start authentication from the client.</dd>
         <dt>I see an old tool list</dt><dd>Reconnect the Yama server or start a new conversation. Some clients keep a catalog for the life of a conversation.</dd>
+        <dt>My chat app is missing a tool in the list above</dt><dd>Chat apps connected with <code>https://yama.ing/mcp/chat</code> get the shorter list. To have every tool, remove Yama from the app and add it again with <code>https://yama.ing/mcp</code>.</dd>
         <dt>Sign-in expired or access was revoked</dt><dd>Authenticate again from the client. In Codex, use <code>codex mcp login yama</code>; in Claude Code, use <code>/mcp</code>. Check that you chose the Yama account containing your decks.</dd>
         <dt>A proposed change will not apply</dt><dd>If the deck or plan changed after the proposal was made, ask the assistant to read the current version and prepare a fresh proposal.</dd>
       </dl>

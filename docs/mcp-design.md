@@ -359,6 +359,34 @@ every document the server embeds is copied into the image build.
    and ARCHITECTURE.md has what shipped).
 4. **`edit_swap`** once Yama-made plans exist (planner slice 7).
 
+## The short list for chat apps (2026-12-30)
+
+Bryan wanted Yama as an add-on in ChatGPT, Claude and Gemini on the web
+([assistant-listings.md](assistant-listings.md)). `POST /mcp/chat` is the same server with 22 of
+the tools (`server/src/mcp/chat.rs`), its own short instructions, and no prompts or resources.
+
+- **Why a second address.** The full catalog is 106 tools and about 165,000 characters, sent with
+  every conversation. Google's guide says servers with dozens of tools are flagged in review, and
+  a directory holds an app to the list it scanned, so the list can't grow with an account
+  (`Needs`) or each time a tool is added for Bryan's own work. The short list is about 30,000.
+- **One set of tools.** `chat.rs` holds names only. Definitions, handlers, owner checks and limits
+  are the registry's. A tool off the list can't be called there by any name.
+- **A sign-in is for one address** (RFC 8707). Each has its own protected resource metadata and
+  401. A token made for `/mcp/chat` is refused at `/mcp`; one made for `/mcp`, or by an app that
+  names no resource (Google's guide doesn't mention one), works at both. A refresh keeps the
+  address the sign-in was for. The consent page and Connected apps say which list it opens.
+- **Its own kinds of change only.** A lab run or store check staged from a full connection isn't
+  listed there, and can't be applied or discarded there (`chat::covers`); it waits under Suggested changes.
+- **Every tool says all three hints**, `destructiveHint: false` included on tools that only read:
+  OpenAI's directory asks for it, and leaving it out means "destroys" in the protocol.
+
+**Gemini's sign-in.** Google sends codes to `oauth-redirect.googleusercontent.com` and registers
+its sandbox and test hosts with it, so all three are on the redirect allowlist, for `/r/…` and
+`/a/…` only. Its guide says the server must not rotate the refresh token, so a grant whose
+redirect is Google's gets the same one back with its 30 days started again. What that gives up:
+a stolen Google refresh token isn't noticed by its reuse. It still needs that client's id (and its
+secret, when it registered with one), and Disconnect ends it. Every other client's still rotates.
+
 ## OAuth sign-in (slice 3, built 2026-10-22)
 
 Bryan wanted Claude to connect to Yama without pasting a key, from Claude Code
@@ -389,7 +417,7 @@ any app could register any https address, a stranger could send Bryan a Yama sig
 app and collect his grant on their own site. So registration accepts only loopback `http`
 (`localhost`, `127.0.0.1`, `[::1]`: a program on the person's own computer, which the consent page
 says plainly) and https on `YAMA_OAUTH_REDIRECT_HOSTS` (default `claude.ai,claude.com,chatgpt.com`). Codes sent
-to claude.ai can only be used by claude.ai's own connector flow. The one risk left is the one every
+to claude.ai can only be used by claude.ai's own connector flow (Google's hosts for Gemini were added on 2026-12-30, above). The one risk left is the one every
 OAuth server has: someone starts a connector flow for their own Claude account and sends the link;
 the consent page names the account being connected and says to allow only a sign-in you started.
 
