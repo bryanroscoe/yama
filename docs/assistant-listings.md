@@ -47,6 +47,14 @@ should use Yama and three that shouldn't. Build it with
 2. In **MCPs**, press **Connect** and sign in with the demo account. For the domain check, set the
    token it shows as `YAMA_OPENAI_APPS_CHALLENGE` in saget's `yama.env` and recreate the container;
    it is then served at `/.well-known/openai-apps-challenge`. Wait for the tool scan.
+   Then give a reason for each tool's three hints, which [the validator](https://developers.openai.com/plugins/deploy/submission-errors)
+   asks for. By kind of tool:
+   - Reads: only reads what Yama holds, changes nothing. `search_combos` and `search_rules` also
+     read a public outside source, so they are open world.
+   - `save_deck`, `edit_deck`, `add_to_collection`, `add_wish`: store a waiting change for the person
+     to review; nothing is replaced or removed.
+   - `apply_change`: applies a change the person agreed to, which can replace a deck's list, so it is
+     destructive. `discard_change`: throws a waiting change away, so it is destructive too.
 3. In **Review details**, enter the demo account's sign-in and the link to a short screen
    recording that shows the main uses on desktop and phone. Both are needed and neither goes in the ZIP.
 4. **Submit for review.** Once approved, press **Publish plugin**: approval alone doesn't list it.

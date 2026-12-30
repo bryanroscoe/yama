@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Button, ErrorText } from "../components/ui";
-import { accessLabel, allows, appName, caution, returnsTo, type Access, type ConsentInfo } from "./logic";
+import { accessLabel, allows, appName, caution, returnsTo, toolsLabel, type Access, type ConsentInfo } from "./logic";
 
 /**
  * What an app asks for, and Allow or Deny. Everything about the app is shown as text: its name is
@@ -32,6 +32,10 @@ export function ConsentView({
         <div>
           <dt>It sends you back to</dt>
           <dd>{returnsTo(info.redirect_host, info.loopback)}</dd>
+        </div>
+        <div>
+          <dt>It can use</dt>
+          <dd>{toolsLabel(info.tools)}</dd>
         </div>
         <div>
           <dt>It connects your account</dt>

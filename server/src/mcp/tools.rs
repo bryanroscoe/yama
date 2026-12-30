@@ -1606,7 +1606,7 @@ pub(super) const TOOLS: &[Tool] = &[
         description: "The changes you (or another Claude) staged that they haven't applied or discarded yet, with ids, newest first, \
                       25 at a time (next_cursor continues; after a change is applied or discarded, start again without a cursor). A \
                       long summary is cut in the list: id gives one change whole, with its details and status, which is the way to \
-                      check exactly what apply_change would apply. Check here before staging the same change twice.",
+                      check exactly what applying it would do. Check here before staging the same change twice.",
         schema: || {
             json!({
                 "type": "object",

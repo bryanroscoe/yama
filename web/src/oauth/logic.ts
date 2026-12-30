@@ -94,12 +94,18 @@ export function returnsTo(host: string, loopback: boolean): string {
 export function allows(scopes: string[], access: Access | null = accessOf(scopes), tools: Tools = "full"): string[] {
   const out: string[] = [];
   const chat = tools === "chat";
-  if (access) out.push(chat ? "Read your decks, collection and games, and see which plans and notes you have" : "Read your decks, plans, Review, collection, games, notes and lab runs", chat ? "Search cards, combos and rules" : "Search cards");
+  if (access) out.push(chat ? "Read your decks, collection and games, and see which plans and notes you have" : "Read your decks, plans, Review, collection, games, notes, lab runs, print projects and scanner records, including any diagnostic pictures", chat ? "Search cards, combos and rules" : "Search cards");
+  if (!chat && (access === "stage" || access === "apply")) out.push("Save research notes (which updates plans made from them), checklists and print projects straight away, without waiting for you");
   const what = chat ? "decks, collection and shopping list" : "decks, plans, lab and collection";
-  if (access === "stage") out.push(`Suggest changes to your ${what}${chat ? "" : ", and save research notes"}. Each change waits in Yama for you to apply or discard; this app can't apply one`);
+  if (access === "stage") out.push(`Suggest changes to your ${what}. Each change waits in Yama for you to apply or discard; this app can't apply one`);
   if (access === "apply") out.push(`Suggest changes to your ${what}. Each one waits in Yama for you to apply or discard, and the app is told to apply one only after you say yes to it`);
   if (scopes.includes("offline_access")) out.push("Stay connected until you disconnect it, without asking again");
   return out;
+}
+
+/** Which list of tools a sign-in opens, in words. */
+export function toolsLabel(tools: Tools = "full"): string {
+  return tools === "chat" ? "The shorter list of tools for chat apps" : "Every tool Yama has";
 }
 
 /** The warning under the facts: when to say no. */

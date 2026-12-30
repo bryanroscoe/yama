@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accessLabel, accessOf, allows, appKind, appName, authParams, caution, claudeCodeCommand, returnsTo } from "./logic";
+import { accessLabel, accessOf, allows, appKind, appName, authParams, caution, claudeCodeCommand, returnsTo, toolsLabel } from "./logic";
 
 describe("the consent page's words", () => {
   it("passes on only the authorization parameters, first value of each", () => {
@@ -36,15 +36,20 @@ describe("the consent page's words", () => {
   });
 
   it("lists what the tools allow today, read only", () => {
-    expect(allows(["mcp"])).toHaveLength(3);
-    expect(allows(["mcp"])[2]).toMatch(/waits in Yama for you to apply or discard/);
-    expect(allows(["mcp", "offline_access"])).toHaveLength(4);
+    expect(allows(["mcp"])).toHaveLength(4);
+    // The full list writes some things directly, and says so.
+    expect(allows(["mcp"])[2]).toMatch(/straight away, without waiting for you$/);
+    expect(allows(["mcp"])[3]).toMatch(/waits in Yama for you to apply or discard/);
+    expect(allows(["mcp", "offline_access"])).toHaveLength(5);
     expect(allows([])).toEqual([]);
     // A narrower choice on the page, or a narrower scope, says less.
-    expect(allows(["mcp"], "read")).toEqual(["Read your decks, plans, Review, collection, games, notes and lab runs", "Search cards"]);
-    expect(allows(["mcp:stage"])[2]).toMatch(/this app can't apply one/);
+    expect(allows(["mcp"], "read")).toEqual(["Read your decks, plans, Review, collection, games, notes, lab runs, print projects and scanner records, including any diagnostic pictures", "Search cards"]);
+    expect(allows(["mcp:stage"])[3]).toMatch(/this app can't apply one/);
     expect(allows(["mcp:read", "offline_access"])).toHaveLength(3);
-    // The short list opens less, and says so.
+    // The short list opens less, writes nothing directly, and says so.
+    expect(toolsLabel()).toBe("Every tool Yama has");
+    expect(toolsLabel("chat")).toBe("The shorter list of tools for chat apps");
+    expect(allows(["mcp"], "apply", "chat")).toHaveLength(3);
     expect(allows(["mcp"], "read", "chat")).toEqual(["Read your decks, collection and games, and see which plans and notes you have", "Search cards, combos and rules"]);
     expect(allows(["mcp"], "stage", "chat")[2]).toMatch(/^Suggest changes to your decks, collection and shopping list\. .*can't apply one$/);
     expect(accessOf(["mcp:apply"])).toBe("apply");

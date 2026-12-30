@@ -789,10 +789,15 @@ fn the_short_list_stands_on_its_own() {
         assert!(gone.is_empty(), "{} names {gone:?}, not on the short list", t["name"]);
         assert!(full.contains(t), "{} differs from the full list's", t["name"]);
     }
-    // Nor do its instructions, at any level of access.
+    // Nor do its descriptions or instructions, at any level of access.
     use crate::oauth::Access;
     for via in [Via::OAuth, Via::OAuthLimited(Access::Stage), Via::OAuthLimited(Access::Read)] {
         let has = super::registry::list_chat(&who(false), &via);
+        for t in &has {
+            let said = words(&t.to_string());
+            let gone: Vec<&str> = names(&full).into_iter().filter(|n| said.contains(*n) && !names(&has).contains(n)).collect();
+            assert!(gone.is_empty(), "{} names {gone:?}, which {via:?} lacks", t["name"]);
+        }
         let text = chat::instructions(&via);
         let said = words(&text);
         let gone: Vec<&str> = names(&full).into_iter().filter(|n| said.contains(*n) && !names(&has).contains(n)).collect();

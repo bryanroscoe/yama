@@ -24,7 +24,7 @@ describe("the consent page", () => {
     expect(html).toContain("a program on this computer (localhost)");
     expect(html).toContain("Bryan");
     expect(html).toContain("bryan@example.com");
-    expect(html).toContain("Read your decks, plans, Review, collection, games, notes and lab runs");
+    expect(html).toContain("Read your decks, plans, Review, collection, games, notes, lab runs, print projects and scanner records, including any diagnostic pictures");
     expect(html).toContain("/mcp in Claude Code");
     expect(html).toMatch(/<button type="button" class="primary"[^>]*>Allow<\/button>/);
     expect(html).toMatch(/<button type="button" class="outline"[^>]*>Deny<\/button>/);
@@ -40,7 +40,7 @@ describe("the consent page", () => {
     // An app that asked only to read has nothing to choose, and can't be given more.
     const readOnly = render({ ...info, scopes: ["mcp:read"], access: "read", access_choices: ["read"] });
     expect(readOnly).not.toContain('type="radio"');
-    expect(readOnly).toContain("Read your decks, plans, Review, collection, games, notes and lab runs");
+    expect(readOnly).toContain("Read your decks, plans, Review, collection, games, notes, lab runs, print projects and scanner records, including any diagnostic pictures");
     expect(readOnly).not.toContain("Suggest changes");
   });
 
