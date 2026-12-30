@@ -376,7 +376,7 @@ the tools (`server/src/mcp/chat.rs`), its own short instructions, and no prompts
   names no resource (Google's guide doesn't mention one), works at both. A refresh keeps the
   address the sign-in was for. The consent page and Connected apps say which list it opens.
 - **Its own kinds of change only.** A lab run or store check staged from a full connection isn't
-  listed there, and can't be applied or discarded there (`chat::covers`); it waits on Changes.
+  listed there, and can't be applied or discarded there (`chat::covers`); it waits under Suggested changes.
 - **Every tool says all three hints**, `destructiveHint: false` included on tools that only read:
   OpenAI's directory asks for it, and leaving it out means "destroys" in the protocol.
 

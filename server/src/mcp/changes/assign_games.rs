@@ -454,7 +454,7 @@ mod tests {
             .unwrap();
         args["players"][0]["member"] = json!(name);
         let (response, ok) =
-            crate::mcp::registry::respond(&st, &u, &Via::Key, "assign_games_to_playgroup", &args)
+            crate::mcp::registry::respond(crate::mcp::registry::Ctx { st: &st, user: &u, via: &Via::Key, surface: crate::oauth::Surface::Full }, "assign_games_to_playgroup", &args)
                 .await;
         assert!(ok, "{response}");
         assert!(
@@ -468,7 +468,7 @@ mod tests {
             .await
             .unwrap();
         let (read, ok) =
-            crate::mcp::registry::respond(&st, &u, &Via::Key, "list_changes", &json!({"id":id}))
+            crate::mcp::registry::respond(crate::mcp::registry::Ctx { st: &st, user: &u, via: &Via::Key, surface: crate::oauth::Surface::Full }, "list_changes", &json!({"id":id}))
                 .await;
         assert!(ok, "{read}");
         assert!(
@@ -483,7 +483,7 @@ mod tests {
             .await
             .unwrap();
         let (error, ok) =
-            crate::mcp::registry::respond(&st, &u, &Via::Key, "apply_change", &json!({"id":id}))
+            crate::mcp::registry::respond(crate::mcp::registry::Ctx { st: &st, user: &u, via: &Via::Key, surface: crate::oauth::Surface::Full }, "apply_change", &json!({"id":id}))
                 .await;
         assert!(!ok, "{error}");
         assert!(!error.to_string().contains(name), "{error}");
@@ -494,7 +494,7 @@ mod tests {
             .await
             .unwrap();
         let (response, ok) =
-            crate::mcp::registry::respond(&st, &u, &Via::Key, "apply_change", &json!({"id":id}))
+            crate::mcp::registry::respond(crate::mcp::registry::Ctx { st: &st, user: &u, via: &Via::Key, surface: crate::oauth::Surface::Full }, "apply_change", &json!({"id":id}))
                 .await;
         assert!(ok, "{response}");
         assert!(

@@ -4273,7 +4273,7 @@ const CHANGE_DETAIL: usize = 12_000;
 async fn change_for(pool: &SqlitePool, user: &User, surface: Surface, id: &str) -> AppResult<changes::ChangeView> {
     let c = changes::one(pool, &user.id, id).await?;
     if !super::chat::covers(surface, &c.kind) {
-        return Err(AppError::bad("This change is of a kind the tools here don't make, so it can't be read, applied or discarded here. It is on the Changes page in Yama."));
+        return Err(AppError::bad("This change is of a kind the tools here don't make, so it can't be read, applied or discarded here. It is under Suggested changes in Yama."));
     }
     Ok(c)
 }
@@ -4297,7 +4297,7 @@ async fn changes_text(pool: &SqlitePool, user: &User, surface: Surface, args: &V
     waiting.retain(|c| super::chat::covers(surface, &c.kind));
     let elsewhere = match every - waiting.len() {
         0 => String::new(),
-        n => format!("{n} more of other kinds: on the Changes page in Yama.\n"),
+        n => format!("{n} more of other kinds: under Suggested changes in Yama.\n"),
     };
     if waiting.is_empty() {
         return Ok(format!("No changes are waiting for their review.{}{}", if elsewhere.is_empty() { "" } else { " " }, elsewhere.trim_end()));

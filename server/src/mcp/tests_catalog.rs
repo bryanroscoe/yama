@@ -827,7 +827,7 @@ async fn the_short_list_leaves_other_kinds_of_change_alone() {
     assert!(!err && list.contains(&fixture.change) && !list.contains(&other) && list.contains("1 more of other kinds"), "{list}");
     for tool in ["list_changes", "apply_change", "discard_change"] {
         let (err, text) = chat(tool, json!({"id": other})).await;
-        assert!(err && text.contains("on the Changes page in Yama"), "{tool}: {text}");
+        assert!(err && text.contains("under Suggested changes in Yama"), "{tool}: {text}");
     }
     let status: String = sqlx::query_scalar("SELECT status FROM assistant_changes WHERE id = ?").bind(&other).fetch_one(&pool).await.unwrap();
     assert_eq!(status, "pending");
