@@ -940,3 +940,58 @@ async fn estimated_decks_follow_the_ranked_ones_unless_mixed_in() {
     assert_eq!(order(Filters { est: "1".into(), ..Default::default() }), ["forest-deck", "island-deck"]);
     assert!(Filters { est: "11111".into(), ..Default::default() }.apply(&mut rows.clone()).is_err());
 }
+
+#[tokio::test]
+async fn the_page_heads_the_estimates_and_ranks_a_deck_at_forty_stock_games() {
+    let (st, dir, _) = fixture().await;
+    publish(&st.pool, manifest(), dir.path()).await.unwrap();
+    let (owner, _) = testutil::user(&st.pool, "bryan@example.com").await;
+    crate::precon_evidence::enable(&st.pool, &owner, "Playgroup.gg").await.unwrap();
+    let sha = "a".repeat(64);
+    let doc = |id: &str, slug: &str, name: &str, games: u64, rate: f64| {
+        json!({"schema":"yama-dataset/1","id":id,"title":id,"generated_at":"2026-10-28T00:00:00Z",
+            "source":{"name":"Playgroup.gg","url":"https://playgroup.gg/research","attribution":"Playgroup.gg","license":"CC BY 4.0"},
+            "method":"Recovered dated aggregate snapshots","coverage":{},
+            "sources":[{"sha256":sha,"url":"https://playgroup.gg/commander/precons","retrieved_at":"2026-10-28T00:00:00Z","source_as_of":null,"captured_at":null,"flags":[],"transformation":null,"original_response_sha256":null}],
+            "records":[{"id":id,"kind":"performance","entity":format!("playgroup:precon:{slug}"),"sources":[sha],"data":{
+                "entity_id":format!("playgroup:precon:{slug}"),"entity_name":name,"entity_kind":"precon",
+                "metric":"source_reported_normalized_4p_win_rate_percent","value":rate,"source_reported_games":games,
+                "cohort":"https://playgroup.gg/commander/precons","source_entity_url":format!("https://playgroup.gg/sets/cmd/precons/{slug}"),
+                "observation_period":{"kind":"cumulative_snapshot","source_as_of":"2026-10-17T16:00:00Z","start":null},"quality_flags":[]}}]})
+    };
+    let import = async |d: serde_json::Value| {
+        crate::datasets::import(&st.pool, &owner, &serde_json::to_vec(&d).unwrap(), false).await.unwrap();
+    };
+    import(doc("island", "island-deck", "Island Deck", 447, 20.5)).await;
+    import(doc("forest", "forest-deck", "Forest <Deck>", 39, 90.0)).await;
+    let app = crate::app(st.clone());
+    let at = |html: &str, what: &str| html.find(what).unwrap_or_else(|| panic!("{what} is missing"));
+    let (island, forest) = ("href=\"/precons/island-deck\"><", "href=\"/precons/forest-deck\"><");
+
+    // 39 games: unranked under its heading, however high its rate, and not the featured deck.
+    let (_, _, html) = request(&app, "/precons", &[]).await;
+    assert!(html.contains("2 of 2 decks: 1 ranked, 1 estimated"));
+    assert_eq!(html.matches("<tr class=\"table-break\">").count(), 1);
+    assert!(html.rfind(island) < html.rfind("class=\"table-break\"") && html.rfind("class=\"table-break\"") < html.rfind(forest));
+    assert!(html.contains("The estimates come from the few there are."), "no simulation is chosen here");
+    let hero = &html[at(&html, "Experimental rank #1")..at(&html, "The rankings")];
+    assert!(hero.contains("Island Deck") && !hero.contains("Forest"));
+
+    // Mixed in: first by its estimate, with the box checked, no heading and still no rank.
+    let (_, _, html) = request(&app, "/precons?est=1", &[]).await;
+    assert!(html.rfind(forest) < html.rfind(island));
+    assert!(!html.contains("class=\"table-break\"") && html.contains("Estimated, not ranked"));
+    let (_, input) = html.split_once("name=\"est\"").expect("the check box");
+    assert!(input[..input.find('>').unwrap()].contains("checked"));
+
+    // Alone on the page, the estimate keeps its heading.
+    let (_, _, html) = request(&app, "/precons?q=forest", &[]).await;
+    assert!(html.contains("1 of 2 decks: 0 ranked, 1 estimated") && html.contains("class=\"table-break\""));
+
+    // One more game and it's ranked.
+    let mut forty = doc("forest", "forest-deck", "Forest <Deck>", 40, 90.0);
+    forty["generated_at"] = json!("2026-10-29T00:00:00Z");
+    import(forty).await;
+    let (_, _, html) = request(&app, "/precons", &[]).await;
+    assert!(html.contains("2 of 2 decks</p>") && !html.contains("class=\"table-break\""), "nothing is left to estimate");
+}

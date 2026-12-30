@@ -724,7 +724,7 @@ pub struct CalibrationReport {
 }
 
 pub const CALIBRATION_METHOD: &str = "Everything known at the split date predicts each precon's implied rate on the games played after it. \
-Real games only uses the recent rate from snapshots up to the split. Simulation only maps the source's log strength to a rate with a \
+Real games only uses the whole record up to the split. Simulation only maps the source's log strength to a rate with a \
 regression fitted on pre-split real rates. Meta rank v1 adds the two percentile ranks (ranks only). Rating v2 weights the real rate and \
 the mapped simulation by their precision. Scores: rank correlation with the held-out rates (90% bootstrap interval over precons) and \
 the held-out error weighted by held-out games. Rating v2 passes only if its error beats real games alone with an interval clear of zero.";
@@ -1381,10 +1381,11 @@ fn commander_model(
     let oldest_release = cases.iter().filter(|c| !with_sim || c.2.is_some()).filter_map(|c| released.get(c.0)).min().cloned();
     let untested = figures
         .keys()
-        .filter(|id| oldest_release.as_ref().is_some_and(|oldest| released.get(*id).is_none_or(|r| r < oldest)))
+        .filter(|id| oldest_release.as_ref().is_none_or(|oldest| released.get(*id).is_none_or(|r| r < oldest)))
         .cloned()
         .collect();
-    let used = matches!((error_without, error_with), (Some(a), Some(b)) if b < a);
+    // With no tested precon dated, nothing says which releases the test speaks for.
+    let used = oldest_release.is_some() && matches!((error_without, error_with), (Some(a), Some(b)) if b < a);
     let fit = calibration::fit(&with).zip(calibration::loo_variance(&with)).map(|(mut f, variance)| {
         f.variance = f.variance.max(variance);
         f

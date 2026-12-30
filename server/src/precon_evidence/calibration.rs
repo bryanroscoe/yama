@@ -182,12 +182,14 @@ fn weight(r: &Real) -> f64 {
     1.0 / (r.variance() + MIN_SIM_VARIANCE)
 }
 
-/// Solve `a · x = b` by Gaussian elimination with partial pivoting; `None` when singular.
+/// Solve `a · x = b` by Gaussian elimination with partial pivoting; `None` when singular. What
+/// rounding leaves of a constant predictor's pivot grows with its scale, so the cutoff does too.
 fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
     let n = b.len();
+    let scale: Vec<f64> = (0..n).map(|i| a[i][i].abs()).collect();
     for col in 0..n {
         let pivot = (col..n).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs()))?;
-        if a[pivot][col].abs() < 1e-12 {
+        if a[pivot][col].abs() <= 1e-10 * scale[col] {
             return None;
         }
         a.swap(col, pivot);
@@ -554,6 +556,12 @@ mod tests {
         assert!(fit(&pts[..5]).is_none(), "too few points");
         let flat: Vec<(Vec<f64>, Real)> = (0..10).map(|i| (vec![1.0], real(20.0 + i as f64))).collect();
         assert!(fit(&flat).is_none(), "a constant predictor can't be fitted beside the intercept");
+        // Rounding must not pass one off as a predictor either, at any scale.
+        for x in [0.4, 40.0, 4000.0] {
+            let flat: Vec<(Vec<f64>, Real)> =
+                (0..40).map(|i| (vec![x], Real { rate: 20.0 + 0.5 * (i % 2) as f64, effective_games: 10_000.0 })).collect();
+            assert!(fit(&flat).is_none() && loo_error(&flat).is_none(), "constant {x}");
+        }
     }
 
     #[test]

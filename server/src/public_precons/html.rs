@@ -182,7 +182,8 @@ pub(super) fn rating_v2(v: &v2::Row, field: Option<&crate::precon_evidence::cali
             v.rank_lo.zip(v.rank_hi).map(|(lo, hi)| format!(" Rank range {lo}–{hi}.")).unwrap_or_default(),
             match (&v.commander_source, v.rank) {
                 (Some(source), _) => format!(
-                    "No recorded stock-list games, so it isn’t ranked. The simulation and {} games under this commander give the estimate, mapped onto the stock-list results of the precons that have them.",
+                    "No recorded stock-list games, so it isn’t ranked. {}{} games under this commander give the estimate, mapped onto the stock-list results of the precons that have them.",
+                    if v.sim_rate.is_some() { "The simulation and " } else { "" },
                     possessive(source)
                 ),
                 (None, None) if v.real.is_none() => "No recorded stock-list games, so it isn’t ranked. The simulation alone gives the estimate.".into(),
@@ -989,14 +990,19 @@ pub(super) async fn index(
         let first_estimate = (filters.by_meta() && !filters.mix_estimates()).then(|| data.precons.iter().position(estimate)).flatten();
         for (i, p) in data.precons.iter().enumerate().skip(start).take(24) {
             if first_estimate == Some(i) {
+                let info = data.rating_v2.as_ref();
+                let commander = info.and_then(|i| i.commander.as_ref()).filter(|t| t.used);
+                let commander = commander.map(|t| format!("for newer decks, {} games under the commander", possessive(&t.source)));
+                let from = match (info.is_some_and(|i| i.simulation.is_some()), commander) {
+                    (true, Some(c)) => format!("any there are, the simulation and, {c}"),
+                    (true, None) => "any there are and the simulation".into(),
+                    (false, Some(c)) => format!("any there are and, {c}"),
+                    (false, None) => "the few there are".into(),
+                };
                 write!(
                     body,
-                    "<tr class=\"table-break\"><th scope=\"colgroup\" colspan=\"{}\"><strong>Estimated, not ranked</strong><small>Too few recorded games of the stock list to rank. The simulation{} what we have to go on.</small></th></tr>",
-                    6 + sources.len(),
-                    match data.rating_v2.as_ref().and_then(|i| i.commander.as_ref()).filter(|t| t.used) {
-                        Some(t) => format!(" and, for newer decks, {} games under the commander are", possessive(&t.source)),
-                        None => " is".into(),
-                    }
+                    "<tr class=\"table-break\"><th scope=\"rowgroup\" colspan=\"{}\"><strong>Estimated, not ranked</strong><small>Too few recorded games of the stock list to rank. The estimates come from {from}.</small></th></tr>",
+                    6 + sources.len()
                 )
                 .unwrap();
             }

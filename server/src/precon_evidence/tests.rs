@@ -685,7 +685,7 @@ async fn commander_field_with(mythic: impl Fn(usize, f64) -> f64, strength: Opti
         }
         precon(&pool, &id, &id, None, None).await;
         let cards = json!([{"name": format!("c{i}"), "oracle_id": format!("c{i}"), "qty": 1, "board": "commander"}]).to_string();
-        sqlx::query("UPDATE precons SET cards = ? WHERE id = ?").bind(cards).bind(&id).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE precons SET cards = ?, released = '2024-02-09' WHERE id = ?").bind(cards).bind(&id).execute(&pool).await.unwrap();
         let rate = 14.0 + 1.5 * i as f64;
         if i < 12 {
             stock.push(precon_obs(&id, &id, "2026-10-17", 2000, rate, SHA_A));
@@ -791,6 +791,10 @@ async fn a_commander_figure_says_nothing_about_precons_older_than_its_test() {
     let old = of("deck-12");
     assert_eq!((old.commander_source.as_deref(), Some(old.rate)), (None, old.sim_rate), "the simulation alone, which plays the stock list");
     assert!(old.hi - old.lo > of("deck-13").hi - of("deck-13").lo, "and it's less sure");
+    // With no release dates at all, nothing says which decks the test speaks for.
+    sqlx::query("UPDATE precons SET released = NULL").execute(&pool).await.unwrap();
+    let v2 = rating_v2_with(&pool, at("2026-10-29"), load(&pool, at("2026-10-29")).await.unwrap()).await.unwrap();
+    assert!(!v2.commander.as_ref().unwrap().used && v2.precons.iter().all(|p| p.commander_source.is_none()));
 }
 
 #[tokio::test]
