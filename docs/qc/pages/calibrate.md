@@ -24,6 +24,7 @@ Line the backs up with the fronts, and the cuts with the print, for one print pr
 - Make the calibration sheet and its cut file: both match the profile's paper, marks and numbers.
 - Backs: type readings and press Use these numbers. They show under Saved in this profile, the sheet is in the log, and a reload keeps both.
 - Cut: the same for where the cut landed, starting from the sheet you just made.
+- The print steps name the paper size to choose, the profile's own.
 - Type a number by hand: nothing is saved until Save, and the page says so.
 - Add a paper: it offers your papers that have no profile with this printer, and a new one. The form says the layout first. One saved as another size is laid out for that size (Letter to A4: 8 cards, 4 × 2 landscape, 3 marks), a new one keeps the size chosen, one with no size saved says it copies the layout, and a size with no layout can't be added.
 - The paper's saved size isn't the profile's page: the page says so above the steps and changes nothing. With no size saved, or the same size, it says nothing.

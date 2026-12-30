@@ -653,7 +653,8 @@ included. Marking changes no setting.
   own: saving settings into the profile keeps it, and no project or shared project holds a copy.
 - **Calibrate** (28 Dec 2026, `/print/calibrate`, under Print beside Projects). The calibration sheet
   without a project: choose a print profile, make its sheet and cut file with the feeding steps, read
-  the backs against a light and then the cut, and see both logs. Use these numbers saves the backs,
+  the backs against a light and then the cut, and see both logs. The steps here and in a
+  project's Print name the paper size to choose, since a saved Mac preset can leave it on another. Use these numbers saves the backs,
   Cut offset or both straight to the profile, and they can be typed in by hand there too, with the
   cutting mat. The same readers stay in a project's Layout. Each paper has its own: `Add a paper`
   makes a profile for one of your papers that has none with this printer, or a new one with its size

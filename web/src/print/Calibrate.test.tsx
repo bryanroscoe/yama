@@ -930,6 +930,6 @@ describe("calibrating without a project", () => {
     profiles = [{ ...matte, preset: { id: "preset01", chosen: true, name: "ICC - Matte (Letter)", computer: "Studio", thick: true, notes: "Rear slot" } }, glossy];
     await show();
     const said = step("Print the calibration sheet").querySelector("section[aria-label='In your print dialog']")!;
-    for (const words of ["ICC - Matte (Letter)", "Studio", "Thick paperOn", "Rear slot"]) expect(said.textContent).toContain(words);
+    for (const words of ["ICC - Matte (Letter)", "Studio", "Thick paperOn", "Rear slot", "Choose paper size Letter"]) expect(said.textContent).toContain(words);
   });
 });

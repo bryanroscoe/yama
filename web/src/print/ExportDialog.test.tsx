@@ -358,7 +358,7 @@ describe("ExportDialog one-time back adjustment", () => {
     // Measured again on another device since this page read it.
     mocks.listProfiles.mockResolvedValue({ profiles: [profile(-0.2)], max: 50 });
     await show(project, { projectId: "project-0001" });
-    expect(document.querySelector("section[aria-label='In your print dialog']")!.textContent).toContain("ICC - Matte (Letter)");
+    expect(document.querySelector("section[aria-label='In your print dialog']")!.textContent).toMatch(/Choose paper size Letter.*ICC - Matte \(Letter\)/);
     await act(async () => [...document.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Studio file (.studio3"))!.click());
     await vi.waitFor(() => expect(mocks.putCutFile).toHaveBeenCalled());
     expect(mocks.cutTemplateStudio3File.mock.calls[0]![0]).toMatchObject({ cutShiftY: -0.2 });

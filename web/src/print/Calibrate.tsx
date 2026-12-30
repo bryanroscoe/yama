@@ -571,6 +571,9 @@ function Bench({ profile, profiles }: { profile: Profile; profiles: Profile[] })
           {profile.preset ? (
             <section className="pp-preset" aria-label="In your print dialog">
               <h3>In your print dialog</h3>
+              <p className="small">
+                Choose <b>paper size {sizeWords(s)}</b> as well: a saved preset can leave it on another size.
+              </p>
               <PresetFacts preset={profile.preset} />
             </section>
           ) : (
@@ -583,14 +586,14 @@ function Bench({ profile, profiles }: { profile: Profile; profiles: Profile[] })
           )}
           {byHand ? (
             <ol className="pp-tips">
-              <li>Print page 1 at 100%, with the printer's two-sided printing off, on the card stock you use.</li>
+              <li>Print page 1 on paper size {sizeWords(s)} at 100%, with the printer's two-sided printing off, on the card stock you use.</li>
               <li>Turn the sheet over as shown here and put it back in.</li>
               <li>Print page 2.</li>
             </ol>
           ) : (
             <ol className="pp-tips">
               <li>
-                Print both pages at 100%, two-sided on the {s.flip} edge, on the card stock you use.
+                Print both pages on paper size {sizeWords(s)} at 100%, two-sided on the {s.flip} edge, on the card stock you use.
               </li>
             </ol>
           )}
