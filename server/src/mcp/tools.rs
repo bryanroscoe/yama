@@ -615,7 +615,7 @@ pub(super) const TOOLS: &[Tool] = &[
                     "saturation":{"type":"integer","minimum":-60,"maximum":60},
                     "gamma":{"type":"number","minimum":0.5,"maximum":2,"description":"Above 1 lifts dark parts."}
                 },"additionalProperties":false},
-                "delete":{"type":"boolean","description":"true, with profile alone (its id or whole name): delete it, only when they ask. What is saved for its printer, paper and cutter stays."},
+                "delete":{"type":"boolean","description":"true, with profile (its id) alone: delete it, only when they ask. What is saved for its printer, paper and cutter stays."},
                 "op_id":{"type":"string","minLength":8,"maxLength":64,"pattern":"^[A-Za-z0-9_-]+$","description":"Optional (create only): your own id, so a retry creates it once."}
             },"additionalProperties":false})
         },

@@ -156,6 +156,7 @@ describe("calibrating without a project", () => {
       { ...matte, name: "Test" },
       { ...glossy, name: "et-8550, thin glossy" },
       { ...glossy, id: "blank001", name: "Duplex", printer_id: "", printer: "", paper_id: "", paper: "" },
+      { ...glossy, id: "pro10001", name: "PRO-100 (glossy)", printer: "PRO-10" },
       { ...glossy, id: "blank002", name: "Tray 2", paper_id: "", paper: "" },
     ];
     await show();
@@ -163,6 +164,7 @@ describe("calibrating without a project", () => {
       "Test: ET-8550, Matte 250g (default)",
       "et-8550, thin glossy",
       "Duplex (no printer or paper set)",
+      "PRO-100 (glossy): PRO-10",
       "Tray 2: ET-8550 (no paper set)",
     ]);
   });

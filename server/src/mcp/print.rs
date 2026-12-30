@@ -223,7 +223,7 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
     }
     let _ = writeln!(out, "{}", sheet_words(s, &cards));
     let flip = match s["flip"].as_str().unwrap_or("long") {
-        "hand" => "turned over by hand",
+        "hand" => "turned over by hand (fed other end first)",
         "hand-same" => "turned over by hand (fed same end first)",
         "short" => "duplex, short edge",
         _ => "duplex, long edge",
@@ -1844,20 +1844,12 @@ pub(super) fn colour_words(s: &Value) -> Option<String> {
     (!said.is_empty()).then(|| said.join(", "))
 }
 
-/// Deletes a profile, by id or its whole name: part of one would do for reading, but here it could
-/// take another profile, above all when a call is sent again after the first went through.
+/// Deletes a profile, by its id alone: a name would do for reading, but here it could take another
+/// profile, above all when a call is sent again after the first went through.
 fn delete_profile(a: &mut print::gear::Account, wanted: &str) -> AppResult<String> {
     use print::gear::pick;
-    let named: Vec<_> = a.profiles.iter().filter(|p| p.name.to_lowercase() == wanted.to_lowercase()).collect();
-    let p = match (a.profiles.iter().find(|p| p.id == wanted), named.as_slice()) {
-        (Some(p), _) | (None, &[p]) => p.clone(),
-        (None, &[]) => return Err(AppError::NotFound("print profile by that id or whole name")),
-        (None, many) => {
-            return Err(AppError::bad(format!(
-                "Several print profiles match \"{wanted}\": {}. Say which by id.",
-                many.iter().map(|p| format!("\"{}\" (id {})", p.name, p.id)).collect::<Vec<_>>().join(", ")
-            )));
-        }
+    let Some(p) = a.profiles.iter().find(|p| p.id == wanted).cloned() else {
+        return Err(AppError::NotFound("print profile by that id: delete takes an id, not a name (get_print_profiles lists them)"));
     };
     let stored: Value = serde_json::from_str(&p.settings).unwrap_or(Value::Null);
     let own: Vec<&str> = a
@@ -3148,7 +3140,7 @@ mod tests {
         .unwrap();
         crate::print::save(&pool, &a, "proj-layout-01", "Layout check", &doc, copies, crate::print::Base::New, None).await.unwrap();
         let (err, proj_out) = call(&app, &a_key, "get_print_projects", json!({"project": "proj-layout-01"})).await;
-        assert!(!err && proj_out.contains("Layout: landscape, turned over by hand; back alignment: turn 0.25°, right 1.6 mm, down -0.7 mm; cutter: Electrostatic 12×12 mat."), "{proj_out}");
+        assert!(!err && proj_out.contains("Layout: landscape, turned over by hand (fed other end first); back alignment: turn 0.25°, right 1.6 mm, down -0.7 mm; cutter: Electrostatic 12×12 mat."), "{proj_out}");
 
         // Bad arguments rejected cleanly (including no-op update, blank name, unknown keys, non-canonical mat).
         for bad_args in [
@@ -3174,8 +3166,8 @@ mod tests {
         for (bad_args, why) in [
             (json!({"delete": true}), "which one"),
             (json!({"delete": true, "profile": new_id, "name": "Kept?"}), "alone"),
-            (json!({"delete": true, "profile": "Fresh ES"}), "Several print profiles match"),
-            (json!({"delete": true, "profile": "Thin glossy"}), "by that id or whole name"),
+            (json!({"delete": true, "profile": "Fresh ES"}), "takes an id, not a name"),
+            (json!({"delete": true, "profile": "ET-8550 · Thin glossy"}), "takes an id, not a name"),
         ] {
             let (err, msg) = call(&app, &a_key, "save_print_profile", bad_args.clone()).await;
             assert!(err && msg.contains(why), "{bad_args}: {msg}");
@@ -3195,20 +3187,21 @@ mod tests {
         assert!(!err && replay.contains("has been deleted since"), "{replay}");
         assert_eq!(ids().await, left);
 
-        // A name that is part of another's: sent again, it never takes the other. What was only the
+        // A profile named as another's id: sent again, it never takes that one. What was only the
         // profile's goes with it, and the answer says so.
-        for name in ["Tray", "Tray two"] {
-            let (err, said) = call(&app, &a_key, "save_print_profile", json!({"name": name, "printer": "ET-8550", "back": {"backOffsetX": 0.3}})).await;
-            assert!(!err, "{said}");
-            let (err, said) = call(&app, &a_key, "record_print_calibration", json!({"profile": name, "sheet": sheet("2026-12-29", 0.0, 0.3, 0.0)})).await;
-            assert!(!err, "{said}");
-        }
-        let (err, gone) = call(&app, &a_key, "save_print_profile", json!({"delete": true, "profile": "tray"})).await;
+        let (err, said) = call(&app, &a_key, "save_print_profile", json!({"name": "Tray", "printer": "ET-8550", "back": {"backOffsetX": 0.3}})).await;
+        assert!(!err, "{said}");
+        let tray: String = sqlx::query_scalar("SELECT id FROM print_profiles WHERE owner_id = ? AND name = 'Tray'").bind(&a).fetch_one(&pool).await.unwrap();
+        let (err, said) = call(&app, &a_key, "save_print_profile", json!({"name": tray, "printer": "ET-8550"})).await;
+        assert!(!err, "{said}");
+        let (err, said) = call(&app, &a_key, "record_print_calibration", json!({"profile": tray, "sheet": sheet("2026-12-29", 0.0, 0.3, 0.0)})).await;
+        assert!(!err, "{said}");
+        let (err, gone) = call(&app, &a_key, "save_print_profile", json!({"delete": true, "profile": tray})).await;
         assert!(!err && gone.contains("Deleted print profile \"Tray\"") && gone.contains("1 sheet logged only on it went with it. So did its own back alignment"), "{gone}");
-        let (err, msg) = call(&app, &a_key, "save_print_profile", json!({"delete": true, "profile": "tray"})).await;
+        let (err, msg) = call(&app, &a_key, "save_print_profile", json!({"delete": true, "profile": tray})).await;
         assert!(err, "{msg}");
-        let (err, still) = call(&app, &a_key, "get_print_profiles", json!({"profile": "Tray two"})).await;
-        assert!(!err && still.contains("Calibration log: 1 sheet"), "{still}");
+        let named: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM print_profiles WHERE owner_id = ? AND name = ?").bind(&a).bind(&tray).fetch_one(&pool).await.unwrap();
+        assert_eq!(named, 1, "the one named as that id stays");
 
         // Another account cannot update or clone A's profile.
         let (err, msg) = call(&app, &b_key, "save_print_profile", json!({"profile": "prof-base-01", "name": "Stolen"})).await;

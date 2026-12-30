@@ -104,10 +104,14 @@ export function Calibrate() {
   );
 }
 
+/** Whether a name says these words, whole: "PRO-100" doesn't say "PRO-10". */
+const says = (name: string, words: string) =>
+  new RegExp(`(?:^|[^\\p{L}\\p{N}])${words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu").test(name);
+
 /** A profile by its name, with its printer and paper when the name doesn't already say them, and which of the two it has none of. */
 const paperName = (p: Profile) => {
   const [printer, paper] = [p.printer.trim(), p.paper.trim()];
-  const unsaid = [printer, paper].filter((x) => x && !p.name.toLowerCase().includes(x.toLowerCase()));
+  const unsaid = [printer, paper].filter((x) => x && !says(p.name, x));
   const unset = [!printer && "printer", !paper && "paper"].filter(Boolean);
   return `${p.name}${unsaid.length ? `: ${unsaid.join(", ")}` : ""}${unset.length ? ` (no ${unset.join(" or ")} set)` : ""}`;
 };
