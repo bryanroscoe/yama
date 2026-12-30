@@ -29,6 +29,8 @@ describe("the consent page's words", () => {
   it("says when codes go to a program on this computer", () => {
     expect(returnsTo("localhost", true)).toBe("a program on this computer (localhost)");
     expect(returnsTo("claude.ai", false)).toBe("claude.ai");
+    expect(returnsTo("oauth-redirect.googleusercontent.com", false)).toBe("Google, for Gemini (oauth-redirect.googleusercontent.com)");
+    expect(returnsTo("oauth-redirect.googleusercontent.com.evil.com", false)).toBe("oauth-redirect.googleusercontent.com.evil.com");
     expect(caution(true)).toContain("/mcp in Claude Code");
     expect(caution(false)).toContain("Never allow a sign-in link someone sent you");
   });
@@ -51,6 +53,8 @@ describe("the consent page's words", () => {
     expect(claudeCodeCommand("https://yama.saget.org/mcp")).toBe("claude mcp add --transport http yama https://yama.saget.org/mcp");
     expect(appKind({ redirect_host: "localhost", loopback: true })).toBe("On this computer");
     expect(appKind({ redirect_host: "claude.ai", loopback: false })).toBe("Claude on the web, desktop and phone");
+    expect(appKind({ redirect_host: "chatgpt.com", loopback: false })).toBe("ChatGPT or Codex");
+    expect(appKind({ redirect_host: "oauth-redirect.googleusercontent.com", loopback: false })).toBe("Gemini");
     expect(appKind({ redirect_host: "example.org", loopback: false })).toBe("example.org");
   });
 });

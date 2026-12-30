@@ -33,7 +33,8 @@ Four kinds of page live in this folder, and it helps to know which you are readi
 | [mcp-parity.md](mcp-parity.md) | Which Magic MCP capabilities Yama's tools cover, and how to use them. |
 | [ui-mcp-parity.md](ui-mcp-parity.md) | What the pages can do against what the tools can do. |
 | [mcp-tool-notes.md](mcp-tool-notes.md) | Longer notes the tools serve to assistants: precon evidence, lab runs, shopping rules, prices. |
-| [codex-plugin.md](codex-plugin.md) | The Codex and ChatGPT plugin in `plugins/yama/`. |
+| [assistant-listings.md](assistant-listings.md) | Yama as an add-on in ChatGPT, Claude and Gemini: what each directory asks for, what is ready and what is left. |
+| [codex-plugin.md](codex-plugin.md) | The private Codex and ChatGPT plugin in `plugins/yama/`. |
 
 ## Cards, collection and prices
 

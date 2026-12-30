@@ -36,7 +36,7 @@ describe("the consent page", () => {
     expect(html).toContain("Read and suggest changes");
     expect(html).toMatch(/<input[^>]*value="apply"[^>]*checked=""|<input[^>]*checked=""[^>]*value="apply"/);
     expect(html.match(/checked=""/g)).toHaveLength(1);
-    expect(html).toContain("Claude applies one only after you say yes to it");
+    expect(html).toContain("told to apply one only after you say yes to it");
     // An app that asked only to read has nothing to choose, and can't be given more.
     const readOnly = render({ ...info, scopes: ["mcp:read"], access: "read", access_choices: ["read"] });
     expect(readOnly).not.toContain('type="radio"');

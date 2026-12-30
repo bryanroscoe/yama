@@ -70,8 +70,14 @@ export function appName(name: string | null | undefined): string {
   return n ? n : "An app that gave no name";
 }
 
+/** Google's sign-in return addresses, which Gemini uses (server/src/oauth/redirect.rs). */
+function isGoogle(host: string): boolean {
+  return /^oauth-redirect(-sandbox|-test)?\.googleusercontent\.com$/.test(host);
+}
+
 /** Where the app sends people back to, in words. */
 export function returnsTo(host: string, loopback: boolean): string {
+  if (isGoogle(host)) return `Google, for Gemini (${host})`;
   return loopback ? `a program on this computer (${host})` : host;
 }
 
@@ -85,7 +91,7 @@ export function allows(scopes: string[], access: Access | null = accessOf(scopes
   if (access) out.push("Read your decks, plans, Review, collection and lab runs", "Search cards");
   if (access === "stage") out.push("Suggest changes to your decks, plans, lab and collection, and save research notes. Each change waits in Yama for you to apply or discard; this app can't apply one");
   if (access === "apply")
-    out.push("Suggest changes to your decks, plans, lab and collection. Each one waits in Yama for you to apply or discard, and Claude applies one only after you say yes to it");
+    out.push("Suggest changes to your decks, plans, lab and collection. Each one waits in Yama for you to apply or discard, and the app is told to apply one only after you say yes to it");
   if (scopes.includes("offline_access")) out.push("Stay connected until you disconnect it, without asking again");
   return out;
 }
@@ -94,7 +100,7 @@ export function allows(scopes: string[], access: Access | null = accessOf(scopes
 export function caution(loopback: boolean): string {
   return loopback
     ? "Any program on this computer can ask for this. Allow it only if you just started the sign-in yourself, for example with /mcp in Claude Code."
-    : "Allow this only if you just added Yama in Claude yourself. Never allow a sign-in link someone sent you.";
+    : "Allow this only if you just added Yama to your assistant yourself. Never allow a sign-in link someone sent you.";
 }
 
 /** A connected app as Settings lists it. */
@@ -112,8 +118,10 @@ export interface ConnectedApp {
 export interface ConnectedApps {
   /** OAuth is set up on this server (YAMA_PUBLIC_URL). */
   enabled: boolean;
-  /** The address to give Claude, e.g. https://yama.ing/mcp. */
+  /** Every tool, for Claude Code and Codex, e.g. https://yama.ing/mcp. */
   mcp_url: string | null;
+  /** The short list for chat apps, e.g. https://yama.ing/mcp/chat. An older server doesn't send it. */
+  chat_url?: string | null;
   apps: ConnectedApp[];
 }
 
@@ -126,5 +134,7 @@ export function claudeCodeCommand(mcpUrl: string): string {
 export function appKind(app: Pick<ConnectedApp, "redirect_host" | "loopback">): string {
   if (app.loopback) return "On this computer";
   if (app.redirect_host === "claude.ai" || app.redirect_host === "claude.com") return "Claude on the web, desktop and phone";
+  if (app.redirect_host === "chatgpt.com") return "ChatGPT or Codex";
+  if (isGoogle(app.redirect_host)) return "Gemini";
   return app.redirect_host;
 }

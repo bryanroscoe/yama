@@ -44,7 +44,7 @@ flowchart LR
 flowchart LR
   subgraph devices["People's devices"]
     app["Web app and Android app<br/>one React build, offline-first"]
-    assistants["AI assistants<br/>Claude, ChatGPT, Codex"]
+    assistants["AI assistants<br/>Claude, ChatGPT, Gemini, Codex"]
     scripts["Scripts and lab workers"]
   end
 
@@ -2791,6 +2791,18 @@ HTTPS URI matching. The skills retain owner privacy, separate research/ownership
 purchase/print/installation state and exact-change approval before applying.
 See [package, authentication and verification](docs/codex-plugin.md).
 
+**An add-on for ChatGPT, Claude and Gemini (2026-12-30):** Bryan: "I want to have the add-on type
+thing for ChatGPT, Claude, and Gemini for Yama so people can use it from their web-based thingies."
+One remote server serves all three; there is no add-on of ours to install. `/mcp/chat` is the
+existing server with a fixed list of 22 tools, because a directory reviews a list once and holds an
+app to it, and flags servers with dozens. A sign-in made there doesn't open `/mcp`. Google's
+redirect hosts joined the allowlist so Gemini can connect, and Google's grants alone keep one
+refresh token, as its guide requires. EDHREC recommendations and Moxfield or Archidekt imports
+stay on `/mcp`: the directories want an app to serve its own data. `plugins/yama-public/` is the
+package for OpenAI's directory; `directory_proofs.rs` serves the domain tokens. Submitting needs
+Bryan's identity and a reviewer account. See [assistant-listings.md](docs/assistant-listings.md)
+and [mcp-design.md](docs/mcp-design.md).
+
 **Public guide (2026-10-27):** `/docs/mcp/` is a static, signed-out guide in
 `web/public/docs/mcp/`, served independently of the authenticated React app. It documents the
 complete tool catalog, Commander workflows, Claude/Codex setup, sources, privacy and proposal
@@ -2959,7 +2971,7 @@ deck/card resources under the same MCP authentication. No separate external MCP 
 Bryan wanted Claude to connect without pasting a key, from Claude Code and from claude.ai's connectors (`server/src/oauth/`, migration 0018, `web/src/oauth/`).
 
 - **Discovery:** `/mcp`'s 401 carries `WWW-Authenticate: Bearer resource_metadata="<base>/.well-known/oauth-protected-resource/mcp", scope="mcp"` (plus `error="invalid_token"` when a token came). The protected resource metadata (RFC 9728, also at the root path) names `<base>/mcp` and the issuer `<base>`; the authorization server metadata (RFC 8414) lists the endpoints, `code` only, `authorization_code` and `refresh_token`, S256 only, `none`/`client_secret_basic`/`client_secret_post`, scopes `mcp` and `offline_access`, and `authorization_response_iss_parameter_supported`. `<base>` is `YAMA_PUBLIC_URL`, never the Host header; without it every OAuth route is a 404 and the challenge is a bare `Bearer`. No Client ID Metadata Documents: fetching a URL a client names is a server-side request we don't need, and without the flag Claude registers through DCR.
-- **Registration** (RFC 7591, `POST /oauth/register`): redirect URIs must be loopback (`http://localhost`, `127.0.0.1`, `[::1]`, any port) or https on `YAMA_OAUTH_REDIRECT_HOSTS` (claude.ai, claude.com and chatgpt.com by default; an explicit value replaces the list), else `invalid_redirect_uri`; an open https redirect would let anyone collect a Yama grant with a link (`oauth/redirect.rs`). Claude registers as a public client (`none`); RFC 7591's default `client_secret_basic` gets a secret, stored hashed. Names are the app's claim: hidden characters stripped, 80 characters, shown only as text. 30 an hour per address, 500 waiting for a first sign-in, 5,000 in all; ones never used are swept after a day, ones with no connection left after 30 days.
+- **Registration** (RFC 7591, `POST /oauth/register`): redirect URIs must be loopback (`http://localhost`, `127.0.0.1`, `[::1]`, any port) or https on `YAMA_OAUTH_REDIRECT_HOSTS` (claude.ai, claude.com, chatgpt.com and, since 2026-12-30, Google's three account-linking hosts by default; an explicit value replaces the list), else `invalid_redirect_uri`; an open https redirect would let anyone collect a Yama grant with a link (`oauth/redirect.rs`). Claude registers as a public client (`none`); RFC 7591's default `client_secret_basic` gets a secret, stored hashed. Names are the app's claim: hidden characters stripped, 80 characters, shown only as text. 30 an hour per address, 500 waiting for a first sign-in, 5,000 in all; ones never used are swept after a day, ones with no connection left after 30 days.
 - **Consent:** `/oauth/authorize` is a page of the web app outside the shell (the normal sign-in first; the address is kept). It asks `GET /api/oauth/authorize?…` to check the client, the redirect URI (exact, or loopback with any port and loopback host), `response_type=code`, an S256 challenge, the scope, `state` and `resource`. A bad client or redirect URI is an error on Yama's page, never a redirect; the app's other mistakes go back to it (`error`, `state`, `iss`). The page shows the app's name, where it sends you back (loopback says "a program on this computer"), the account, what the tools allow (read, and suggest changes that wait for the person's Apply) and a caution. Allow and Deny `POST /api/oauth/authorize` with the session (Origin must be `<base>`); the answer is the redirect with `code`, `state` and `iss` (RFC 9207) or `error=access_denied`. Refused while an admin views as someone (the view guard refuses the POST before routing, and the check refuses the GET itself), and for accounts `may_use_yama` rejects.
 - **Codes:** random, SHA-256 in `oauth_codes`, single use, 2 minutes, bound to the client, the exact redirect URI, the challenge, the account, the scope and the resource. A failed exchange (wrong verifier, redirect or client) leaves the code alone; a second exchange of a used code revokes the grant it made.
 - **Tokens** (`POST /oauth/token`, form-encoded, `no-store`, RFC 6749 errors): `yama_oat_` access tokens (1 hour) and `yama_ort_` refresh tokens (30 days), stored hashed in `oauth_tokens` under a grant (`oauth_grants`: account, client, scope, resource, created, last used, revoked and why). Exchanging a code replaces the account's earlier grant for the same client. Refresh tokens rotate; a used one presented again revokes the grant, except within 10 seconds of its first use (two refreshes racing after a 401). `resource`, when sent, must be `<base>/mcp` in canonical form. `POST /oauth/revoke` (RFC 7009) revokes the token's grant if it's the caller's.

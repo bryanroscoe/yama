@@ -1,0 +1,20 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "yama": {
+      "type": "streamable-http",
+      "url": "https://yama.ing/mcp/chat",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "authorizationUrl": "https://yama.ing/oauth/authorize",
+            "tokenUrl": "https://yama.ing/oauth/token",
+            "registrationUrl": "https://yama.ing/oauth/register",
+            "client": { "mode": "dcr" }
+          }
+        }
+      }
+    }
+  }
+}
