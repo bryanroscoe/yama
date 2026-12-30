@@ -176,10 +176,10 @@ fn annotations_say_where_a_tool_reaches() {
     for local in ["search_cards", "get_cards", "find_similar_cards", "get_deck", "get_deck_analysis", "edit_deck", "apply_change", "save_research", "get_store_stock"] {
         assert!(!outside(local), "{local}");
     }
-    // A read says nothing about destroying or repeating: those hints are for writes.
+    // Repeating a read is plain: that hint is for writes.
     for t in &full {
         if t["annotations"]["readOnlyHint"] == true {
-            assert!(t["annotations"].get("destructiveHint").is_none() && t["annotations"].get("idempotentHint").is_none(), "{}", t["name"]);
+            assert!(t["annotations"]["destructiveHint"] == false && t["annotations"].get("idempotentHint").is_none(), "{}", t["name"]);
         }
     }
 }
@@ -789,12 +789,55 @@ fn the_short_list_stands_on_its_own() {
         assert!(gone.is_empty(), "{} names {gone:?}, not on the short list", t["name"]);
         assert!(full.contains(t), "{} differs from the full list's", t["name"]);
     }
-    let said = words(chat::INSTRUCTIONS);
-    assert!(!missing.iter().any(|n| said.contains(*n)), "the short list's instructions name a tool it lacks");
-    assert!(chat::INSTRUCTIONS.chars().count() <= 1_500, "{} characters", chat::INSTRUCTIONS.chars().count());
+    // Nor do its instructions, at any level of access.
+    use crate::oauth::Access;
+    for via in [Via::OAuth, Via::OAuthLimited(Access::Stage), Via::OAuthLimited(Access::Read)] {
+        let has = super::registry::list_chat(&who(false), &via);
+        let text = chat::instructions(&via);
+        let said = words(&text);
+        let gone: Vec<&str> = names(&full).into_iter().filter(|n| said.contains(*n) && !names(&has).contains(n)).collect();
+        assert!(gone.is_empty(), "{via:?} is told of {gone:?}, which it lacks");
+        assert!(text.chars().count() <= 1_500, "{} characters", text.chars().count());
+    }
     // A read-only connection gets only the tools that read.
     let read = super::registry::list_chat(&who(false), &Via::OAuthLimited(crate::oauth::Access::Read));
     assert!(!read.is_empty() && read.len() < short.len() && read.iter().all(|t| t["annotations"]["readOnlyHint"] == true));
+}
+
+/// A change staged from a full connection, of a kind the short list has no tool for, can't be
+/// read, applied or discarded there; one it could have staged can.
+#[tokio::test]
+async fn the_short_list_leaves_other_kinds_of_change_alone() {
+    let (app, pool) = app().await;
+    seed_cards(&pool).await;
+    let (owner, session) = user(&pool, "both@example.com").await;
+    let mcp = key(&app, &session, Some("mcp")).await;
+    let fixture = one_of_everything(&app, &pool, &owner, &mcp).await;
+    let (err, staged) = call(&app, &mcp, "create_container", json!({"name": "Trade Binder", "kind": "binder"})).await;
+    assert!(!err, "{staged}");
+    let other = staged.lines().find_map(|l| l.strip_prefix("Change id: ")).unwrap().trim().to_string();
+    let chat = |name: &'static str, args: Value| {
+        let (app, mcp) = (app.clone(), mcp.clone());
+        async move {
+            let (_, r) = send(&app, Method::POST, "/mcp/chat", Some(&mcp), Some(rpc("tools/call", json!({"name": name, "arguments": args})))).await;
+            (r["result"]["isError"].as_bool().unwrap(), r["result"]["content"][0]["text"].as_str().unwrap().to_string())
+        }
+    };
+    let (err, list) = chat("list_changes", json!({})).await;
+    assert!(!err && list.contains(&fixture.change) && !list.contains(&other) && list.contains("1 more of other kinds"), "{list}");
+    for tool in ["list_changes", "apply_change", "discard_change"] {
+        let (err, text) = chat(tool, json!({"id": other})).await;
+        assert!(err && text.contains("on the Changes page in Yama"), "{tool}: {text}");
+    }
+    let status: String = sqlx::query_scalar("SELECT status FROM assistant_changes WHERE id = ?").bind(&other).fetch_one(&pool).await.unwrap();
+    assert_eq!(status, "pending");
+    // Its saved note is counted, without the tools that would read it.
+    let (_, overview) = chat("get_overview", json!({})).await;
+    assert!(overview.contains("Notes: 1 saved note") && !overview.contains("get_research") && !overview.contains("track_build"), "{overview}");
+    let (err, text) = chat("discard_change", json!({"id": fixture.change})).await;
+    assert!(!err, "{text}");
+    let (err, text) = call(&app, &mcp, "discard_change", json!({"id": other})).await;
+    assert!(!err, "the full list still handles every kind: {text}");
 }
 
 /// The short list over HTTP: what it says of itself, and that nothing off it can be called.
@@ -813,7 +856,7 @@ async fn the_short_list_answers_only_for_its_tools() {
     };
     let hello = ask("initialize", json!({"protocolVersion": "2025-06-18"})).await;
     assert_eq!(hello["result"]["capabilities"], json!({"tools": {"listChanged": false}}));
-    assert_eq!(hello["result"]["instructions"], super::chat::INSTRUCTIONS);
+    assert_eq!(hello["result"]["instructions"], super::chat::instructions(&Via::Key));
     // A new account gets the whole list: a directory's scan and a person's own look the same.
     let listed = ask("tools/list", json!({})).await;
     assert_eq!(names(listed["result"]["tools"].as_array().unwrap()), super::chat::TOOLS);

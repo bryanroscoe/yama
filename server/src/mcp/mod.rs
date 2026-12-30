@@ -270,7 +270,7 @@ async fn mcp_route(surface: Surface, State(st): State<AppState>, extensions: axu
                     "protocolVersion": version,
                     "capabilities": if chat { json!({"tools": {"listChanged": false}}) } else { json!({"tools": {"listChanged": false}, "prompts": {"listChanged": false}, "resources": {}}) },
                     "serverInfo": {"name": "yama", "title": "Yama", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": if chat { chat::INSTRUCTIONS } else { SERVER_INSTRUCTIONS },
+                    "instructions": if chat { chat::instructions(&via) } else { SERVER_INSTRUCTIONS.to_string() },
                 }),
             )
         }
@@ -316,7 +316,7 @@ async fn mcp_route(surface: Surface, State(st): State<AppState>, extensions: axu
                 rpc_result(&id, json!({"content": [{"type": "text", "text": tool_error(e)}], "isError": true}))
             } else {
                 let started = Instant::now();
-                let (result, ok) = registry::respond(&st, &user, &via, &name, &args).await;
+                let (result, ok) = registry::respond(registry::Ctx { st: &st, user: &user, via: &via, surface }, &name, &args).await;
                 tracing::info!(target: crate::request_log::TARGET, tool = %name, via = via.as_str(), ok, ms = started.elapsed().as_millis() as u64, user = %user.id, "mcp tool call");
                 rpc_result(&id, result)
             }

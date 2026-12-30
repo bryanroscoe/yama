@@ -41,9 +41,12 @@ describe("the consent page's words", () => {
     expect(allows(["mcp", "offline_access"])).toHaveLength(4);
     expect(allows([])).toEqual([]);
     // A narrower choice on the page, or a narrower scope, says less.
-    expect(allows(["mcp"], "read")).toEqual(["Read your decks, plans, Review, collection and lab runs", "Search cards"]);
+    expect(allows(["mcp"], "read")).toEqual(["Read your decks, plans, Review, collection, games, notes and lab runs", "Search cards"]);
     expect(allows(["mcp:stage"])[2]).toMatch(/this app can't apply one/);
     expect(allows(["mcp:read", "offline_access"])).toHaveLength(3);
+    // The short list opens less, and says so.
+    expect(allows(["mcp"], "read", "chat")).toEqual(["Read your decks, collection and games, and see which plans and notes you have", "Search cards, combos and rules"]);
+    expect(allows(["mcp"], "stage", "chat")[2]).toMatch(/^Suggest changes to your decks, collection and shopping list\. .*can't apply one$/);
     expect(accessOf(["mcp:apply"])).toBe("apply");
     expect(accessOf(["offline_access"])).toBeNull();
     expect(accessLabel("read")).toBe("Read only");

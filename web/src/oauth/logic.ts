@@ -29,8 +29,13 @@ export interface ConsentInfo {
   access: Access;
   /** What you may give it instead: that or less, least first. */
   access_choices: Access[];
+  /** Which list of tools it opens. An older server doesn't say: the full one. */
+  tools?: Tools;
   account: { display_name: string; email: string };
 }
+
+/** Every tool (`/mcp`), or the short list for chat apps (`/mcp/chat`). */
+export type Tools = "full" | "chat";
 
 /** What a connection may do with the tools; each level includes the ones before it. */
 export type Access = "read" | "stage" | "apply";
@@ -86,12 +91,13 @@ export function returnsTo(host: string, loopback: boolean): string {
  * and apply one after your yes. `access` is the level chosen on the page; without it, what the
  * scopes ask for.
  */
-export function allows(scopes: string[], access: Access | null = accessOf(scopes)): string[] {
+export function allows(scopes: string[], access: Access | null = accessOf(scopes), tools: Tools = "full"): string[] {
   const out: string[] = [];
-  if (access) out.push("Read your decks, plans, Review, collection and lab runs", "Search cards");
-  if (access === "stage") out.push("Suggest changes to your decks, plans, lab and collection, and save research notes. Each change waits in Yama for you to apply or discard; this app can't apply one");
-  if (access === "apply")
-    out.push("Suggest changes to your decks, plans, lab and collection. Each one waits in Yama for you to apply or discard, and the app is told to apply one only after you say yes to it");
+  const chat = tools === "chat";
+  if (access) out.push(chat ? "Read your decks, collection and games, and see which plans and notes you have" : "Read your decks, plans, Review, collection, games, notes and lab runs", chat ? "Search cards, combos and rules" : "Search cards");
+  const what = chat ? "decks, collection and shopping list" : "decks, plans, lab and collection";
+  if (access === "stage") out.push(`Suggest changes to your ${what}${chat ? "" : ", and save research notes"}. Each change waits in Yama for you to apply or discard; this app can't apply one`);
+  if (access === "apply") out.push(`Suggest changes to your ${what}. Each one waits in Yama for you to apply or discard, and the app is told to apply one only after you say yes to it`);
   if (scopes.includes("offline_access")) out.push("Stay connected until you disconnect it, without asking again");
   return out;
 }
@@ -111,6 +117,8 @@ export interface ConnectedApp {
   loopback: boolean;
   /** What it may do with the tools. */
   access: Access;
+  /** Which list of tools it opens. An older server doesn't say. */
+  tools?: Tools;
   connected_at: string;
   last_used_at: string | null;
 }

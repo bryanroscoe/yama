@@ -373,7 +373,10 @@ the tools (`server/src/mcp/chat.rs`), its own short instructions, and no prompts
   are the registry's. A tool off the list can't be called there by any name.
 - **A sign-in is for one address** (RFC 8707). Each has its own protected resource metadata and
   401. A token made for `/mcp/chat` is refused at `/mcp`; one made for `/mcp`, or by an app that
-  names no resource, works at both. A refresh keeps the address the sign-in was for.
+  names no resource (Google's guide doesn't mention one), works at both. A refresh keeps the
+  address the sign-in was for. The consent page and Connected apps say which list it opens.
+- **Its own kinds of change only.** A lab run or store check staged from a full connection isn't
+  listed there, and can't be applied or discarded there (`chat::covers`); it waits on Changes.
 - **Every tool says all three hints**, `destructiveHint: false` included on tools that only read:
   OpenAI's directory asks for it, and leaving it out means "destroys" in the protocol.
 

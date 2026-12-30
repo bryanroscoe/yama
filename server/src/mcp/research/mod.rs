@@ -388,42 +388,42 @@ fn answer(value: Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_search_scryfall(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let args = object(args)?;
     answer(search(st, user, args).await?)
 }
 
 #[allow(unused_variables)]
 async fn run_card_printings(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let args = object(args)?;
     answer(printings(st, user, args).await?)
 }
 
 #[allow(unused_variables)]
 async fn run_commander_recommendations(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let args = object(args)?;
     answer(recommendations(st, user, args).await?)
 }
 
 #[allow(unused_variables)]
 async fn run_find_combos(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let args = object(args)?;
     answer(combos(st, user, args).await?)
 }
 
 #[allow(unused_variables)]
 async fn run_public_deck(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let args = object(args)?;
     answer(public_deck(st, user, arg::text_max(args, "url", 1000)?).await?)
 }
 
 #[allow(unused_variables)]
 async fn run_rules_lookup(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let args = object(args)?;
     answer({
             rules::lookup(
@@ -438,63 +438,63 @@ async fn run_rules_lookup(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_deck_analysis(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let args = object(args)?;
     answer(analysis::analyze(st, user, args).await?)
 }
 
 #[allow(unused_variables)]
 async fn run_compare_decks(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let args = object(args)?;
     answer(analysis::compare(st, user, args).await?)
 }
 
 #[allow(unused_variables)]
 async fn run_sample_hands(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let args = object(args)?;
     answer(analysis::hands(st, user, args).await?)
 }
 
 #[allow(unused_variables)]
 async fn run_mana_probability(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let args = object(args)?;
     answer(analysis::mana_probability(args)?)
 }
 
 #[allow(unused_variables)]
 async fn run_mana_test(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let args = object(args)?;
     answer(mana::test(st, user, args).await?)
 }
 
 #[allow(unused_variables)]
 async fn run_deck_history(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let args = object(args)?;
     answer(analysis::history(st, user, args).await?)
 }
 
 #[allow(unused_variables)]
 async fn run_collection_cards(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let args = object(args)?;
     answer(collection(st, user, args).await?)
 }
 
 #[allow(unused_variables)]
 async fn run_save_deck(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let args = object(args)?;
     super::changes::save_deck(st, user, via, args).await
 }
 
 #[allow(unused_variables)]
 async fn run_research_sources(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let args = object(args)?;
     answer(sources(st).await?)
 }

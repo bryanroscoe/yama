@@ -2795,7 +2795,9 @@ See [package, authentication and verification](docs/codex-plugin.md).
 thing for ChatGPT, Claude, and Gemini for Yama so people can use it from their web-based thingies."
 One remote server serves all three; there is no add-on of ours to install. `/mcp/chat` is the
 existing server with a fixed list of 22 tools, because a directory reviews a list once and holds an
-app to it, and flags servers with dozens. A sign-in made there doesn't open `/mcp`. Google's
+app to it, and flags servers with dozens. A sign-in that names `/mcp/chat` doesn't open `/mcp`, and
+the short list sees and applies only the kinds of change its own tools stage. An app that names no
+address, as Gemini may, gets a sign-in for both, and the consent page lists what that opens. Google's
 redirect hosts joined the allowlist so Gemini can connect, and Google's grants alone keep one
 refresh token, as its guide requires. EDHREC recommendations and Moxfield or Archidekt imports
 stay on `/mcp`: the directories want an app to serve its own data. `plugins/yama-public/` is the

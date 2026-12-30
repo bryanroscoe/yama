@@ -13,17 +13,19 @@
 use super::{Via, changes, page};
 use crate::auth::User;
 use crate::error::{AppError, AppResult};
+use crate::oauth::Surface;
 use crate::routes::AppState;
 use serde_json::{Value, json};
 use std::future::Future;
 use std::pin::Pin;
 
-/// Who is calling: the server, the account, and how it got in.
+/// Who is calling: the server, the account, how it got in, and which list of tools it has.
 #[derive(Clone, Copy)]
 pub struct Ctx<'a> {
     pub st: &'a AppState,
     pub user: &'a User,
     pub via: &'a Via,
+    pub surface: Surface,
 }
 
 pub type Answer<'a, T> = Pin<Box<dyn Future<Output = AppResult<T>> + Send + 'a>>;
@@ -384,14 +386,14 @@ fn untrusted_note(source: &str) -> String {
 /// The result of a `tools/call` and whether it worked: the answer as text and, for a JSON
 /// answer, as `structuredContent`; marked when it carries outside or other people's text; cut at
 /// `MAX_ANSWER` with a `chunk` for the rest instead of failing or arriving too large.
-pub async fn respond(st: &AppState, user: &User, via: &Via, name: &str, args: &Value) -> (Value, bool) {
-    match answer(st, user, via, name, args).await {
+pub async fn respond(c: Ctx<'_>, name: &str, args: &Value) -> (Value, bool) {
+    match answer(c, name, args).await {
         Ok(result) => (result, true),
         Err(e) => (json!({"content": [{"type": "text", "text": super::tool_error(e)}], "isError": true}), false),
     }
 }
 
-async fn answer(st: &AppState, user: &User, via: &Via, name: &str, args: &Value) -> AppResult<Value> {
+async fn answer(c: Ctx<'_>, name: &str, args: &Value) -> AppResult<Value> {
     let tool = find(name).ok_or_else(|| AppError::bad(format!("unknown tool \"{name}\"")))?;
     // `chunk` is the registry's own argument: the handler never sees it. Reading the rest of an
     // answer runs the tool again, so only a tool that reads can be continued: a tool that stages
@@ -413,7 +415,7 @@ async fn answer(st: &AppState, user: &User, via: &Via, name: &str, args: &Value)
         rest = Some(without);
     }
     let asked = rest.as_ref().unwrap_or(args);
-    let mut text = call(st, user, via, name, asked).await?;
+    let mut text = call_at(c, name, asked).await?;
     if let Some((mime, caption, data)) = image_parts(&text) {
         return Ok(json!({"content": [{"type": "text", "text": caption}, {"type": "image", "data": data, "mimeType": mime}], "isError": false}));
     }
@@ -474,8 +476,14 @@ async fn answer(st: &AppState, user: &User, via: &Via, name: &str, args: &Value)
     Ok(result)
 }
 
-/// `tools/call`. Whether the caller is offered the tool is the route's check (`tools::offered`).
+/// A call by someone who has the full list (`call_at`).
 pub async fn call(st: &AppState, user: &User, via: &Via, name: &str, args: &Value) -> AppResult<String> {
+    call_at(Ctx { st, user, via, surface: Surface::Full }, name, args).await
+}
+
+/// `tools/call`. Whether the caller is offered the tool is the route's check (`tools::offered`).
+async fn call_at(c: Ctx<'_>, name: &str, args: &Value) -> AppResult<String> {
+    let Ctx { st, user, via, .. } = c;
     let tool = find(name).ok_or_else(|| AppError::bad(format!("unknown tool \"{name}\"")))?;
     // The arguments as the handler reads them, so an op id's request is the same whichever
     // name an argument was given under.
@@ -494,7 +502,7 @@ pub async fn call(st: &AppState, user: &User, via: &Via, name: &str, args: &Valu
     if tool.search {
         st.limits.search.check_user(user)?;
     }
-    (tool.handler)(Ctx { st, user, via }, args).await.map_err(|e| public_names(tool, e))
+    (tool.handler)(c, args).await.map_err(|e| public_names(tool, e))
 }
 
 /// How a stored change of this kind is applied.

@@ -54,7 +54,7 @@ export function ConsentView({
       <div>
         <p className="oauth-label">It will be able to</p>
         <ul className="oauth-allows">
-          {allows(info.scopes, access).map((a) => (
+          {allows(info.scopes, access, info.tools).map((a) => (
             <li key={a}>{a}</li>
           ))}
         </ul>

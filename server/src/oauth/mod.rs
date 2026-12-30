@@ -184,6 +184,14 @@ impl Surface {
         }
     }
 
+    /// The word the pages use for it.
+    fn as_str(self) -> &'static str {
+        match self {
+            Surface::Full => "full",
+            Surface::Chat => "chat",
+        }
+    }
+
     /// The surface a stored resource is for. Only the path is read: connections made at an older
     /// address of this server keep working.
     fn stored(resource: &str) -> Self {
@@ -680,6 +688,7 @@ async fn check_route(State(st): State<AppState>, MaybeView(view): MaybeView, Cur
                 "scopes": v.scope.split(' ').collect::<Vec<_>>(),
                 "access": asked.as_str(),
                 "access_choices": choices,
+                "tools": Surface::stored(&v.resource).as_str(),
                 "account": {"display_name": user.display_name, "email": user.email},
             })
         }
@@ -1111,6 +1120,7 @@ struct AppRow {
     id: String,
     name: Option<String>,
     scope: String,
+    resource: String,
     redirect_uri: String,
     created_at: String,
     last_used_at: Option<String>,
@@ -1125,6 +1135,8 @@ struct ConnectedApp {
     loopback: bool,
     /// read, stage or apply: what it may do with the tools.
     access: &'static str,
+    /// full or chat: which list of tools it opens.
+    tools: &'static str,
     connected_at: String,
     last_used_at: Option<String>,
 }
@@ -1133,7 +1145,7 @@ struct ConnectedApp {
 /// connect to.
 async fn list_apps(State(st): State<AppState>, CurrentUser(user): CurrentUser) -> AppResult<Json<Value>> {
     let rows: Vec<AppRow> = sqlx::query_as(
-        "SELECT g.id, c.name, g.scope, g.redirect_uri, g.created_at, g.last_used_at FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id
+        "SELECT g.id, c.name, g.scope, g.resource, g.redirect_uri, g.created_at, g.last_used_at FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id
           WHERE g.user_id = ? AND g.revoked_at IS NULL
             AND EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.grant_id = g.id AND t.expires_at > ? AND (t.kind = 'access' OR t.used_at IS NULL))
           ORDER BY g.created_at DESC, g.id LIMIT 50",
@@ -1146,7 +1158,7 @@ async fn list_apps(State(st): State<AppState>, CurrentUser(user): CurrentUser) -
         .into_iter()
         .map(|r| {
             let (redirect_host, loopback) = redirect::describe(&r.redirect_uri);
-            ConnectedApp { id: r.id, name: r.name, redirect_host, loopback, access: Access::of(&r.scope).unwrap_or(Access::Read).as_str(), connected_at: r.created_at, last_used_at: r.last_used_at }
+            ConnectedApp { id: r.id, name: r.name, redirect_host, loopback, access: Access::of(&r.scope).unwrap_or(Access::Read).as_str(), tools: Surface::stored(&r.resource).as_str(), connected_at: r.created_at, last_used_at: r.last_used_at }
         })
         .collect();
     let u = urls(&st);

@@ -13,7 +13,7 @@
       "interface": {
         "displayName": "Yama",
         "shortDescription": "Commander decks and cards",
-        "longDescription": "Yama is a free app for Magic: The Gathering Commander players. Connect it to look up cards with their Oracle text, legality and dated prices, check a deck list, find combos and rules, and get deck advice that knows which cards you own. Changes to your decks, collection or shopping list wait for you: nothing is applied until you say yes. You sign in with a free Yama account. Yama is unofficial fan software, not affiliated with, endorsed by, or sponsored by Wizards of the Coast.",
+        "longDescription": "Yama is a free app for Magic: The Gathering Commander players. Connect it to look up cards with their Oracle text, legality and dated prices, check a deck list, find combos and rules, and get deck advice that knows which cards you own. Changes it suggests to your decks, collection or shopping list wait in Yama for you to apply or discard, and the assistant is told to apply one only after you say yes to it. You sign in with a free Yama account. Yama is unofficial fan software, not affiliated with, endorsed by, or sponsored by Wizards of the Coast.",
         "developerName": "Bryan Roscoe",
         "category": "Entertainment",
         "capabilities": ["Search cards, combos and rules", "Read your decks, collection and games", "Suggest deck changes you approve"],

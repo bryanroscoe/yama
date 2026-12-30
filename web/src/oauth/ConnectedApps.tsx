@@ -50,7 +50,7 @@ export function ConnectedApps() {
                 <span className="title">{appName(a.name)}</span> <span className="small dim">{appKind(a)}</span>
                 <br />
                 <span className="small dim">
-                  {accessLabel(a.access)}. Connected {fmtDate(a.connected_at)}. Last used {a.last_used_at ? fmtDate(a.last_used_at) : "never"}.
+                  {accessLabel(a.access)}{a.tools === "chat" ? ", with the shorter list of tools" : ""}. Connected {fmtDate(a.connected_at)}. Last used {a.last_used_at ? fmtDate(a.last_used_at) : "never"}.
                 </span>
               </span>
               <Button

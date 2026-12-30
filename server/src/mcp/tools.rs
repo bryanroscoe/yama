@@ -13,6 +13,7 @@ use crate::auth::User;
 use crate::cards::{CARD_COLUMNS, Card, SearchCard};
 use crate::decks::{Board, DeckCard};
 use crate::error::{AppError, AppResult};
+use crate::oauth::Surface;
 use crate::routes::AppState;
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, SqlitePool};
@@ -2612,7 +2613,7 @@ async fn run_scan_speed_tests(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_datasets(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     Ok(serde_json::to_string(&crate::datasets::list(pool,&user.id).await?).map_err(anyhow::Error::from)?)
@@ -2620,7 +2621,7 @@ async fn run_datasets(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_dataset(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     {
@@ -2644,7 +2645,7 @@ async fn run_dataset(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_save_research(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     {
@@ -2668,7 +2669,7 @@ async fn run_track_build(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_review_research(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     {
@@ -2680,7 +2681,7 @@ async fn run_review_research(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_research(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     {
@@ -2735,19 +2736,21 @@ async fn run_research(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_changes(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
-    changes_text(pool, user, args).await
+    changes_text(pool, user, c.surface, args).await
 }
 
 #[allow(unused_variables)]
 async fn run_apply_change(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     {
-            let c = changes::apply(st, user, arg::text(args, "id")?).await?;
+            let id = arg::text(args, "id")?;
+            change_for(pool, user, c.surface, id).await?;
+            let c = changes::apply(st, user, id).await?;
             match (c.status.as_str(), c.error) {
                 ("applied", _) => Ok(format!("Applied: {}. {}", c.summary, c.result.and_then(|r| r["label"].as_str().map(String::from)).unwrap_or_default())),
                 (_, Some(e)) => Err(AppError::Conflict(format!("Not applied: {e}"))),
@@ -2758,26 +2761,28 @@ async fn run_apply_change(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_discard_change(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     {
-            let c = changes::discard(pool, &user.id, arg::text(args, "id")?).await?;
+            let id = arg::text(args, "id")?;
+            change_for(pool, user, c.surface, id).await?;
+            let c = changes::discard(pool, &user.id, id).await?;
             Ok(format!("Discarded: {}", c.summary))
         }
 }
 
 #[allow(unused_variables)]
 async fn run_overview(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
-    super::overview::overview(pool, &user.id, args).await
+    super::overview::overview(pool, &user.id, c.surface, args).await
 }
 
 #[allow(unused_variables)]
 async fn run_deck(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     deck(pool, user, arg::text(args, "deck")?).await
@@ -2785,7 +2790,7 @@ async fn run_deck(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_plan_deck(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     {
@@ -2809,7 +2814,7 @@ async fn run_plan_history(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 async fn run_record_plan_history(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     use crate::plan::history::{ASKED_MAX, CARDS_MAX, Entry, PlanRef, WHAT_MAX, WHERE_MAX, record};
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let entry = Entry {
         on: arg::text_max(args, "on", 10)?.to_string(),
         what: arg::text_max(args, "what", WHAT_MAX)?.to_string(),
@@ -2850,7 +2855,7 @@ async fn run_record_plan_history(c: Ctx<'_>, args: &Value) -> AppResult<String> 
 
 #[allow(unused_variables)]
 async fn run_review_queue(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     review_queue(pool, user, args).await
@@ -2858,7 +2863,7 @@ async fn run_review_queue(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_shopping_trip(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     {
@@ -2891,7 +2896,7 @@ async fn run_shopping_trip(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_shopping_settings(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     {
@@ -2902,7 +2907,7 @@ async fn run_shopping_settings(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_shopping_list(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     {
@@ -2924,7 +2929,7 @@ async fn run_shopping_list(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_compare_with_friend(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     {
@@ -2935,7 +2940,7 @@ async fn run_compare_with_friend(c: Ctx<'_>, args: &Value) -> AppResult<String> 
 
 #[allow(unused_variables)]
 async fn run_store_stock(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     {
@@ -2954,7 +2959,7 @@ async fn run_store_stock(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_find_cards(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     {
@@ -2964,7 +2969,7 @@ async fn run_find_cards(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_card(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     {
@@ -2978,7 +2983,7 @@ async fn run_similar_cards(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_price_history(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     {
@@ -2988,7 +2993,7 @@ async fn run_price_history(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_check_list(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     check_list(pool, args).await
@@ -2996,7 +3001,7 @@ async fn run_check_list(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_collection_summary(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     collection_summary(pool, user).await
@@ -3004,7 +3009,7 @@ async fn run_collection_summary(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_playgroups(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     playgroups(pool, user, args).await
@@ -3059,7 +3064,7 @@ async fn run_browse_public_decks(c: Ctx<'_>, args: &Value) -> AppResult<String> 
 
 #[allow(unused_variables)]
 async fn run_games(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     games(pool, user, args).await
@@ -3067,7 +3072,7 @@ async fn run_games(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_game(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     game(pool, user, args).await
@@ -3075,7 +3080,7 @@ async fn run_game(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_lab_runs(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     lab_runs(pool, user).await
@@ -3083,7 +3088,7 @@ async fn run_lab_runs(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_lab_run(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     context::build(pool, user, "experiment", Some(arg::text(args, "id")?)).await
@@ -3091,7 +3096,7 @@ async fn run_lab_run(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_lab_games(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     lab_games(pool, user, args).await
@@ -3099,7 +3104,7 @@ async fn run_lab_games(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 
 #[allow(unused_variables)]
 async fn run_precon(c: Ctx<'_>, args: &Value) -> AppResult<String> {
-    let Ctx { st, user, via } = c;
+    let Ctx { st, user, via, .. } = c;
     let pool = &st.pool;
     let _ = via;
     precon(pool, user, arg::text(args, "precon")?).await
@@ -4262,10 +4267,21 @@ const CHANGES_PAGE: usize = 25;
 const CHANGE_SUMMARY: usize = 400;
 const CHANGE_DETAIL: usize = 12_000;
 
-async fn changes_text(pool: &SqlitePool, user: &User, args: &Value) -> AppResult<String> {
+/// One of the caller's changes, if their list of tools has the kind of change it is. On the short
+/// list, a lab run or store check staged from a full connection stays for Yama's own page: that
+/// list promises what its tools do and no more.
+async fn change_for(pool: &SqlitePool, user: &User, surface: Surface, id: &str) -> AppResult<changes::ChangeView> {
+    let c = changes::one(pool, &user.id, id).await?;
+    if !super::chat::covers(surface, &c.kind) {
+        return Err(AppError::bad("This change is of a kind the tools here don't make, so it can't be read, applied or discarded here. It is on the Changes page in Yama."));
+    }
+    Ok(c)
+}
+
+async fn changes_text(pool: &SqlitePool, user: &User, surface: Surface, args: &Value) -> AppResult<String> {
     if args.get("id").is_some_and(|id| !id.is_null()) {
         // One change whole: the list cuts a long summary, and applying needs the exact change.
-        let c = changes::one(pool, &user.id, arg::text(args, "id")?).await?;
+        let c = change_for(pool, user, surface, arg::text(args, "id")?).await?;
         let mut out = format!("Change {} ({}, staged {}): {}\n", c.id, c.status, c.created_at.get(..10).unwrap_or(&c.created_at), c.summary);
         if let Some(d) = c.detail.as_deref().filter(|d| !d.trim().is_empty()) {
             let _ = writeln!(out, "{}", clip(d.trim(), CHANGE_DETAIL));
@@ -4276,9 +4292,15 @@ async fn changes_text(pool: &SqlitePool, user: &User, args: &Value) -> AppResult
         return Ok(out);
     }
     let page = super::page::page(args, "changes", CHANGES_PAGE, changes::MAX_PENDING as usize)?;
-    let waiting = changes::list(pool, &user.id, true, None).await?;
+    let mut waiting = changes::list(pool, &user.id, true, None).await?;
+    let every = waiting.len();
+    waiting.retain(|c| super::chat::covers(surface, &c.kind));
+    let elsewhere = match every - waiting.len() {
+        0 => String::new(),
+        n => format!("{n} more of other kinds: on the Changes page in Yama.\n"),
+    };
     if waiting.is_empty() {
-        return Ok("No changes are waiting for their review.".into());
+        return Ok(format!("No changes are waiting for their review.{}{}", if elsewhere.is_empty() { "" } else { " " }, elsewhere.trim_end()));
     }
     let mut out = format!("{} change{} waiting for their review, newest first:\n", waiting.len(), if waiting.len() == 1 { " is" } else { "s are" });
     for c in waiting.iter().skip(page.offset).take(page.limit) {
@@ -4292,6 +4314,7 @@ async fn changes_text(pool: &SqlitePool, user: &User, args: &Value) -> AppResult
     if let Some(next) = page.next("changes", waiting.len()) {
         let _ = writeln!(out, "next_cursor: {next}");
     }
+    out.push_str(&elsewhere);
     Ok(out)
 }
 
