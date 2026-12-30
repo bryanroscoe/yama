@@ -2077,17 +2077,31 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
     if let Some(v) = printer_arg {
         printer = v;
     }
+    let landscape = patch_settings.remove("landscape").and_then(|v| v.as_bool());
+    let said: Vec<String> = patch_settings.keys().cloned().collect();
     for (k, v) in patch_settings {
         settings.insert(k, v);
     }
+    let wide = |s: &serde_json::Map<String, Value>| s.get("landscape").and_then(Value::as_bool).unwrap_or(false);
     // The page is the paper's own size, not the one the copy came from.
-    if let Some(name) = paper_arg.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
-        let gear = print::gear::read(pool, &user.id).await?;
-        if let Some(paper) = gear.of("paper").find(|x| x.name == name) {
-            print::paper_size::lay_out(&mut settings, paper).map_err(|why| {
-                AppError::bad(format!("\"{name}\" is another size than this layout's page, and the layout can't be made for it here: {why}. On Yama's Calibrate page (/print/calibrate), Add a paper shows the layout it would make."))
-            })?;
+    let gear = print::gear::read(pool, &user.id).await?;
+    let paper = paper_arg.as_deref().map(str::trim).filter(|n| !n.is_empty()).and_then(|name| gear.of("paper").find(|x| x.name == name));
+    let mut fewer_marks = false;
+    if let Some(paper) = paper {
+        let was = landscape.unwrap_or(wide(&settings));
+        fewer_marks = print::paper_size::lay_out(&mut settings, paper, landscape).map_err(|why| {
+            AppError::bad(format!("\"{}\" is another size than this layout's page, and the layout can't be made for it here: {why}. On Yama's Calibrate page (/print/calibrate), Add a paper shows the layout it would make.", paper.name))
+        })?;
+        // Laid out the other way up, its backs land somewhere else: only what was given for them counts.
+        if wide(&settings) != was {
+            let backs = print::gear::Group::Backs;
+            settings.retain(|k, _| !backs.keys().contains(&k.as_str()) || said.contains(k));
+            if given.contains(&backs) && !partial.contains(&backs) {
+                partial.push(backs);
+            }
         }
+    } else if let Some(l) = landscape {
+        settings.insert("landscape".into(), json!(l));
     }
 
     st.limits.print_saves.check_user(user)?;
@@ -2106,8 +2120,9 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         return already_created(pool, &user.id, &id, &saved).await;
     }
     Ok(format!(
-        "Created print profile \"{}\". A project keeps its own copy of the settings until the profile is applied to it in Yama's print page.\n{}",
+        "Created print profile \"{}\".{} A project keeps its own copy of the settings until it is given the profile (update_print_project's profile, or Use on Yama's print page).\n{}",
         saved["name"].as_str().unwrap_or(""),
+        if fewer_marks { " It has 3 marks, not 4: on this paper the cards sit where a Cameo 5 Alpha scans for 4." } else { "" },
         profile_words(&saved, false).trim_start_matches("- ")
     ))
 }
@@ -3355,10 +3370,22 @@ mod tests {
         // The backs are that paper's, the cutter's offset the same as before.
         assert_eq!((s["backOffsetY"].as_f64(), s["cutShiftY"].as_f64()), (Some(0.4), Some(-0.2)), "{s}");
 
+        // The same paper, once its size is known to be another whose sheet is the other way up: the
+        // backs measured for the old turn don't come along as if measured for the new one.
+        let (err, said) = call(&app, &key, "save_print_gear", json!({"kind": "paper", "gear": "Matte", "page": "tabloid"})).await;
+        assert!(!err, "{said}");
+        let (err, said) = call(&app, &key, "save_print_profile", json!({"copy_from": "Matte", "name": "Big", "paper": "Matte"})).await;
+        assert!(!err, "{said}");
+        let all = crate::print::profiles::list(&pool, &owner).await.unwrap();
+        let s = &all.iter().find(|p| p["name"] == "Big").unwrap()["settings"];
+        assert_eq!((s["page"].as_str(), s["landscape"].as_bool(), s["backOffsetY"].as_f64().unwrap_or(0.0)), (Some("tabloid"), Some(false), 0.0), "{s}");
+        let from = &all.iter().find(|p| p["name"] == "Matte").unwrap()["settings"];
+        assert_eq!(from["backOffsetY"].as_f64(), Some(0.5), "{from}");
+
         // A layout that can't be made for it is refused, and nothing is saved.
         let (err, said) = call(&app, &key, "save_print_profile", json!({"copy_from": "Matte", "name": "Tall", "paper": "Black core", "landscape": false})).await;
         assert!(err && said.contains("Add a paper"), "{said}");
-        assert_eq!(crate::print::profiles::list(&pool, &owner).await.unwrap().len(), 2);
+        assert_eq!(crate::print::profiles::list(&pool, &owner).await.unwrap().len(), 3);
     }
 
     #[tokio::test]

@@ -1,7 +1,7 @@
 //! A new profile laid out for its paper's own size, as packages/core `paperSize.ts` lays out the one
 //! Calibrate's Add a paper makes (30 Dec 2026: the MCP copied a Letter profile's page for an A4
 //! paper). It does the layouts that carry over plainly and refuses the rest, which that page shows
-//! before it saves; a test in packages/core keeps the table and the results in step.
+//! before it saves; a test in packages/core keeps the layout table in step.
 
 use serde_json::{Map, Value, json};
 
@@ -44,20 +44,27 @@ fn size_of(paper: &Item) -> Option<Size> {
     }
 }
 
-/// Lays `settings` out for `paper` when they are for another size. Err says why it can't be done here.
-pub fn lay_out(settings: &mut Map<String, Value>, paper: &Item) -> Result<(), &'static str> {
-    let Some(size) = size_of(paper) else { return Ok(()) };
+/// Lays `settings` out for `paper` when they are for another size, turned as `landscape` asks when
+/// it's given. Ok(true) when that took 3 marks instead of 4; Err says why it can't be done here.
+pub fn lay_out(settings: &mut Map<String, Value>, paper: &Item, landscape: Option<bool>) -> Result<bool, &'static str> {
+    let turn = |s: &mut Map<String, Value>| landscape.map(|l| s.insert("landscape".into(), json!(l)));
+    let Some(size) = size_of(paper) else {
+        turn(settings);
+        return Ok(false);
+    };
     let num = |s: &Map<String, Value>, k: &str, d: f64| s.get(k).and_then(Value::as_f64).unwrap_or(d);
     let word = |s: &Map<String, Value>, k: &str, d: &'static str| s.get(k).and_then(Value::as_str).unwrap_or(d).to_string();
     let from = word(settings, "page", "letter");
     let from_size = named(&from).unwrap_or_else(|| (num(settings, "pageW", 215.9), num(settings, "pageH", 279.4)));
     if same(from_size, size) {
-        return Ok(());
+        turn(settings);
+        return Ok(false);
     }
     // A size typed in mm that is one of Yama's pages is that page, so its layouts apply.
     let (page, (w, h)) = PAGES.iter().find(|(_, w, h)| same((*w, *h), size)).map_or(("custom", size), |(n, w, h)| (*n, (*w, *h)));
     let mut next = settings.clone();
-    next.extend([("page".into(), json!(page)), ("pageW".into(), json!(w)), ("pageH".into(), json!(h))]);
+    next.extend([("page".into(), json!(page)), ("pageW".into(), json!(w)), ("pageH".into(), json!(h)), ("skip".into(), json!([]))]);
+    let mut fewer_marks = false;
     if num(settings, "offsetX", 0.0) != 0.0 || num(settings, "offsetY", 0.0) != 0.0 {
         return Err("its cards are moved on the page");
     }
@@ -67,6 +74,7 @@ pub fn lay_out(settings: &mut Map<String, Value>, paper: &Item) -> Result<(), &'
             if ["columns", "rows"].iter().any(|k| settings.get(*k).is_some_and(|v| !v.is_null())) {
                 return Err("its columns and rows were chosen for the other size");
             }
+            turn(&mut next);
             if sheet(&Value::Object(next.clone())).slots < 1 {
                 return Err("no card fits on that size");
             }
@@ -90,28 +98,31 @@ pub fn lay_out(settings: &mut Map<String, Value>, paper: &Item) -> Result<(), &'
             if !lined_up {
                 return Err("it isn't laid out as Silhouette Card Maker's own sheet");
             }
-            let Some(&(_, _, landscape, rows, cols, arm)) = layout(page) else {
+            let Some(&(_, _, wide, rows, cols, arm)) = layout(page) else {
                 return Err("Silhouette Card Maker has no layout for that size");
             };
+            if landscape.is_some_and(|l| l != wide) {
+                return Err(if wide { "Silhouette Card Maker's sheet of that size is landscape" } else { "Silhouette Card Maker's sheet of that size is portrait" });
+            }
             next.extend([
-                ("landscape".into(), json!(landscape)),
+                ("landscape".into(), json!(wide)),
                 ("rows".into(), json!(rows)),
                 ("columns".into(), json!(cols)),
-                ("skip".into(), json!([])),
                 ("cornerRadius".into(), Value::Null),
             ]);
             // With 4 marks a Cameo 5 Alpha scans the sheet's whole top and bottom as deep as they reach: 3 where cards sit there.
             let card_h = CARDS.iter().find(|(n, ..)| *n == card).map_or(88.0, |(_, _, h)| *h);
-            let page_h = if landscape { w.min(h) } else { w.max(h) };
+            let page_h = if wide { w.min(h) } else { w.max(h) };
             let top = (page_h - rows as f64 * (card_h + 2.0 * bleed) - (rows - 1) as f64 * gap_y) / 2.0;
             if num(settings, "scmMarks", 3.0) == 4.0 && top < INSET + arm.clamp(5.0, 20.0) {
                 next.insert("scmMarks".into(), json!(3));
+                fewer_marks = true;
             }
         }
         _ => return Err("its cutting marks were placed for the other size"),
     }
     *settings = next;
-    Ok(())
+    Ok(fewer_marks)
 }
 
 #[cfg(test)]
@@ -136,21 +147,26 @@ mod tests {
     fn a_letter_sheet_is_laid_out_for_the_papers_own_size() {
         for a4 in [paper("a4", None, None), paper("custom", Some(297.0), Some(210.0))] {
             let mut s = scm(json!({}));
-            lay_out(&mut s, &a4).unwrap();
+            assert!(!lay_out(&mut s, &a4, None).unwrap());
             let want = scm(json!({"page": "a4", "pageW": 210.0, "pageH": 297.0, "skip": [], "cornerRadius": null}));
             assert_eq!(s, want);
         }
         // Another turn and grid, and 4 marks where the cards would sit in the Cameo 5 Alpha's scan.
         let mut s = scm(json!({"scmMarks": 4}));
-        lay_out(&mut s, &paper("tabloid", None, None)).unwrap();
+        assert!(!lay_out(&mut s, &paper("tabloid", None, None), None).unwrap());
         assert_eq!((&s["landscape"], &s["columns"], &s["rows"], &s["scmMarks"]), (&json!(false), &json!(4), &json!(4), &json!(4)));
         let mut s = scm(json!({"scmMarks": 4}));
-        lay_out(&mut s, &paper("a4", None, None)).unwrap();
+        assert!(lay_out(&mut s, &paper("a4", None, None), None).unwrap());
         assert_eq!(s["scmMarks"], json!(3));
         // Yama's own grid fits itself to the page.
-        let mut s = json!({"landscape": true}).as_object().unwrap().clone();
-        lay_out(&mut s, &paper("a4", None, None)).unwrap();
-        assert_eq!((&s["page"], &s["pageW"]), (&json!("a4"), &json!(210.0)));
+        let mut s = json!({"landscape": true, "skip": [2]}).as_object().unwrap().clone();
+        lay_out(&mut s, &paper("a4", None, None), Some(false)).unwrap();
+        assert_eq!((&s["page"], &s["pageW"], &s["landscape"], &s["skip"]), (&json!("a4"), &json!(210.0), &json!(false), &json!([])));
+        // The turn asked for is the new sheet's, not the one it came from.
+        let mut s = scm(json!({}));
+        lay_out(&mut s, &paper("tabloid", None, None), Some(false)).unwrap();
+        assert_eq!(s["landscape"], json!(false));
+        assert!(lay_out(&mut scm(json!({})), &paper("tabloid", None, None), Some(true)).unwrap_err().contains("portrait"));
     }
 
     #[test]
@@ -159,7 +175,7 @@ mod tests {
         none.page = None;
         for same in [paper("letter", None, None), paper("custom", Some(279.0), Some(216.0)), none] {
             let mut s = scm(json!({"columns": 3}));
-            lay_out(&mut s, &same).unwrap();
+            lay_out(&mut s, &same, None).unwrap();
             assert_eq!(s, scm(json!({"columns": 3})));
         }
         for (more, to) in [
@@ -173,7 +189,7 @@ mod tests {
             (json!({}), "superb"),
         ] {
             let mut s = scm(more.clone());
-            assert!(lay_out(&mut s, &paper(to, None, None)).is_err(), "{more} {to}");
+            assert!(lay_out(&mut s, &paper(to, None, None), None).is_err(), "{more} {to}");
             assert_eq!(s, scm(more));
         }
     }
