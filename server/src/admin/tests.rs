@@ -579,6 +579,8 @@ async fn deleting_an_account_leaves_nothing_of_it() {
         fill(&pool, "print_cut_files", &[("owner_id", t(owner)), ("mat", t("sticky"))]).await;
     }
     let v_log = fill(&pool, "print_log", &[("owner_id", t(&v)), ("project_id", t(&v_print)), ("mode", t("fronts"))]).await;
+    fill(&pool, "print_project_ops", &[("owner_id", t(&v)), ("project_id", t(&v_print))]).await;
+    fill(&pool, "print_project_ops", &[("owner_id", t(&b)), ("project_id", t(&b_print))]).await;
     let v_batch = fill(&pool, "print_batches", &[("owner_id", t(&v)), ("project_id", t(&v_print)), ("lines", t("[]"))]).await;
     let b_batch = fill(&pool, "print_batches", &[("owner_id", t(&b)), ("project_id", t(&b_print)), ("lines", t("[]"))]).await;
     let v_use = fill(&pool, "print_image_uses", &[("project_id", t(&v_print)), ("image_id", t("1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE"))]).await;

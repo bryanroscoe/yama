@@ -68,6 +68,7 @@ pub const USER_COLUMNS: &[(&str, &str)] = &[
     ("print_presets", "owner_id"),
     ("print_cut_files", "owner_id"),
     ("print_profiles", "owner_id"),
+    ("print_project_ops", "owner_id"),
     ("print_projects", "owner_id"),
     ("print_readings", "owner_id"),
     ("print_studio_changes", "owner_id"),
@@ -178,6 +179,7 @@ const OWNED_DELETES: &[(&str, &str)] = &[
     // print log and the finished batches it recorded in its collection.
     ("custom_scan_embeddings", "owner_id"),
     ("custom_cards", "owner_id"),
+    ("print_project_ops", "owner_id"),
     ("print_projects", "owner_id"),
     ("print_profiles", "owner_id"),
     // Its printers, papers and cutters, with their numbers, sheets and presets (print/gear.rs).

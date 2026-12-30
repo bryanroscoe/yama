@@ -43,7 +43,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use sqlx::SqlitePool;
+use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::collections::{HashMap, HashSet};
 
 /// Card lines a project may hold.
@@ -731,9 +731,46 @@ pub enum Base {
     /// the write transaction (used by MCP's `set_print_project_art`).
     InProgress(i64),
     /// Cards added at the end of this version (the MCP's add_to_print_project): also refused when
-    /// the project was marked done or printed since the caller checked, when it had `logs` print
-    /// log entries (test sheets aside).
-    Append { version: i64, logs: i64 },
+    /// the project was marked done or printed since the caller checked, when its print log (test
+    /// sheets aside) is no longer `logs` ([`log_key`]).
+    Append { version: i64, logs: String },
+    /// Card lines taken out or their counts changed at this version (the MCP's
+    /// remove_from_print_project): refused, as `Append`, when the project was marked done or
+    /// printed since the caller checked; the op is recorded with the save, so a retry finds it.
+    Lines { version: i64, logs: String, op: LinesOp },
+}
+
+/// The op a `Base::Lines` save records in `print_project_ops`.
+pub struct LinesOp {
+    pub op_id: String,
+    pub asked: String,
+    pub summary: String,
+}
+
+/// Refused (a conflict saying `refusal`) when the project is no longer in progress, or has another
+/// number of print log entries (test sheets aside) than the caller saw.
+async fn check_unchanged(tx: &mut Transaction<'_, Sqlite>, owner: &str, id: &str, logs: &str, refusal: &str) -> AppResult<()> {
+    let status: String = sqlx::query_scalar("SELECT status FROM print_projects WHERE id = ? AND owner_id = ?")
+        .bind(id)
+        .bind(owner)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or(AppError::NotFound("print project"))?;
+    if status != "in_progress" || log_key(&printed_rows(&mut **tx, owner, id).await?) != logs {
+        return Err(AppError::Conflict(refusal.into()));
+    }
+    Ok(())
+}
+
+/// A project's print log entries (test sheets aside): id, page range and sheets, by id.
+pub async fn printed_rows<'e, E: sqlx::SqliteExecutor<'e>>(e: E, owner: &str, id: &str) -> AppResult<Vec<(String, Option<String>, i64)>> {
+    Ok(sqlx::query_as("SELECT id, pages, sheets FROM print_log WHERE owner_id = ? AND project_id = ? AND mode != 'alignment' ORDER BY id").bind(owner).bind(id).fetch_all(e).await?)
+}
+
+/// The print log as a caller saw it: an entry added, removed or replaced since (the same number
+/// of entries, another sheet printed) is a change.
+pub fn log_key(rows: &[(String, Option<String>, i64)]) -> String {
+    rows.iter().map(|(id, pages, sheets)| format!("{id}\u{1f}{}\u{1f}{sheets}", pages.as_deref().unwrap_or(""))).collect::<Vec<_>>().join("\u{1e}")
 }
 
 /// Save a project: make it, or replace its name and document. Returns it as stored.
@@ -748,6 +785,7 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let current: Option<(String, i64, String, String)> =
         sqlx::query_as("SELECT owner_id, version, name, doc FROM print_projects WHERE id = ?").bind(id).fetch_optional(&mut *tx).await?;
+    let mut op_record = None;
     let base = match base {
         Base::InProgress(version) => {
             let status: Option<String> = sqlx::query_scalar("SELECT status FROM print_projects WHERE id = ? AND owner_id = ?").bind(id).bind(owner).fetch_optional(&mut *tx).await?;
@@ -757,20 +795,13 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
             }
             Base::Version(version)
         }
+        Base::Lines { version, logs, op } => {
+            op_record = Some(op);
+            check_unchanged(&mut tx, owner, id, &logs, "This project was marked done or printed while the change was being checked. Nothing was changed; read it again and decide again.").await?;
+            Base::Version(version)
+        }
         Base::Append { version, logs } => {
-            let (status, now_logs): (String, i64) = sqlx::query_as(
-                "SELECT status, (SELECT COUNT(*) FROM print_log WHERE owner_id = ? AND project_id = ? AND mode != 'alignment') FROM print_projects WHERE id = ? AND owner_id = ?",
-            )
-            .bind(owner)
-            .bind(id)
-            .bind(id)
-            .bind(owner)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(AppError::NotFound("print project"))?;
-            if status != "in_progress" || now_logs != logs {
-                return Err(AppError::Conflict("This project was marked done or printed while the cards were being looked up. Nothing was added; read it again and decide again.".into()));
-            }
+            check_unchanged(&mut tx, owner, id, &logs, "This project was marked done or printed while the cards were being looked up. Nothing was added; read it again and decide again.").await?;
             Base::Version(version)
         }
         b => b,
@@ -800,7 +831,7 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
                 .await?;
         }
         (None, Base::Version(_)) => return Err(AppError::NotFound("print project")),
-        (_, Base::InProgress(_) | Base::Append { .. }) => unreachable!("InProgress and Append are Version by here"),
+        (_, Base::InProgress(_) | Base::Append { .. } | Base::Lines { .. }) => unreachable!("InProgress, Append and Lines are Version by here"),
         (None, Base::New) => {
             let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM print_projects WHERE owner_id = ?").bind(owner).fetch_one(&mut *tx).await?;
             if n >= MAX_PROJECTS {
@@ -827,6 +858,23 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
     crate::scan_mpc::prune_unreferenced(&mut *tx).await?;
     // Read back inside the transaction: the answer is this save, not one made just after it.
     let saved: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_projects WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut *tx).await?;
+    if let Some(op) = op_record {
+        // The same op_id saved meanwhile by another call: that call's change stands, this one goes.
+        let made = sqlx::query("INSERT INTO print_project_ops (owner_id, op_id, project_id, asked, version, summary, applied_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
+            .bind(owner)
+            .bind(&op.op_id)
+            .bind(id)
+            .bind(&op.asked)
+            .bind(saved.version)
+            .bind(&op.summary)
+            .bind(&at)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        if made == 0 {
+            return Err(AppError::Conflict("That op_id was saved by another call meanwhile. Nothing was changed; read it again.".into()));
+        }
+    }
     tx.commit().await?;
     Ok(saved.to_json())
 }
@@ -835,6 +883,7 @@ pub async fn delete(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<bool>
     let mut tx = pool.begin().await?;
     let deleted = sqlx::query("DELETE FROM print_projects WHERE id = ? AND owner_id = ?").bind(id).bind(owner).execute(&mut *tx).await?.rows_affected() > 0;
     if deleted {
+        sqlx::query("DELETE FROM print_project_ops WHERE project_id = ? AND owner_id = ?").bind(id).bind(owner).execute(&mut *tx).await?;
         crate::scan_mpc::prune_unreferenced(&mut *tx).await?;
     }
     tx.commit().await?;
