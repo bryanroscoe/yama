@@ -64,7 +64,7 @@ export function Question({ question: q, gear }: { question: GearQuestion; gear: 
         {q.choices.map((c) => (
           <li key={JSON.stringify(c.value)}>
             <span>
-              {numberWords(q.what, c.value)} <span className="small dim">{c.profiles.map((p) => p.name).join(", ")}</span>
+              {numberWords(q.what, c.value)} <span className="small dim">{c.profiles.map((p) => `"${p.name}"`).join(", ")}</span>
             </span>
             <Button size="small" disabled={busy} aria-label={`Use ${numberWords(q.what, c.value)}`} onClick={() => use.mutate(c.value)}>
               Use this

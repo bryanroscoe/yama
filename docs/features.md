@@ -662,8 +662,8 @@ included. Marking changes no setting.
   landscape), keeping the card, mat, turn, bleed and quality, with borderless off, and 3 marks where
   4 don't fit; any other layout keeps its grid, as changing the Page in Layout does. A size with no
   layout says why and isn't saved. A paper with no size saved gets the open profile's layout, and the
-  form asks for its size. The list names each profile's paper, `Edit details` changes
-  it, and the page says when no sheet has been logged on that paper. Another mat shows that mat's own
+  form asks for its size. The list names each profile's printer and paper, and says
+  when one isn't set; `Edit details` changes them, and the page says when no sheet has been logged on that paper. Another mat shows that mat's own
   offset. A sheet read on another of your papers sets that paper's numbers, and says so.
   What's typed for one paper stays with it while another is shown, and a cut is read from the last
   sheet made for that paper's profile, never another's.
@@ -814,8 +814,8 @@ the browser, on the GPU where it can; its model and GPU runtime download once on
 (about 11 MB, pinned and checked). An assistant can read print projects, make one from a deck or a
 list, mark one in progress or done, and note a cut tried on a print or how it came out
 (`get_print_projects`, `make_print_project`, `update_print_project`). It can also read print
-profiles with their back alignment and calibration log, create/clone or update a print profile
-(including per-paper back alignment and cutter mat), and add a sheet to a profile's log, setting
+profiles with their back alignment and calibration log, create/clone, update or delete a print
+profile (including per-paper back alignment and cutter mat), and add a sheet to a profile's log, setting
 the back alignment to the log's average when asked (`get_print_profiles`, `save_print_profile`,
 `record_print_calibration`). Since 27 Dec 2026 it reads a profile's cut log too, and adds a cut
 test sheet to it, setting Cut offset to the average of the sheets cut on the profile's mat when

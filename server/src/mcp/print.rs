@@ -1854,6 +1854,24 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
     if target.is_some() && copy_from.is_some() {
         return Err(AppError::bad("Give profile (to update) or copy_from (to clone into a new profile), not both."));
     }
+    if arg::flag(args, "delete", false)? {
+        let Some(wanted) = target else { return Err(AppError::bad("profile: which one to delete")) };
+        // Something to change as well would be lost with it, so it was probably meant for another.
+        if args.as_object().into_iter().flatten().any(|(k, v)| !["profile", "delete"].contains(&k.as_str()) && !v.is_null()) {
+            return Err(AppError::bad("delete goes with profile alone."));
+        }
+        let id = profile_id(pool, &user.id, Some(wanted)).await?;
+        st.limits.print_saves.check_user(user)?;
+        let gone = print::profiles::list(pool, &user.id).await?.into_iter().find(|p| p["id"] == id.as_str()).ok_or(AppError::NotFound("print profile"))?;
+        if !print::profiles::delete(pool, &user.id, &id).await? {
+            return Err(AppError::NotFound("print profile"));
+        }
+        return Ok(format!(
+            "Deleted print profile \"{}\" (id {id}). Its printer, paper and cutter keep their numbers and sheets, and a project that used it keeps its layout and the numbers it was last saved with.{}",
+            gone["name"].as_str().unwrap_or(""),
+            if gone["default"] == true { " It was their default: they have none now." } else { "" }
+        ));
+    }
     let op = arg::opt_text(args, "op_id", 64)?;
     if let Some(op) = op {
         if target.is_some() {
@@ -3118,6 +3136,25 @@ mod tests {
             let (err, msg) = call(&app, &a_key, "save_print_profile", bad_args.clone()).await;
             assert!(err, "expected error for {bad_args}: {msg}");
         }
+
+        // Deleted by name or id, on its own, and only that one.
+        for (bad_args, why) in [
+            (json!({"delete": true}), "which one"),
+            (json!({"delete": true, "profile": new_id, "name": "Kept?"}), "alone"),
+            (json!({"delete": true, "profile": "Fresh ES"}), "Several print profiles match"),
+        ] {
+            let (err, msg) = call(&app, &a_key, "save_print_profile", bad_args.clone()).await;
+            assert!(err && msg.contains(why), "{bad_args}: {msg}");
+        }
+        let (err, msg) = call(&app, &b_key, "save_print_profile", json!({"delete": true, "profile": new_id})).await;
+        assert!(err, "{msg}");
+        let ids = async || sqlx::query_scalar::<_, String>("SELECT id FROM print_profiles WHERE owner_id = ? ORDER BY id").bind(&a).fetch_all(&pool).await.unwrap();
+        let before = ids().await;
+        let (err, gone) = call(&app, &a_key, "save_print_profile", json!({"delete": true, "profile": new_id})).await;
+        assert!(!err && gone.contains("Deleted print profile \"ET-8550 · Thin glossy\"") && !gone.contains("default"), "{gone}");
+        assert_eq!(ids().await, before.into_iter().filter(|id| *id != new_id).collect::<Vec<_>>());
+        let (err, msg) = call(&app, &a_key, "save_print_profile", json!({"delete": true, "profile": new_id})).await;
+        assert!(err, "{msg}");
 
         // Another account cannot update or clone A's profile.
         let (err, msg) = call(&app, &b_key, "save_print_profile", json!({"profile": "prof-base-01", "name": "Stolen"})).await;

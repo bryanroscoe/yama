@@ -151,10 +151,20 @@ describe("calibrating without a project", () => {
     expect(number("Backs right").value).toBe("0.4");
   });
 
-  it("names each profile's paper, unless its name already does", async () => {
-    profiles = [{ ...matte, name: "Bryan Test" }, glossy];
+  it("names each profile's printer and paper, unless its name already does, and says when one isn't set", async () => {
+    profiles = [
+      { ...matte, name: "Test" },
+      { ...glossy, name: "et-8550, thin glossy" },
+      { ...glossy, id: "blank001", name: "Duplex", printer_id: "", printer: "", paper_id: "", paper: "" },
+      { ...glossy, id: "blank002", name: "Tray 2", paper_id: "", paper: "" },
+    ];
     await show();
-    expect([...host.querySelector("select")!.options].map((o) => o.textContent)).toEqual(["Bryan Test: Matte 250g (default)", "Thin glossy"]);
+    expect([...host.querySelector("select")!.options].map((o) => o.textContent)).toEqual([
+      "Test: ET-8550, Matte 250g (default)",
+      "et-8550, thin glossy",
+      "Duplex (no printer or paper set)",
+      "Tray 2: ET-8550 (no paper set)",
+    ]);
   });
 
   it("adds a paper with this one's layout as the server has it, not its numbers", async () => {
