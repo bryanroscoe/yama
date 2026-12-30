@@ -15,6 +15,17 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-30-chat-apps",
+    date: "2026-12-30",
+    title: "Use Yama from Gemini, and a shorter list for chat apps",
+    items: [
+      "Gemini on the web can now connect to Yama and use your decks and collection.",
+      "Gemini, Claude and ChatGPT have their own address, https://yama.ing/mcp/chat, with the 22 tools people use most. Apps you connected before keep every tool; nothing to change.",
+      "Yama isn't in ChatGPT's directory yet, so for now you can add it there only on a Business, Enterprise or Edu plan.",
+    ],
+    link: { to: "/docs/mcp/#connect", label: "How to connect" },
+  },
+  {
     id: "2026-12-29-precon-ranks",
     date: "2026-12-29",
     title: "Precon ranks now need real games",

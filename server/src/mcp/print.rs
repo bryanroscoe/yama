@@ -3806,7 +3806,7 @@ mod tests {
         seed_art_cards(&pool).await;
         let (owner_id, _) = power_user(&pool, "mpc-art@example.com").await;
         let owner = crate::auth::User { id: owner_id.clone(), email: "mpc-art@example.com".into(), display_name: "Owner".into(), is_admin: false, limited: false, power: true, guest: false };
-        let ctx = super::Ctx { st: &st, user: &owner, via: &super::super::Via::Key };
+        let ctx = super::Ctx { st: &st, user: &owner, via: &super::super::Via::Key, surface: crate::oauth::Surface::Full };
 
         let doc = json!({
             "cards": [
@@ -4008,7 +4008,7 @@ mod tests {
         let (owner_id, _) = power_user(&pool, "edge-owner@example.com").await;
         let (other_id, _) = power_user(&pool, "edge-other@example.com").await;
         let owner = crate::auth::User { id: owner_id.clone(), email: "edge-owner@example.com".into(), display_name: "Owner".into(), is_admin: false, limited: false, power: true, guest: false };
-        let ctx = super::Ctx { st: &st, user: &owner, via: &super::super::Via::Key };
+        let ctx = super::Ctx { st: &st, user: &owner, via: &super::super::Via::Key, surface: crate::oauth::Surface::Full };
 
         let doc = json!({
             "cards": [

@@ -9,13 +9,30 @@
 //!   says to ignore the port when matching, and Claude Code's docs ask for the same with
 //!   `localhost`, which one version swapped for `127.0.0.1`, so the three loopback hosts also
 //!   match each other. The consent page says plainly that such an app runs on this computer.
-//! - **https on an allowlisted host** (YAMA_OAUTH_REDIRECT_HOSTS; claude.ai, claude.com and
-//!   chatgpt.com by default), with the registered URI matched exactly during authorization.
+//! - **https on an allowlisted host** (YAMA_OAUTH_REDIRECT_HOSTS; claude.ai, claude.com,
+//!   chatgpt.com and Google's three account-linking hosts for Gemini by default), with the
+//!   registered URI matched exactly during authorization. On Google's hosts only `/r/…` and
+//!   `/a/…` are accepted, the two callback paths its Connected Apps guide lists.
 //!
 //! Everything else is refused: other https hosts, plain http anywhere but loopback, custom schemes,
 //! fragments (RFC 6749 3.1.2) and URIs with a user name or password.
 
 use url::{Host, Url};
+
+/// Where Gemini's custom apps and Google's Connected Apps send a sign-in back to
+/// (developers.google.com/connected-apps/mcp/oauth, read 30 Dec 2026). Gemini registers the
+/// sandbox and test hosts together with the live one, and one refused URI refuses them all.
+pub const GOOGLE_HOSTS: [&str; 3] =
+    ["oauth-redirect.googleusercontent.com", "oauth-redirect-sandbox.googleusercontent.com", "oauth-redirect-test.googleusercontent.com"];
+
+fn google_host(host: &str) -> bool {
+    GOOGLE_HOSTS.iter().any(|h| h.eq_ignore_ascii_case(host))
+}
+
+/// Whether codes for this redirect URI go to Google (Gemini).
+pub fn is_google(uri: &str) -> bool {
+    Url::parse(uri).is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some_and(google_host))
+}
 
 /// Longest redirect URI accepted.
 const MAX_LEN: usize = 2000;
@@ -50,6 +67,10 @@ pub fn check_registration(uri: &str, https_hosts: &[String]) -> Result<(), Strin
         && let Some(Host::Domain(host)) = u.host()
         && https_hosts.iter().any(|h| h.eq_ignore_ascii_case(host))
     {
+        let google_callback = ["/r/", "/a/"].iter().any(|p| u.path().len() > p.len() && u.path().starts_with(p));
+        if google_host(host) && !google_callback {
+            return Err(format!("{uri}: on Google's hosts Yama sends codes only to a /r/ or /a/ callback"));
+        }
         return Ok(());
     }
     Err(format!(
@@ -112,6 +133,33 @@ pub fn with_params(uri: &str, params: &[(&str, &str)]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn google_takes_only_its_callback_paths() {
+        let hosts: Vec<String> = GOOGLE_HOSTS.iter().map(|h| h.to_string()).collect();
+        for host in GOOGLE_HOSTS {
+            for path in ["r/user_bound_custom-mcp-1f2e", "a/some-project"] {
+                let uri = format!("https://{host}/{path}");
+                assert!(check_registration(&uri, &hosts).is_ok(), "{uri}");
+                assert!(is_google(&uri), "{uri}");
+            }
+        }
+        for bad in [
+            "https://oauth-redirect.googleusercontent.com/",
+            "https://oauth-redirect.googleusercontent.com/r/",
+            "https://oauth-redirect.googleusercontent.com/other/x",
+            "https://oauth-redirect.googleusercontent.com/x/../s/y",
+            "https://evil.googleusercontent.com/r/x",
+            "https://googleusercontent.com/r/x",
+            "https://oauth-redirect.googleusercontent.com.evil.com/r/x",
+            "http://oauth-redirect.googleusercontent.com/r/x",
+        ] {
+            assert!(check_registration(bad, &hosts).is_err(), "{bad}");
+        }
+        for other in ["https://claude.ai/r/x", "http://oauth-redirect.googleusercontent.com/r/x", "https://oauth-redirect.googleusercontent.com.evil.com/r/x"] {
+            assert!(!is_google(other), "{other}");
+        }
+    }
 
     fn hosts() -> Vec<String> {
         vec!["claude.ai".into(), "claude.com".into()]

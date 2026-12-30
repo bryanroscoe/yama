@@ -113,9 +113,13 @@ pub struct Config {
     /// built from this, never from a request's Host header.
     pub public_url: Option<String>,
     /// Hosts an OAuth app may send people back to over https (YAMA_OAUTH_REDIRECT_HOSTS,
-    /// comma-separated; `claude.ai,claude.com,chatgpt.com` when unset). Loopback `http` redirects
+    /// comma-separated; `DEFAULT_OAUTH_REDIRECT_HOSTS` when unset). Loopback `http` redirects
     /// are always allowed; everything else is refused at registration (`oauth/redirect.rs`).
     pub oauth_redirect_hosts: Vec<String>,
+    /// The tokens OpenAI's and Google's app directories check this address with
+    /// (YAMA_OPENAI_APPS_CHALLENGE, YAMA_GOOGLE_CONNECTED_APPS; `directory_proofs.rs`).
+    pub openai_apps_challenge: Option<String>,
+    pub google_connected_apps: Option<String>,
     /// Requests slower than this many milliseconds are logged as warnings and listed in Admin,
     /// Server (YAMA_SLOW_REQUEST_MS, default 500; `perf.rs`).
     pub slow_request_ms: u64,
@@ -144,9 +148,24 @@ pub fn default_ice_servers() -> serde_json::Value {
 }
 
 /// The https hosts OAuth apps may redirect to when YAMA_OAUTH_REDIRECT_HOSTS isn't set:
-/// Claude's connectors and OpenAI's ChatGPT/Codex plugin connection flow.
+/// Claude's connectors, OpenAI's ChatGPT/Codex plugin connection flow, and Gemini's custom apps
+/// (Google's account-linking hosts, on which only its callback paths are taken).
 /// Native clients can also use a loopback callback (see oauth::redirect).
-pub const DEFAULT_OAUTH_REDIRECT_HOSTS: [&str; 3] = ["claude.ai", "claude.com", "chatgpt.com"];
+pub const DEFAULT_OAUTH_REDIRECT_HOSTS: [&str; 6] = [
+    "claude.ai",
+    "claude.com",
+    "chatgpt.com",
+    "oauth-redirect.googleusercontent.com",
+    "oauth-redirect-sandbox.googleusercontent.com",
+    "oauth-redirect-test.googleusercontent.com",
+];
+
+/// A directory's token from the environment: printable, on one line, and short, or a startup error.
+fn directory_token(key: &str) -> anyhow::Result<Option<String>> {
+    let Some(token) = std::env::var(key).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) else { return Ok(None) };
+    anyhow::ensure!(token.len() <= 1000 && token.bytes().all(|b| (0x20..0x7f).contains(&b)), "{key} must be the directory's token: one line of plain text, at most 1,000 characters");
+    Ok(Some(token))
+}
 
 /// YAMA_PUBLIC_URL as an origin (`https://host[:port]`, lower case, no default port), or why not.
 pub fn public_origin(raw: &str) -> anyhow::Result<String> {
@@ -423,6 +442,8 @@ impl Config {
             forge,
             public_url,
             oauth_redirect_hosts,
+            openai_apps_challenge: directory_token("YAMA_OPENAI_APPS_CHALLENGE")?,
+            google_connected_apps: directory_token("YAMA_GOOGLE_CONNECTED_APPS")?,
             slow_request_ms: number("YAMA_SLOW_REQUEST_MS", crate::perf::SLOW_REQUEST_MS as i64)? as u64,
             slow_query_ms: number("YAMA_SLOW_QUERY_MS", crate::perf::SLOW_QUERY_MS as i64)? as u64,
             offline: flag("YAMA_OFFLINE"),

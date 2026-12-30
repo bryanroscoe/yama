@@ -14,18 +14,23 @@
 //! Sessions and cookies don't work here, so a page on another site can't call tools as whoever is
 //! signed in.
 //!
+//! **Two addresses.** `/mcp` has every tool. `/mcp/chat` is the short list for ChatGPT, Claude and
+//! Gemini and their directories (`chat.rs`): the same tools, fewer of them, and no prompts or
+//! resources.
+//!
 //! **What the tools can do** (`tools.rs`): read the caller's own decks, plans, Review, lab runs and
 //! collection, search cards and check a list. Everything goes through the same owner checks as the
 //! pages: another person's deck is "not found". Write tools stage a change for the person to review
 //! (`changes.rs`); Ask Claude can't apply its own, outside clients may after the person's yes.
 //!
 //! **Protocol.** `initialize`, `notifications/initialized` (and any other notification: 202),
-//! `ping`, `tools/list`, `tools/call`. `GET /mcp` is 405, as the spec allows for a server that never
+//! `ping`, `tools/list`, `tools/call`, prompts and resources. `GET /mcp` is 405, as the spec allows for a server that never
 //! pushes. A browser `Origin` other than the server's own is refused (DNS rebinding). Logs carry the
 //! tool name and outcome only, never arguments or results.
 
 mod args;
 pub mod changes;
+mod chat;
 mod checklists;
 mod overview;
 mod page;
@@ -38,6 +43,7 @@ mod workflows;
 
 use crate::auth::User;
 use crate::error::AppError;
+use crate::oauth::Surface;
 use crate::routes::AppState;
 use crate::util::{random_token, sha256_hex};
 use axum::extract::{DefaultBodyLimit, State};
@@ -57,7 +63,12 @@ const ASK_TOKEN_LIFE: Duration = Duration::from_secs(15 * 60);
 const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/mcp", post(mcp_route).get(|| async { StatusCode::METHOD_NOT_ALLOWED }).delete(|| async { StatusCode::METHOD_NOT_ALLOWED })).layer(DefaultBodyLimit::max(6 << 20))
+    let at = |surface: Surface| {
+        post(move |st: State<AppState>, extensions: axum::http::Extensions, headers: HeaderMap, body: axum::body::Bytes| mcp_route(surface, st, extensions, headers, body))
+            .get(|| async { StatusCode::METHOD_NOT_ALLOWED })
+            .delete(|| async { StatusCode::METHOD_NOT_ALLOWED })
+    };
+    Router::new().route("/mcp", at(Surface::Full)).route("/mcp/chat", at(Surface::Chat)).layer(DefaultBodyLimit::max(6 << 20))
 }
 
 // ── one-question tokens ─────────────────────────────────────────────────────
@@ -150,7 +161,7 @@ impl Via {
     }
 }
 
-async fn caller(st: &AppState, headers: &HeaderMap) -> Result<(User, Via), AppError> {
+async fn caller(st: &AppState, surface: Surface, headers: &HeaderMap) -> Result<(User, Via), AppError> {
     let bearer = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).map(str::trim);
     let (id, via) = match bearer {
         Some(t) if t.starts_with(crate::plan::tokens::PREFIX) => {
@@ -162,7 +173,7 @@ async fn caller(st: &AppState, headers: &HeaderMap) -> Result<(User, Via), AppEr
             (id, Via::Question(q))
         }
         Some(t) if t.starts_with(crate::oauth::PREFIX_ACCESS) => {
-            let (id, access) = crate::oauth::access_token_user(st, t).await?.ok_or(AppError::Unauthorized)?;
+            let (id, access) = crate::oauth::access_token_user(st, t, surface).await?.ok_or(AppError::Unauthorized)?;
             (id, if access == crate::oauth::Access::Apply { Via::OAuth } else { Via::OAuthLimited(access) })
         }
         _ => return Err(AppError::Unauthorized),
@@ -220,17 +231,17 @@ Lists page with cursor and next_cursor. A long answer is cut and continued with 
 account has: store tools appear once they have stores, lab tools once they have a run or may start one. \
 The resource yama://guide/tool-notes has the longer notes on precon evidence, lab runs, shopping rules and prices.";
 
-async fn mcp_route(State(st): State<AppState>, extensions: axum::http::Extensions, headers: HeaderMap, body: axum::body::Bytes) -> Response {
+async fn mcp_route(surface: Surface, State(st): State<AppState>, extensions: axum::http::Extensions, headers: HeaderMap, body: axum::body::Bytes) -> Response {
     if !origin_ok(&st, &headers) {
         return (StatusCode::FORBIDDEN, Json(json!({"error": "origin not allowed"}))).into_response();
     }
-    let (user, via) = match caller(&st, &headers).await {
+    let (user, via) = match caller(&st, surface, &headers).await {
         Ok(c) => c,
         Err(e) => {
             // Where to sign in (RFC 9728): the metadata address and the scope to ask for.
             let presented = headers.contains_key(header::AUTHORIZATION);
             let mut r = e.into_response();
-            r.headers_mut().insert(header::WWW_AUTHENTICATE, crate::oauth::challenge(&st, presented));
+            r.headers_mut().insert(header::WWW_AUTHENTICATE, crate::oauth::challenge(&st, surface, presented));
             return r;
         }
     };
@@ -248,6 +259,7 @@ async fn mcp_route(State(st): State<AppState>, extensions: axum::http::Extension
         return StatusCode::ACCEPTED.into_response();
     };
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
+    let chat = surface == Surface::Chat;
     let reply = match method {
         "initialize" => {
             let asked = params["protocolVersion"].as_str().unwrap_or_default();
@@ -256,17 +268,22 @@ async fn mcp_route(State(st): State<AppState>, extensions: axum::http::Extension
                 &id,
                 json!({
                     "protocolVersion": version,
-                    "capabilities": {"tools": {"listChanged": false}, "prompts": {"listChanged": false}, "resources": {}},
+                    "capabilities": if chat { json!({"tools": {"listChanged": false}}) } else { json!({"tools": {"listChanged": false}, "prompts": {"listChanged": false}, "resources": {}}) },
                     "serverInfo": {"name": "yama", "title": "Yama", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": SERVER_INSTRUCTIONS,
+                    "instructions": if chat { chat::instructions(&via) } else { SERVER_INSTRUCTIONS.to_string() },
                 }),
             )
         }
         "ping" => rpc_result(&id, json!({})),
+        "tools/list" if chat => rpc_result(&id, json!({"tools": registry::list_chat(&user, &via)})),
         "tools/list" => match registry::Has::load(&st.pool, &user, &st.cfg.lab_quota).await {
             Ok(has) => rpc_result(&id, json!({"tools": registry::list_for(&user, &via, has)})),
             Err(e) => rpc_error(&id, -32603, &tool_error(e)),
         },
+        // The short list is tools only.
+        "prompts/list" | "prompts/get" | "resources/list" | "resources/templates/list" | "resources/read" if chat => {
+            rpc_error(&id, -32601, &format!("method \"{method}\" isn't supported here"))
+        }
         "prompts/list" => rpc_result(&id, json!({"prompts": workflows::prompts()})),
         "prompts/get" => match workflows::prompt(&params) {
             Ok(result) => rpc_result(&id, result),
@@ -285,7 +302,9 @@ async fn mcp_route(State(st): State<AppState>, extensions: axum::http::Extension
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or_default().to_string();
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-            if let Some((_, said)) = RETIRED.iter().find(|(old, _)| *old == name) {
+            if chat && !chat::has(&name) {
+                rpc_error(&id, -32602, &format!("\"{name}\" isn't one of the tools here. tools/list says which are."))
+            } else if let Some((_, said)) = RETIRED.iter().find(|(old, _)| *old == name) {
                 // A client that listed the tools before keeps a working name: it's told what to do now.
                 rpc_result(&id, json!({"content": [{"type": "text", "text": said}], "isError": false}))
             } else if !tools::offered(&name, &user, &via) {
@@ -297,7 +316,7 @@ async fn mcp_route(State(st): State<AppState>, extensions: axum::http::Extension
                 rpc_result(&id, json!({"content": [{"type": "text", "text": tool_error(e)}], "isError": true}))
             } else {
                 let started = Instant::now();
-                let (result, ok) = registry::respond(&st, &user, &via, &name, &args).await;
+                let (result, ok) = registry::respond(registry::Ctx { st: &st, user: &user, via: &via, surface }, &name, &args).await;
                 tracing::info!(target: crate::request_log::TARGET, tool = %name, via = via.as_str(), ok, ms = started.elapsed().as_millis() as u64, user = %user.id, "mcp tool call");
                 rpc_result(&id, result)
             }

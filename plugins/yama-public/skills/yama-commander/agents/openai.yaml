@@ -1,0 +1,14 @@
+interface:
+  display_name: "Commander decks with Yama"
+  short_description: "Review decks, look up cards, find upgrades you own"
+  icon_small: "./assets/yama-icon-120.png"
+  icon_large: "./assets/yama-logo-512.png"
+  brand_color: "#0B0C0E"
+  default_prompt: "Use $yama-commander to review one of my Commander decks."
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "yama"
+      description: "Read Yama decks and collection, look up cards; stage requested changes"
+      transport: "streamable_http"
+      url: "https://yama.ing/mcp/chat"
