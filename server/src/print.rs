@@ -688,6 +688,38 @@ pub async fn use_current_numbers(pool: &SqlitePool, owner: &str, id: &str) -> Ap
     Ok(true)
 }
 
+/// Prints a project with this profile, as Use does in its Layout (LayoutPanel.tsx `onProfile`): the
+/// profile's settings and its numbers as they are now, keeping the order the cards print in, the
+/// slots left empty and whether calibration sheets print corrected. False when it did already.
+pub async fn use_profile(pool: &SqlitePool, owner: &str, id: &str, profile: &str) -> AppResult<bool> {
+    let p = read(pool, owner, id).await?;
+    let mut doc = p["doc"].clone();
+    let account = gear::read(pool, owner).await?;
+    let from = account.profiles.iter().find(|x| x.id == profile).ok_or(AppError::NotFound("print profile"))?;
+    if from.id.len() > 32 {
+        return Err(bad("A project can't name that profile: they choose it in its Layout, Profiles."));
+    }
+    let mut next = account.settings(from);
+    for k in ["sort", "skip", "calibrationCorrected"] {
+        match doc["settings"].get(k) {
+            Some(v) => next.insert(k.into(), v.clone()),
+            None => next.remove(k),
+        };
+    }
+    next.insert("profileId".into(), json!(from.id));
+    for (_, k) in gear::LIVE_KEYS {
+        next.insert(k.into(), json!(true));
+    }
+    account.bring_up_to_date(&mut next);
+    doc["settings"] = Value::Object(next);
+    let (doc, copies) = clean_doc(&doc)?;
+    if doc["settings"] == p["doc"]["settings"] {
+        return Ok(false);
+    }
+    save(pool, owner, id, p["name"].as_str().unwrap_or("Proxies"), &doc, copies, Base::Version(p["version"].as_i64().unwrap_or(0)), None).await?;
+    Ok(true)
+}
+
 /// What a save says it was made from.
 pub enum Base {
     /// A new project with this id (made by the client); sent again with the same content, it

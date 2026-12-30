@@ -1350,8 +1350,12 @@ pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     let print_outcome = arg::opt_text(args, "print_outcome", 20)?;
     let cut = args.get("cut").filter(|c| !c.is_null());
     let current = args["use_current_numbers"] == true;
-    if status.is_none() && name.is_none() && print_note.is_none() && print_outcome.is_none() && cut.is_none() && !current {
-        return Err(AppError::bad("Give status (in_progress or done), name, use_current_numbers, or for one of its prints a cut, print_note or print_outcome."));
+    let profile = match arg::opt_text(args, "profile", 200)? {
+        Some(wanted) => Some(profile_id(pool, &user.id, Some(wanted)).await?),
+        None => None,
+    };
+    if status.is_none() && name.is_none() && print_note.is_none() && print_outcome.is_none() && cut.is_none() && !current && profile.is_none() {
+        return Err(AppError::bad("Give status (in_progress or done), name, profile, use_current_numbers, or for one of its prints a cut, print_note or print_outcome."));
     }
     // Checked before anything is written, so a bad status doesn't leave a rename half done.
     if let Some(s) = status
@@ -1407,7 +1411,15 @@ pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     };
     st.limits.print_saves.check_user(user)?;
     let mut said = Vec::new();
-    if current {
+    if let Some(profile) = &profile {
+        let changed = print::use_profile(pool, &user.id, &id, profile).await?;
+        let name = print::gear::read(pool, &user.id).await?.profile_by_id(profile)?["name"].as_str().unwrap_or("").to_string();
+        said.push(if changed {
+            format!("it now prints with profile \"{name}\", its page, layout and numbers as they are; a PDF or cut file downloaded before this is out of date")
+        } else {
+            format!("it already printed with profile \"{name}\" as it is")
+        });
+    } else if current {
         let changed = print::use_current_numbers(pool, &user.id, &id).await?;
         said.push(if changed { "it now uses its profile's printer, paper and cutter numbers as they are" } else { "it already used its profile's numbers as they are" }.to_string());
     }
@@ -1904,6 +1916,32 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         }
         st.limits.print_saves.check_user(user)?;
         return Ok(print::gear::write(pool, &user.id, |a| delete_profile(a, wanted)).await?.0);
+    }
+    if let Some(sheet) = args.get("sheet").filter(|v| !v.is_null()) {
+        let Some(wanted) = target else { return Err(AppError::bad("profile: whose log the sheet is in")) };
+        if args.as_object().into_iter().flatten().any(|(k, v)| !["profile", "sheet"].contains(&k.as_str()) && !v.is_null()) {
+            return Err(AppError::bad("sheet goes with profile alone."));
+        }
+        let record = arg::text(sheet, "id")?;
+        let skip = match sheet["change"].as_str() {
+            Some("leave_out") => Some(true),
+            Some("count") => Some(false),
+            Some("remove") => None,
+            _ => return Err(AppError::bad("change: leave_out, count or remove")),
+        };
+        let id = profile_id(pool, &user.id, Some(wanted)).await?;
+        st.limits.print_saves.check_user(user)?;
+        let saved = match sheet["log"].as_str() {
+            Some("backs") => print::profiles::change_calibration(pool, &user.id, &id, record, skip).await?,
+            Some("cut") => print::profiles::change_cut(pool, &user.id, &id, record, skip).await?,
+            _ => return Err(AppError::bad("log: backs or cut")),
+        };
+        let done = match skip {
+            Some(true) => "left out of the average",
+            Some(false) => "counted in the average",
+            None => "removed",
+        };
+        return Ok(format!("That sheet is {done}. The numbers in use haven't changed.\n{}", profile_words(&saved, true).trim_start_matches("- ")));
     }
     let op = arg::opt_text(args, "op_id", 64)?;
     if let Some(op) = op {
@@ -3321,6 +3359,54 @@ mod tests {
         let (err, said) = call(&app, &key, "save_print_profile", json!({"copy_from": "Matte", "name": "Tall", "paper": "Black core", "landscape": false})).await;
         assert!(err && said.contains("Add a paper"), "{said}");
         assert_eq!(crate::print::profiles::list(&pool, &owner).await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_project_changes_profile_and_a_logged_sheet_is_left_out_counted_or_removed() {
+        let (app, pool) = app().await;
+        let (owner, session) = power_user(&pool, "use-mcp@example.com").await;
+        let (_, other_session) = power_user(&pool, "use-other@example.com").await;
+        let key = super::super::tests::key(&app, &session, Some("mcp")).await;
+        let other = super::super::tests::key(&app, &other_session, Some("mcp")).await;
+        let ok = async |tool: &str, args: Value| {
+            let (err, said) = call(&app, &key, tool, args).await;
+            assert!(!err, "{tool}: {said}");
+            said
+        };
+        for (id, name, page, down) in [("prof-letter-2", "Matte", "letter", 0.5), ("prof-a4-0002", "Crown", "a4", 0.4)] {
+            let p = crate::print::profiles::Profile::from_json(&json!({"name": name, "printer": "Photo printer", "paper": name,
+                "settings": {"page": page, "landscape": true, "flip": "hand-same", "backOffsetY": down, "sort": "name"}})).unwrap();
+            crate::print::profiles::put(&pool, &owner, id, &p).await.unwrap();
+        }
+        let (doc, copies) = crate::print::clean_doc(&json!({"cards": [{"id": "line-1", "name": "Sol Ring", "qty": 1}], "settings": {"page": "letter", "sort": "added", "skip": [3], "profileId": "prof-letter-2"}})).unwrap();
+        crate::print::save(&pool, &owner, "project-use1", "Reprints", &doc, copies, crate::print::Base::New, None).await.unwrap();
+
+        let said = ok("update_print_project", json!({"project": "project-use1", "profile": "Crown"})).await;
+        assert!(said.contains("now prints with profile \"Crown\""), "{said}");
+        let p = crate::print::read(&pool, &owner, "project-use1").await.unwrap();
+        let s = &p["doc"]["settings"];
+        assert_eq!((&s["page"], &s["profileId"], &s["backOffsetY"], &s["liveBacks"]), (&json!("a4"), &json!("prof-a4-0002"), &json!(0.4), &json!(true)), "{s}");
+        // Its own order and empty slots stay, and so do its cards.
+        assert_eq!((&s["sort"], &s["skip"], &p["doc"]["cards"][0]["name"]), (&json!("added"), &json!([3]), &json!("Sol Ring")), "{s}");
+        assert!(ok("update_print_project", json!({"project": "project-use1", "profile": "Crown"})).await.contains("already printed with"));
+        assert_eq!(crate::print::read(&pool, &owner, "project-use1").await.unwrap()["version"], p["version"]);
+        assert!(call(&app, &other, "update_print_project", json!({"project": "project-use1", "profile": "Crown"})).await.0);
+
+        ok("record_print_calibration", json!({"profile": "Matte", "sheet": sheet("2026-12-29", 0.0, 0.2, -0.3)})).await;
+        let log = async || crate::print::profiles::list(&pool, &owner).await.unwrap().iter().find(|p| p["name"] == "Matte").unwrap()["calibration"].as_array().cloned().unwrap_or_default();
+        let id = log().await[0]["id"].clone();
+        let change = |how: &str| json!({"profile": "Matte", "sheet": {"log": "backs", "id": id, "change": how}});
+        ok("save_print_profile", change("leave_out")).await;
+        assert_eq!(log().await[0]["skip"], json!(true));
+        ok("save_print_profile", change("count")).await;
+        assert_ne!(log().await[0]["skip"], json!(true));
+        assert!(call(&app, &other, "save_print_profile", change("remove")).await.0);
+        for bad in [json!({"profile": "Matte", "name": "New", "sheet": {"log": "backs", "id": id, "change": "remove"}}), json!({"profile": "Matte", "sheet": {"log": "cut", "id": id, "change": "remove"}})] {
+            assert!(call(&app, &key, "save_print_profile", bad).await.0);
+        }
+        assert_eq!(log().await.len(), 1);
+        ok("save_print_profile", change("remove")).await;
+        assert!(log().await.is_empty());
     }
 
     #[tokio::test]

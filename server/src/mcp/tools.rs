@@ -430,14 +430,15 @@ pub(super) const TOOLS: &[Tool] = &[
         name: "update_print_project",
         aliases: &[],
         title: "Mark a proxy print project, or note how a print and its cut went",
-        description: "Mark one of their proxy print projects in progress or done (when they say it's printed and cut), or rename it. \
-                      On one of its prints, note a cut they tried (the machine's settings and whether it went through, even when it \
+        description: "Mark one of their proxy print projects in progress or done (when they say it's printed and cut), rename it, or have it print with \
+                      another print profile. On one of its prints, note a cut they tried (the machine's settings and whether it went through, even when it \
                       didn't) and their note or verdict.",
         schema: || {
             json!({"type":"object","properties":{
                 "project":{"type":"string","maxLength":200,"description":"The project's id or name."},
                 "status":{"type":"string","enum":["in_progress","done"]},
                 "name":{"type":"string","maxLength":200,"description":"Optional: a new name."},
+                "profile":{"type":"string","maxLength":200,"description":"Optional: print it with this print profile (id or name), as Use does in its Layout: the profile's page, layout and numbers replace its own. Its cards, pictures and order stay. They download the PDF and cut file again."},
                 "use_current_numbers":{"type":"boolean","description":"Optional: true to print with its profile's printer, paper and cutter numbers as they are, now and after each change, not its own copy."},
                 "print":{"type":"string","maxLength":64,"description":"Optional: which print the cut or note is on, by its print log entry id (get_print_projects lists them). Default: the project's newest print."},
                 "cut":{"type":"object","description":"Optional: a cut tried on that print, as Silhouette Studio's Send panel had it.","properties":{
@@ -586,7 +587,8 @@ pub(super) const TOOLS: &[Tool] = &[
         aliases: &[],
         title: "Create, update or delete a print profile",
         description: "Create a new print profile (optionally cloning settings and printer from copy_from) or update an existing one's \
-                      name, printer, paper, notes, default flag, back alignment, cutter mat/offset, flip, orientation or colour, or delete one. Saves directly.",
+                      name, printer, paper, notes, default flag, back alignment, cutter mat/offset, flip, orientation or colour, or delete one. \
+                      Can also leave a sheet out of its logs' averages. Saves directly.",
         schema: || {
             json!({"type":"object","properties":{
                 "profile":{"type":"string","maxLength":200,"description":"Existing profile's id or name to update. Omit to create a new profile."},
@@ -616,6 +618,11 @@ pub(super) const TOOLS: &[Tool] = &[
                     "gamma":{"type":"number","minimum":0.5,"maximum":2,"description":"Above 1 lifts dark parts."}
                 },"additionalProperties":false},
                 "delete":{"type":"boolean","description":"true, with profile (its id) alone: delete it, only when they ask. What is saved for its printer, paper and cutter stays."},
+                "sheet":{"type":"object","description":"With profile alone: change one sheet in its logs (get_print_profiles gives their ids). The numbers in use stay as they are.","properties":{
+                    "log":{"type":"string","enum":["backs","cut"],"description":"Calibration log or cut log."},
+                    "id":{"type":"string","maxLength":64},
+                    "change":{"type":"string","enum":["leave_out","count","remove"],"description":"Leave it out of the average, count it again, or remove it (only when they ask)."}
+                },"required":["log","id","change"],"additionalProperties":false},
                 "op_id":{"type":"string","minLength":8,"maxLength":64,"pattern":"^[A-Za-z0-9_-]+$","description":"Optional (create only): your own id, so a retry creates it once."}
             },"additionalProperties":false})
         },
