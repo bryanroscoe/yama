@@ -141,6 +141,18 @@ describe("print profiles", () => {
     expect(writes.at(-1)).toMatchObject({ path: "/api/print/profiles/duplex01", method: "DELETE" });
   });
 
+  it("says what goes with a deleted profile: sheets logged on it alone, not its printer and paper's", async () => {
+    const none = { backRotate: 0, backOffsetX: 0, backOffsetY: 0 };
+    const calibration_log = [{ id: "sheet0001", date: "2026-12-28", printedWith: none, says: { ...none, backOffsetX: 0.4 }, spread: 0.1 }];
+    profiles = [START[0]!, { ...START[1]!, calibration_log }, { ...START[1]!, id: "whole001", name: "Whole", printer_id: "printer1", printer: "ET-8550", notes: "", calibration_log }];
+    await show({ ...HOME, profileId: "home0001" });
+    mock.ask.mockResolvedValue(false);
+    await more(1, "Delete");
+    expect(mock.ask.mock.lastCall![0].body).toBe("Its printer, paper and cutter keep the numbers and sheets saved for them. Its notes and calibration log go too.");
+    await more(2, "Delete");
+    expect(mock.ask.mock.lastCall![0].body).toBe("Its printer, paper and cutter keep the numbers and sheets saved for them.");
+  });
+
   it("makes a profile the default without touching its settings", async () => {
     await show({ ...HOME, profileId: "home0001" });
     await more(1, "Make default");

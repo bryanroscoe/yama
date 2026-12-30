@@ -391,8 +391,17 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
     if (await ask({ title: `Update "${p.name}"?`, body: "This project's layout replaces the one it has. Its back alignment, colour, Cut offset and cutter settings stay.", confirm: "Update profile" })) send({ ...edit(p, s), only: "settings" });
   };
   const drop = async (p: Profile) => {
-    const logged = cleanCalibrationLog(p.calibration_log).length + cleanCutLog(p.cut_log).length > 0;
-    if (await ask({ title: `Delete "${p.name}"?`, body: p.printer_id || p.cutter_id ? "Its printer, paper and cutter keep their numbers and sheets." : logged ? "Its notes, calibration log and cut log go too." : p.notes ? "Its notes go too." : undefined, confirm: "Delete profile", danger: true })) remove.mutate(p.id);
+    // Back sheets belong to a printer with a paper, cut sheets to a cutter: with those missing they're the profile's alone.
+    const going = [
+      p.notes.trim() && "notes",
+      !(p.printer_id && p.paper_id) && cleanCalibrationLog(p.calibration_log).length > 0 && "calibration log",
+      !p.cutter_id && cleanCutLog(p.cut_log).length > 0 && "cut log",
+    ].filter(Boolean);
+    const body = [
+      (p.printer_id || p.paper_id || p.cutter_id) && "Its printer, paper and cutter keep the numbers and sheets saved for them.",
+      going.length > 0 && `Its ${going.join(", ").replace(/, ([^,]*)$/, " and $1")} ${going.length === 1 && going[0] !== "notes" ? "goes" : "go"} too.`,
+    ].filter(Boolean);
+    if (await ask({ title: `Delete "${p.name}"?`, body: body.join(" ") || undefined, confirm: "Delete profile", danger: true })) remove.mutate(p.id);
   };
   const form = draft && (
     <ProfileForm

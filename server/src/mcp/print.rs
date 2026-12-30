@@ -1844,6 +1844,55 @@ pub(super) fn colour_words(s: &Value) -> Option<String> {
     (!said.is_empty()).then(|| said.join(", "))
 }
 
+/// Deletes a profile, by id or its whole name: part of one would do for reading, but here it could
+/// take another profile, above all when a call is sent again after the first went through.
+fn delete_profile(a: &mut print::gear::Account, wanted: &str) -> AppResult<String> {
+    use print::gear::pick;
+    let named: Vec<_> = a.profiles.iter().filter(|p| p.name.to_lowercase() == wanted.to_lowercase()).collect();
+    let p = match (a.profiles.iter().find(|p| p.id == wanted), named.as_slice()) {
+        (Some(p), _) | (None, &[p]) => p.clone(),
+        (None, &[]) => return Err(AppError::NotFound("print profile by that id or whole name")),
+        (None, many) => {
+            return Err(AppError::bad(format!(
+                "Several print profiles match \"{wanted}\": {}. Say which by id.",
+                many.iter().map(|p| format!("\"{}\" (id {})", p.name, p.id)).collect::<Vec<_>>().join(", ")
+            )));
+        }
+    };
+    let stored: Value = serde_json::from_str(&p.settings).unwrap_or(Value::Null);
+    let own: Vec<&str> = a
+        .states(&p)
+        .into_iter()
+        .filter(|(g, state)| ["free", "own", "ask"].contains(state) && pick(*g, &stored) != pick(*g, &Value::Null))
+        .map(|(g, _)| g.words())
+        .collect();
+    let sheets = a.delete_profile(&p.id)?;
+    let mut said = format!("Deleted print profile \"{}\" (id {}).", p.name, p.id);
+    if ![&p.printer_id, &p.paper_id, &p.cutter_id].iter().all(|id| id.is_empty()) {
+        said.push_str(" The printer, paper and cutter it named stay, with the numbers and sheets saved for them.");
+    }
+    if sheets > 0 {
+        let _ = write!(said, " {sheets} sheet{} logged only on it went with it.", if sheets == 1 { "" } else { "s" });
+    }
+    if !own.is_empty() {
+        let _ = write!(said, " So did its own {}.", own.join(", "));
+    }
+    said.push_str(" A project that used it keeps its layout and the numbers it was last saved with.");
+    if p.is_default {
+        said.push_str(" It was their default: they have none now.");
+    }
+    Ok(said)
+}
+
+/// What a create sent again answers: the profile as it is now, or that it has been deleted since.
+async fn already_created(pool: &SqlitePool, owner: &str, id: &str, saved: &Value) -> AppResult<String> {
+    let name = saved["name"].as_str().unwrap_or("");
+    if !print::gear::read(pool, owner).await?.profiles.iter().any(|p| p.id == id) {
+        return Ok(format!("Print profile \"{name}\" was already created for this op_id and has been deleted since. Nothing was made: give another op_id to make it again."));
+    }
+    Ok(format!("Already created print profile \"{name}\" for this op_id.\n{}", profile_words(saved, false).trim_start_matches("- ")))
+}
+
 /// `save_print_profile`: create a new print profile (optionally cloning an existing one's settings)
 /// or update an existing one's metadata, back alignment, cutter mat/offset, flip/orientation or colour.
 pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> {
@@ -1860,17 +1909,8 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         if args.as_object().into_iter().flatten().any(|(k, v)| !["profile", "delete"].contains(&k.as_str()) && !v.is_null()) {
             return Err(AppError::bad("delete goes with profile alone."));
         }
-        let id = profile_id(pool, &user.id, Some(wanted)).await?;
         st.limits.print_saves.check_user(user)?;
-        let gone = print::profiles::list(pool, &user.id).await?.into_iter().find(|p| p["id"] == id.as_str()).ok_or(AppError::NotFound("print profile"))?;
-        if !print::profiles::delete(pool, &user.id, &id).await? {
-            return Err(AppError::NotFound("print profile"));
-        }
-        return Ok(format!(
-            "Deleted print profile \"{}\" (id {id}). Its printer, paper and cutter keep their numbers and sheets, and a project that used it keeps its layout and the numbers it was last saved with.{}",
-            gone["name"].as_str().unwrap_or(""),
-            if gone["default"] == true { " It was their default: they have none now." } else { "" }
-        ));
+        return Ok(print::gear::write(pool, &user.id, |a| delete_profile(a, wanted)).await?.0);
     }
     let op = arg::opt_text(args, "op_id", 64)?;
     if let Some(op) = op {
@@ -1966,11 +2006,7 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
     if let Some(op) = op
         && let Some(saved) = print::profiles::check_op_receipt(pool, &user.id, &id, op, &request_hash).await?
     {
-        return Ok(format!(
-            "Already created print profile \"{}\" for this op_id.\n{}",
-            saved["name"].as_str().unwrap_or(""),
-            profile_words(&saved, false).trim_start_matches("- ")
-        ));
+        return already_created(pool, &user.id, &id, &saved).await;
     }
     let mut cutter = cutter_arg.clone();
     // Groups given here in part: what isn't said is as it is on the profile's gear, unless the copy brings it.
@@ -2027,11 +2063,7 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
     (profile.partial, profile.given) = (partial, given);
     let (saved, replayed) = print::profiles::put_with_op(pool, &user.id, &id, &profile, op, &request_hash).await?;
     if replayed {
-        return Ok(format!(
-            "Already created print profile \"{}\" for this op_id.\n{}",
-            saved["name"].as_str().unwrap_or(""),
-            profile_words(&saved, false).trim_start_matches("- ")
-        ));
+        return already_created(pool, &user.id, &id, &saved).await;
     }
     Ok(format!(
         "Created print profile \"{}\". A project keeps its own copy of the settings until the profile is applied to it in Yama's print page.\n{}",
@@ -3058,7 +3090,8 @@ mod tests {
         // Retrying create with copy_from + op_id still replays cleanly even after the clone source is renamed.
         let (err, renamed_base) = call(&app, &a_key, "save_print_profile", json!({"profile": "prof-base-01", "name": "SECRET Base Renamed"})).await;
         assert!(!err, "{renamed_base}");
-        let (err, replay_after_rename) = call(&app, &a_key, "save_print_profile", create_args).await;
+        let (err, replay_after_rename) = call(&app, &a_key, "save_print_profile", create_args.clone()).await;
+        let first_create = create_args;
         assert!(!err && replay_after_rename.contains("Already created print profile") && replay_after_rename.contains("cut offset right +0.20 mm"), "{replay_after_rename}");
 
         let (stored_settings,): (String,) = sqlx::query_as("SELECT settings FROM print_profiles WHERE id = ?").bind(&new_id).fetch_one(&pool).await.unwrap();
@@ -3142,6 +3175,7 @@ mod tests {
             (json!({"delete": true}), "which one"),
             (json!({"delete": true, "profile": new_id, "name": "Kept?"}), "alone"),
             (json!({"delete": true, "profile": "Fresh ES"}), "Several print profiles match"),
+            (json!({"delete": true, "profile": "Thin glossy"}), "by that id or whole name"),
         ] {
             let (err, msg) = call(&app, &a_key, "save_print_profile", bad_args.clone()).await;
             assert!(err && msg.contains(why), "{bad_args}: {msg}");
@@ -3152,9 +3186,29 @@ mod tests {
         let before = ids().await;
         let (err, gone) = call(&app, &a_key, "save_print_profile", json!({"delete": true, "profile": new_id})).await;
         assert!(!err && gone.contains("Deleted print profile \"ET-8550 · Thin glossy\"") && !gone.contains("default"), "{gone}");
-        assert_eq!(ids().await, before.into_iter().filter(|id| *id != new_id).collect::<Vec<_>>());
+        let left: Vec<String> = before.into_iter().filter(|id| *id != new_id).collect();
+        assert_eq!(ids().await, left);
         let (err, msg) = call(&app, &a_key, "save_print_profile", json!({"delete": true, "profile": new_id})).await;
         assert!(err, "{msg}");
+        // Its create sent again says so, and makes nothing.
+        let (err, replay) = call(&app, &a_key, "save_print_profile", first_create).await;
+        assert!(!err && replay.contains("has been deleted since"), "{replay}");
+        assert_eq!(ids().await, left);
+
+        // A name that is part of another's: sent again, it never takes the other. What was only the
+        // profile's goes with it, and the answer says so.
+        for name in ["Tray", "Tray two"] {
+            let (err, said) = call(&app, &a_key, "save_print_profile", json!({"name": name, "printer": "ET-8550", "back": {"backOffsetX": 0.3}})).await;
+            assert!(!err, "{said}");
+            let (err, said) = call(&app, &a_key, "record_print_calibration", json!({"profile": name, "sheet": sheet("2026-12-29", 0.0, 0.3, 0.0)})).await;
+            assert!(!err, "{said}");
+        }
+        let (err, gone) = call(&app, &a_key, "save_print_profile", json!({"delete": true, "profile": "tray"})).await;
+        assert!(!err && gone.contains("Deleted print profile \"Tray\"") && gone.contains("1 sheet logged only on it went with it. So did its own back alignment"), "{gone}");
+        let (err, msg) = call(&app, &a_key, "save_print_profile", json!({"delete": true, "profile": "tray"})).await;
+        assert!(err, "{msg}");
+        let (err, still) = call(&app, &a_key, "get_print_profiles", json!({"profile": "Tray two"})).await;
+        assert!(!err && still.contains("Calibration log: 1 sheet"), "{still}");
 
         // Another account cannot update or clone A's profile.
         let (err, msg) = call(&app, &b_key, "save_print_profile", json!({"profile": "prof-base-01", "name": "Stolen"})).await;
