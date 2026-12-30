@@ -1415,7 +1415,7 @@ pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         let changed = print::use_profile(pool, &user.id, &id, profile).await?;
         let name = print::gear::read(pool, &user.id).await?.profile_by_id(profile)?["name"].as_str().unwrap_or("").to_string();
         said.push(if changed {
-            format!("it now prints with profile \"{name}\", its page, layout and numbers as they are; a PDF or cut file downloaded before this is out of date")
+            format!("it now prints with profile \"{name}\", its page, layout and numbers as they are; they download its PDF and cut file again before printing")
         } else {
             format!("it already printed with profile \"{name}\" as it is")
         });
@@ -1938,7 +1938,7 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         };
         let done = match skip {
             Some(true) => "left out of the average",
-            Some(false) => "counted in the average",
+            Some(false) => "no longer left out by hand (the log says if it still doesn't count, as one fed another way or cut before a calibration in Studio doesn't)",
             None => "removed",
         };
         return Ok(format!("That sheet is {done}. The numbers in use haven't changed.\n{}", profile_words(&saved, true).trim_start_matches("- ")));
