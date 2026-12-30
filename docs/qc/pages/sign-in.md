@@ -9,7 +9,7 @@ files:
   - web/src/pages/Landing.tsx
   - web/src/pages/landing.css
   - web/src/oauth/
-looked: never
+looked: 2026-12-30 948ee57fb280 the consent page only, laptop and phone, local; the full list's wording on phone with made-up answers
 worked: never
 ---
 

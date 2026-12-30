@@ -102,6 +102,7 @@ pub fn app(state: AppState) -> Router {
         .merge(crate::mcp::router())
         .merge(crate::mcp::changes::router())
         .merge(crate::oauth::router())
+        .merge(crate::directory_proofs::router())
         // The Lab moved out of Decks to its own section (2026-10-28); old links keep working.
         .route("/decks/lab", get(old_lab))
         .route("/decks/lab/{*rest}", get(old_lab))

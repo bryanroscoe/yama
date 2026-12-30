@@ -69,15 +69,23 @@
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 8px;
+  gap: 0;
 }
 .oauth-access legend {
   padding: 0;
 }
 .oauth-choice {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   gap: 8px;
+  padding-block: 8px;
+  line-height: 1.5;
+}
+/* Centered on the label's first line, which may wrap. */
+.oauth-choice > input {
+  flex: none;
+  height: 1.5em;
+  margin-block: 0;
 }
 .oauth-caution {
   padding: 10px 12px;

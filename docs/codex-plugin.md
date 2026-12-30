@@ -7,8 +7,9 @@ owner checks, staged execution writes and research-note storage remain in Yama.
 The package contains Yama's approved two-peak artwork, instructions and connection metadata; no user
 data, tokens, card art, rules documents or application source.
 
-This is a private testing package, not a published directory listing. Yama's
-repository remains private. Public submission and publication are separate work.
+This is a private testing package, not a published directory listing. The one made for OpenAI's
+public directory is `plugins/yama-public/`, which has the short list of tools
+([assistant-listings.md](assistant-listings.md)).
 
 ## Build and save a private plugin
 

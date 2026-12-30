@@ -28,6 +28,7 @@ mod deck_stats;
 mod derived;
 mod deck_import;
 mod decks;
+mod directory_proofs;
 mod error;
 mod game_export;
 mod games;
