@@ -966,20 +966,21 @@ async fn the_page_heads_the_estimates_and_ranks_a_deck_at_forty_stock_games() {
     import(doc("forest", "forest-deck", "Forest <Deck>", 39, 90.0)).await;
     let app = crate::routes::app(st.clone());
     let at = |html: &str, what: &str| html.find(what).unwrap_or_else(|| panic!("{what} is missing"));
-    let (island, forest) = ("href=\"/precons/island-deck\"><", "href=\"/precons/forest-deck\"><");
+    // The table's own links: the featured deck and the charts link to decks too.
+    let (island, forest) = ("class=\"deck-link\" href=\"/precons/island-deck\"", "class=\"deck-link\" href=\"/precons/forest-deck\"");
 
     // 39 games: unranked under its heading, however high its rate, and not the featured deck.
     let (_, _, html) = request(&app, "/precons", &[]).await;
     assert!(html.contains("2 of 2 decks: 1 ranked, 1 estimated"));
     assert_eq!(html.matches("<tr class=\"table-break\">").count(), 1);
-    assert!(html.rfind(island) < html.rfind("class=\"table-break\"") && html.rfind("class=\"table-break\"") < html.rfind(forest));
+    assert!(at(&html, island) < at(&html, "class=\"table-break\"") && at(&html, "class=\"table-break\"") < at(&html, forest));
     assert!(html.contains("The estimates come from the few there are."), "no simulation is chosen here");
     let hero = &html[at(&html, "Experimental rank #1")..at(&html, "The rankings")];
     assert!(hero.contains("Island Deck") && !hero.contains("Forest"));
 
     // Mixed in: first by its estimate, with the box checked, no heading and still no rank.
     let (_, _, html) = request(&app, "/precons?est=1", &[]).await;
-    assert!(html.rfind(forest) < html.rfind(island));
+    assert!(at(&html, forest) < at(&html, island));
     assert!(!html.contains("class=\"table-break\"") && html.contains("Estimated, not ranked"));
     let (_, input) = html.split_once("name=\"est\"").expect("the check box");
     assert!(input[..input.find('>').unwrap()].contains("checked"));
