@@ -12,8 +12,8 @@ files:
   - web/src/print/FeedGuide.tsx
   - web/src/print/Fold.tsx
   - web/src/print/print.css
-looked: 2026-12-29 83c5c9ebae78 local copy, laptop and phone; the list's names, one with nothing set, and each profile opened; the rest of the Works list not repeated
-worked: 2026-12-29 a61a92b28b86 every step on a real server with made-up data, laptop and phone; an A4 paper added from a Letter profile, and the size note shown and not shown; no A4 sheet opened in Studio or cut
+looked: 2026-12-29 83c5c9ebae78 local copy with made-up data, laptop and phone; a change on another device tried with the paper only, and no sheet printed, opened in Studio or cut
+worked: 2026-12-29 83c5c9ebae78 local copy with made-up data, laptop and phone; a change on another device tried with the paper only, and no sheet printed, opened in Studio or cut
 ---
 
 Line the backs up with the fronts, and the cuts with the print, for one print profile, with no project open.

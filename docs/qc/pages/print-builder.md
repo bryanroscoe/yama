@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/print/
   - packages/core/src/print/
-looked: 2026-12-29 fadf23287ab4 local copy, laptop and phone; the Profiles tab and what Delete asks for each profile, cancelled each time; nothing else repeated
+looked: 2026-12-29 fadf23287ab4 local copy, laptop and phone; the Profiles tab only: use, make, edit and delete a profile, and a reload; cards, PDF and the other tabs not repeated
 worked: 2026-12-29 e2e0271265dd every step on a real server with made-up data, laptop and phone, uploads only (MPC Autofill's and Scryfall's pictures not reached); 1100 and 900 px looked at
 ---
 
