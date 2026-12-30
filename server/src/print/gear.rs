@@ -1745,7 +1745,8 @@ async fn remove_studio_route(State(st): State<AppState>, CurrentUser(user): Curr
 }
 
 /// Sets numbers on a printer, paper or cutter, or takes them away (`value` null); with `everyone`,
-/// every profile with that gear uses them, which answers the question of whose is right.
+/// every profile with that gear uses them, which answers the question of whose is right. With
+/// `if_unset`, numbers there already stay: copied ones never replace what was measured meanwhile.
 async fn numbers_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Json(body): Json<Value>) -> AppResult<Json<Value>> {
     st.limits.print_saves.check_user(&user)?;
     let group = body["what"].as_str().and_then(Group::from_name).ok_or_else(|| bad("what: backs, colour, cut_offset or cut_settings"))?;
@@ -1756,7 +1757,8 @@ async fn numbers_route(State(st): State<AppState>, CurrentUser(user): CurrentUse
         Some(v) => Some(some_given(group, v)?),
     };
     let everyone = body["everyone"] == true;
-    Ok(Json(write(&st.pool, &user.id, |a| a.set_gear_number(group, &t, value.as_ref(), everyone)).await?.1.to_json()))
+    let if_unset = body["if_unset"] == true;
+    Ok(Json(write(&st.pool, &user.id, |a| if if_unset && a.number(&t).is_some() { Ok(None) } else { a.set_gear_number(group, &t, value.as_ref(), everyone) }).await?.1.to_json()))
 }
 
 async fn put_preset_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Json(body): Json<Value>) -> AppResult<Json<Value>> {

@@ -223,7 +223,7 @@ describe("calibrating without a project", () => {
       await press("Add paper");
       const id = gear.papers.at(-1)!.id;
       expect(writes.map((w) => w.path.split("/")[3])).toEqual(["gear", "numbers", "profiles"]);
-      expect(writes[1]!.json).toEqual({ what: "backs", printer_id: "printer1", paper_id: id, cutter_id: "", key: KEY, value: KOALA });
+      expect(writes[1]!.json).toEqual({ what: "backs", printer_id: "printer1", paper_id: id, cutter_id: "", key: KEY, value: KOALA, if_unset: true });
       expect(made().notes).toBe("Backs copied from Matte 250g, not measured on this paper.");
       expect(number("Backs down").value).toBe("0.5");
       expect(numbers().textContent).not.toContain("Not calibrated for this paper yet");
@@ -263,6 +263,24 @@ describe("calibrating without a project", () => {
       await press("Add paper");
       expect(writes.map((w) => w.path.split("/")[3])).toEqual(["profiles"]);
       expect(made().notes).toBe("");
+    });
+
+    it("keeps one measured in the moment before the copy arrives, and doesn't say it was copied", async () => {
+      has("paperm01", { [KEY]: KOALA });
+      gear.papers.push({ ...gear.papers[0]!, id: "paperc01", name: "Crown", page: "a4" });
+      await show();
+      await press("Add a paper");
+      await pickIn("Paper or card stock", "paperc01");
+      await pickIn("Back alignment", "paperm01");
+      const answer = mock.api.getMockImplementation()!;
+      mock.api.mockImplementation(async (path: string, init?: { method?: string }) => {
+        if (path === "/api/print/numbers") has("paperc01", { [KEY]: { backRotate: 0, backOffsetX: 0, backOffsetY: -0.6 } });
+        return answer(path, init);
+      });
+      await press("Add paper");
+      expect(writes.map((w) => w.path.split("/")[3])).toEqual(["numbers", "profiles"]);
+      expect(made().notes).toBe("");
+      expect(number("Backs down").value).toBe("-0.6");
     });
   });
 

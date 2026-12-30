@@ -247,8 +247,10 @@ function Papers({ profile, profiles, open }: { profile: Profile; profiles: Profi
       const to = planBacks(all, base.printer_id ?? "", latest.layout.settings, id, adding.copy);
       const asked = adding.copy && adding.copy === backs?.copy?.id;
       if (asked && !to.there && !to.copy) throw new Error("The paper to copy the backs from was just changed somewhere else. Choose again, then press Add paper.");
-      if (asked && to.copy && !to.there) all = await putNumbers({ what: "backs", printer_id: base.printer_id ?? "", paper_id: id, cutter_id: "", key: to.key, value: to.copy.value });
-      const copied = asked && to.copy && (!to.there || sameNumbers("backs", to.there, to.copy.value));
+      if (asked && to.copy && !to.there) all = await putNumbers({ what: "backs", printer_id: base.printer_id ?? "", paper_id: id, cutter_id: "", key: to.key, value: to.copy.value, if_unset: true });
+      // The server says whose they are: ones measured on this paper meanwhile stay.
+      const { there } = planBacks(all, base.printer_id ?? "", latest.layout.settings, id, "");
+      const copied = asked && to.copy && there && sameNumbers("backs", there, to.copy.value);
       const notes = copied ? `Backs copied from ${to.copy!.name}, not measured on this paper.` : "";
       qc.setQueryData(gearKey, all);
       const name = [base.printer.trim(), latest.name].filter(Boolean).join(", ");
