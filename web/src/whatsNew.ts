@@ -26,6 +26,17 @@ export const NEWS: NewsEntry[] = [
     link: { to: "/decks/browse", label: "Browse decks" },
   },
   {
+    id: "2026-12-30-copy-backs",
+    date: "2026-12-30",
+    title: "Copy another paper's back alignment",
+    items: [
+      "On Calibrate, Add a paper can start with another paper's back alignment. Pick one that's similar, then print a calibration sheet to check it.",
+      "If the paper already has its own, the form says what it is.",
+      "The print steps name the paper size to choose. A saved Mac preset can leave it on another one, and then the cutting marks print in the wrong place.",
+    ],
+    link: { to: "/print/calibrate", label: "Open Calibrate" },
+  },
+  {
     id: "2026-12-30-chat-apps",
     date: "2026-12-30",
     title: "Use Yama from Gemini, and a shorter list for chat apps",

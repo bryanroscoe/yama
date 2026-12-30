@@ -894,7 +894,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Mark one of their proxy print projects in progress or done (when they say it's printed and cut), or rename it. On one of its prints, note a cut they tried (the machine's settings and whether it went through, even when it didn't) and their note or verdict.",
+      "description": "Mark one of their proxy print projects in progress or done (when they say it's printed and cut), rename it, or have it print with another print profile. On one of its prints, note a cut they tried (the machine's settings and whether it went through, even when it didn't) and their note or verdict.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -976,6 +976,11 @@
               "good",
               "reprint"
             ],
+            "type": "string"
+          },
+          "profile": {
+            "description": "Optional: print it with this print profile (id or name), as Use does in its Layout: the profile's page, layout and numbers replace its own. Its cards, pictures and order stay. They download the PDF and cut file again.",
+            "maxLength": 200,
             "type": "string"
           },
           "project": {
@@ -1271,7 +1276,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Create a new print profile (optionally cloning settings and printer from copy_from) or update an existing one's name, printer, paper, notes, default flag, back alignment, cutter mat/offset, flip, orientation or colour, or delete one. Saves directly.",
+      "description": "Create a new print profile (optionally cloning settings and printer from copy_from) or update an existing one's name, printer, paper, notes, default flag, back alignment, cutter mat/offset, flip, orientation or colour, or delete one. Can also leave a sheet out of its logs' averages. Saves directly.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1403,7 +1408,7 @@
             "type": "string"
           },
           "paper": {
-            "description": "Paper stock name. Its back alignment is that printer and paper's; another paper starts uncalibrated.",
+            "description": "Paper stock name. Its back alignment is that printer and paper's; another paper starts uncalibrated. A new profile is laid out for the paper's saved size.",
             "maxLength": 120,
             "type": "string"
           },
@@ -1416,6 +1421,39 @@
             "description": "Existing profile's id or name to update. Omit to create a new profile.",
             "maxLength": 200,
             "type": "string"
+          },
+          "sheet": {
+            "additionalProperties": false,
+            "description": "With profile alone: change one sheet in its logs (get_print_profiles gives their ids). The numbers in use stay as they are.",
+            "properties": {
+              "change": {
+                "description": "Leave it out of the average, count it again, or remove it (only when they ask).",
+                "enum": [
+                  "leave_out",
+                  "count",
+                  "remove"
+                ],
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 64,
+                "type": "string"
+              },
+              "log": {
+                "description": "Calibration log or cut log.",
+                "enum": [
+                  "backs",
+                  "cut"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "log",
+              "id",
+              "change"
+            ],
+            "type": "object"
           }
         },
         "type": "object"

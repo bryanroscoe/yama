@@ -75,8 +75,12 @@ beforeEach(() => {
     const log = path.endsWith("/cuts") ? "cut_log" : path.endsWith("/calibration") ? "calibration_log" : null;
     const patched = init.method === "PATCH" ? { ...old!, ...init.json, settings: { ...(old!.settings as object), ...(init.json!.settings as object) } } : null;
     const next = (patched ? patched : log ? { ...old!, [log]: [...((old![log] as unknown[]) ?? []), init.json!.record] } : { ...at, ...old, ...init.json, id }) as Row;
-    // A new paper has nothing measured on it (server gear.rs).
-    const saved = withNames(gear, old ? next : { ...next, numbers: { ...states, backs: "unset" }, gear_numbers: { cut_offset: offsets } }) as Row;
+    // A new paper has nothing measured on it, unless its backs were saved first (server gear.rs).
+    const backsOf = (p: Row) => gear.setups.find((x) => x.printer_id === p.printer_id && x.paper_id === p.paper_id)?.backs;
+    const there = backsOf(next);
+    const settings = { ...(next.settings as typeof SCM) };
+    const mine = there?.[`${settings.flip}/${settings.landscape ? "landscape" : "portrait"}`];
+    const saved = withNames(gear, old ? next : { ...next, settings: { ...settings, ...mine }, numbers: { ...states, backs: mine ? "gear" : "unset" }, gear_numbers: { cut_offset: offsets, ...(there && { backs: there }) } }) as Row;
     profiles = old ? profiles.map((p) => (p.id === id ? saved : p)) : [...profiles, saved];
     if (lost) throw new Error("No connection");
     return saved;
@@ -192,6 +196,92 @@ describe("calibrating without a project", () => {
     expect(writes[2]!.path).toBe(writes[1]!.path);
     // Only what was typed: another device may have measured the rest since.
     expect(writes[2]!.json).toEqual({ settings: { backOffsetY: -0.6 }, at: { backs: { printer_id: "printer1", paper_id: id, key: "hand-same/landscape" } } });
+  });
+
+  describe("the backs a new paper starts with", () => {
+    const KEY = "hand-same/landscape";
+    const KOALA = { backRotate: 0, backOffsetX: 0, backOffsetY: 0.5 };
+    const has = (paper_id: string, backs: Gear["setups"][number]["backs"]) => gear.setups.push({ printer_id: "printer1", paper_id, backs, colour: null, calibration_log: [], presets: [] });
+    const options = () => [...[...addPaper().querySelectorAll("label")].find((l) => l.textContent?.startsWith("Back alignment"))!.querySelectorAll("option")].map((o) => o.textContent);
+    const crown = async () => {
+      await show();
+      await press("Add a paper");
+      await type(host.querySelector<HTMLInputElement>("form[aria-label='Add a paper'] input")!, "Crown");
+    };
+    const made = () => writes.at(-1)!.json as { notes: string };
+
+    it("copies another paper's when asked, turned the same way, and notes it", async () => {
+      has("paperm01", { [KEY]: KOALA });
+      has("paperg01", { "hand/landscape": { backOffsetX: 0.4 } }); // another turn's: not offered
+      await crown();
+      expect(options()).toEqual(["Start unmeasured", "Copy Matte 250g: turn 0°, right 0, down 0.5 mm"]);
+      expect(addPaper().textContent).toContain("Its backs start unmeasured");
+      await pickIn("Back alignment", "paperm01");
+      expect(addPaper().textContent).not.toContain("start unmeasured, since");
+      // Said under the list too, where a phone cuts the option short.
+      expect(addPaper().textContent).toContain("Starts at turn 0°, right 0, down 0.5 mm, the same as Matte 250g.");
+      await press("Add paper");
+      const id = gear.papers.at(-1)!.id;
+      expect(writes.map((w) => w.path.split("/")[3])).toEqual(["gear", "numbers", "profiles"]);
+      expect(writes[1]!.json).toEqual({ what: "backs", printer_id: "printer1", paper_id: id, cutter_id: "", key: KEY, value: KOALA, if_unset: true });
+      expect(made().notes).toBe("Backs copied from Matte 250g, not measured on this paper.");
+      expect(number("Backs down").value).toBe("0.5");
+      expect(numbers().textContent).not.toContain("Not calibrated for this paper yet");
+      expect(numbers().textContent).toContain("No sheet logged yet for the backs");
+    });
+
+    it("copies nothing unless asked", async () => {
+      has("paperm01", { [KEY]: KOALA });
+      await crown();
+      await press("Add paper");
+      expect(writes.map((w) => w.path.split("/")[3])).toEqual(["gear", "profiles"]);
+      expect(made().notes).toBe("");
+    });
+
+    it("says what a paper already has, and never copies over it", async () => {
+      gear.papers.push({ ...gear.papers[0]!, id: "paperc01", name: "Crown", page: "a4" });
+      has("paperm01", { [KEY]: KOALA });
+      has("paperc01", { [KEY]: { backRotate: 0, backOffsetX: 0, backOffsetY: 0.3 } });
+      await show();
+      await press("Add a paper");
+      await pickIn("Paper or card stock", "paperc01");
+      expect(addPaper().textContent).toContain("Backs: turn 0°, right 0, down 0.3 mm, already saved for this paper on this printer.");
+      expect(addPaper().textContent).not.toContain("unmeasured");
+      await press("Add paper");
+      expect(writes.map((w) => w.path.split("/")[3])).toEqual(["profiles"]);
+      expect(number("Backs down").value).toBe("0.3");
+    });
+
+    it("keeps a number measured on another device while the form was open", async () => {
+      gear.papers.push({ ...gear.papers[0]!, id: "paperc01", name: "Crown", page: "a4" });
+      has("paperm01", { [KEY]: KOALA });
+      await show();
+      await press("Add a paper");
+      await pickIn("Paper or card stock", "paperc01");
+      await pickIn("Back alignment", "paperm01");
+      gear = { ...gear, setups: [...gear.setups, { printer_id: "printer1", paper_id: "paperc01", backs: { [KEY]: { backOffsetY: -0.6 } }, colour: null, calibration_log: [], presets: [] }] };
+      await press("Add paper");
+      expect(writes.map((w) => w.path.split("/")[3])).toEqual(["profiles"]);
+      expect(made().notes).toBe("");
+    });
+
+    it("keeps one measured in the moment before the copy arrives, and doesn't say it was copied", async () => {
+      has("paperm01", { [KEY]: KOALA });
+      gear.papers.push({ ...gear.papers[0]!, id: "paperc01", name: "Crown", page: "a4" });
+      await show();
+      await press("Add a paper");
+      await pickIn("Paper or card stock", "paperc01");
+      await pickIn("Back alignment", "paperm01");
+      const answer = mock.api.getMockImplementation()!;
+      mock.api.mockImplementation(async (path: string, init?: { method?: string }) => {
+        if (path === "/api/print/numbers") has("paperc01", { [KEY]: { backRotate: 0, backOffsetX: 0, backOffsetY: -0.6 } });
+        return answer(path, init);
+      });
+      await press("Add paper");
+      expect(writes.map((w) => w.path.split("/")[3])).toEqual(["numbers", "profiles"]);
+      expect(made().notes).toBe("");
+      expect(number("Backs down").value).toBe("-0.6");
+    });
   });
 
   describe("a paper's own size", () => {
@@ -858,6 +948,6 @@ describe("calibrating without a project", () => {
     profiles = [{ ...matte, preset: { id: "preset01", chosen: true, name: "ICC - Matte (Letter)", computer: "Studio", thick: true, notes: "Rear slot" } }, glossy];
     await show();
     const said = step("Print the calibration sheet").querySelector("section[aria-label='In your print dialog']")!;
-    for (const words of ["ICC - Matte (Letter)", "Studio", "Thick paperOn", "Rear slot"]) expect(said.textContent).toContain(words);
+    for (const words of ["ICC - Matte (Letter)", "Studio", "Thick paperOn", "Rear slot", "Choose paper size Letter"]) expect(said.textContent).toContain(words);
   });
 });

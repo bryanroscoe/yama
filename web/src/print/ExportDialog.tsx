@@ -38,6 +38,7 @@ import {
   setCardReprints,
   sheetSizes,
   sheetTrims,
+  sizeWords,
   slotsInAlphaBands,
   slotsUnderMarks,
   stepCardReprint,
@@ -698,7 +699,7 @@ export function ExportDialog({
           ].filter(Boolean)
         : [];
       const verb = opened === "preview-app" ? "opened in Preview" : opened === "tab" ? "opened in a new tab" : "is ready";
-      setDone(`${name} ${verb} (${(blob.size / 1048576).toFixed(1)} MB)${did.length ? `: ${did.join(", ")}` : ""}. Print it at actual size (100%), not "Fit".`);
+      setDone(`${name} ${verb} (${(blob.size / 1048576).toFixed(1)} MB)${did.length ? `: ${did.join(", ")}` : ""}. Print it on paper size ${sizeWords(s)}, at actual size (100%), not "Fit".`);
       if (cut && mine) noteCutFile(qc, projectId, up(s), cut);
       if (log && mine) {
         const placed = (pages ?? []).flatMap((i) => all[i] ?? []);
@@ -1191,6 +1192,9 @@ export function ExportDialog({
       {preset && (
         <section className="pp-preset" aria-label="In your print dialog">
           <h3>In your print dialog</h3>
+          <p className="small">
+            Choose <b>paper size {sizeWords(s)}</b> as well: a saved preset can leave it on another size.
+          </p>
           <PresetFacts preset={preset} />
         </section>
       )}
@@ -1250,6 +1254,9 @@ export function ExportDialog({
 
       <Details label="Printing tips">
         <ul className="small pp-tips">
+          <li>
+            Choose <b>paper size {sizeWords(s)}</b> in the print dialog. A saved macOS preset can leave it on another size, which moves or cuts off the cutting marks.
+          </li>
           <li>
             Print at <b>actual size (100%)</b>. "Fit to page" shrinks the cards a few percent and a borderless paper size enlarges them; either way cuts drift. On macOS, always
             re-check Scale 100% after choosing a saved ICC preset (macOS presets often re-enable Scale to Fit). On a sheet of fronts with every slot filled, the printed cards

@@ -663,12 +663,15 @@ included. Marking changes no setting.
   own: saving settings into the profile keeps it, and no project or shared project holds a copy.
 - **Calibrate** (28 Dec 2026, `/print/calibrate`, under Print beside Projects). The calibration sheet
   without a project: choose a print profile, make its sheet and cut file with the feeding steps, read
-  the backs against a light and then the cut, and see both logs. Use these numbers saves the backs,
+  the backs against a light and then the cut, and see both logs. The steps here and in a
+  project's Print name the paper size to choose, since a saved Mac preset can leave it on another. Use these numbers saves the backs,
   Cut offset or both straight to the profile, and they can be typed in by hand there too, with the
   cutting mat. The same readers stay in a project's Layout. Each paper has its own: `Add a paper`
   makes a profile for one of your papers that has none with this printer, or a new one with its size
   (the open profile's to start), with the cutter's offset and backs that say "Not calibrated for this
-  paper yet". Since 29 Dec 2026 it is laid out for the paper's own size (`paperSize.ts`): the form
+  paper yet". Since 30 Dec 2026 the form can copy the back alignment of another paper on that printer,
+  turned the same way, and the profile's notes say where it came from; a paper with its own already
+  keeps it, and the form shows it. Since 29 Dec 2026 it is laid out for the paper's own size (`paperSize.ts`): the form
   says the layout before you add it. The same size keeps the open profile's layout. On another, a
   Silhouette Card Maker layout becomes its standard one for that paper (A4: 8 Magic cards, 4 × 2
   landscape), keeping the card, mat, turn, bleed and quality, with borderless off, and 3 marks where
@@ -686,7 +689,7 @@ included. Marking changes no setting.
   the measured numbers are theirs: Cut offset is the cutter's, for each mat; back alignment and colour
   are the printer and paper's, the alignment for each way of turning the sheet; the cutting machine's
   settings are the paper and cutter's. Correct one and every profile with it has it. A new paper
-  starts with the cutter's offset and no back alignment, never another paper's. Where profiles made
+  starts with the cutter's offset and no back alignment: another paper's only if you choose to copy it. Where profiles made
   before this had different numbers for one cutter or paper, each keeps its own until you say which
   is right. A sheet logged on two profiles counts once, one printed from the wrong paper's profile
   counts for its own paper, and cut tests from before you calibrated the cutter in Silhouette Studio
@@ -829,7 +832,10 @@ list, mark one in progress or done, and note a cut tried on a print or how it ca
 profiles with their back alignment and calibration log, create/clone, update or delete a print
 profile (including per-paper back alignment and cutter mat), and add a sheet to a profile's log, setting
 the back alignment to the log's average when asked (`get_print_profiles`, `save_print_profile`,
-`record_print_calibration`). Since 27 Dec 2026 it reads a profile's cut log too, and adds a cut
+`record_print_calibration`). A new profile for a paper with a saved size is laid out for that size
+(30 Dec 2026), or refused with the reason when its layout doesn't carry over. `update_print_project` can switch a
+project to another profile (`profile`), as Use does in its Layout, and `save_print_profile` can leave a logged
+sheet out of its average, count it again or remove it (`sheet`). Since 27 Dec 2026 it reads a profile's cut log too, and adds a cut
 test sheet to it, setting Cut offset to the average of the sheets cut on the profile's mat when
 asked (`record_cut_check`). Since 28 Dec 2026 it reads and keeps printers, papers and cutters with
 their numbers, notes and print dialog settings, says which number is right where profiles differ,

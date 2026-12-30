@@ -28,6 +28,7 @@ pub mod gear;
 #[cfg(test)]
 mod gear_tests;
 pub mod log;
+pub mod paper_size;
 pub mod profiles;
 #[cfg(test)]
 mod tests;
@@ -437,6 +438,10 @@ pub struct Sheet {
 /// The page's margin each side, in mm (layout.ts `MARGIN`).
 const SHEET_MARGIN: f64 = 3.0;
 
+/// Yama's pages and cards by name, in mm (types.ts `PAGE_SIZES` and `CARD_SIZES`).
+const PAGES: &[(&str, f64, f64)] = &[("letter", 215.9, 279.4), ("legal", 215.9, 355.6), ("tabloid", 279.4, 431.8), ("superb", 330.2, 482.6), ("a4", 210.0, 297.0), ("a3", 297.0, 420.0), ("archb", 304.8, 457.2)];
+const CARDS: &[(&str, f64, f64)] = &[("standard", 63.0, 88.0), ("poker", 63.5, 88.9), ("japanese", 59.0, 86.0)];
+
 pub fn sheet(settings: &Value) -> Sheet {
     let s = settings.as_object().cloned().unwrap_or_default();
     let num = |k: &str, lo: f64, hi: f64, d: f64| s.get(k).and_then(Value::as_f64).filter(|v| v.is_finite()).map_or(d, |v| v.clamp(lo, hi));
@@ -444,8 +449,6 @@ pub fn sheet(settings: &Value) -> Sheet {
         let name = s.get(k).and_then(Value::as_str).unwrap_or(d);
         if name == "custom" { None } else { Some(table.iter().find(|(n, ..)| *n == name).or_else(|| table.iter().find(|(n, ..)| *n == d)).map(|(_, w, h)| (*w, *h)).unwrap_or((0.0, 0.0))) }
     };
-    const PAGES: &[(&str, f64, f64)] = &[("letter", 215.9, 279.4), ("legal", 215.9, 355.6), ("tabloid", 279.4, 431.8), ("superb", 330.2, 482.6), ("a4", 210.0, 297.0), ("a3", 297.0, 420.0), ("archb", 304.8, 457.2)];
-    const CARDS: &[(&str, f64, f64)] = &[("standard", 63.0, 88.0), ("poker", 63.5, 88.9), ("japanese", 59.0, 86.0)];
     let (pw, ph) = preset(PAGES, "page", "letter").unwrap_or_else(|| (num("pageW", 50.0, 1500.0, 215.9), num("pageH", 50.0, 1500.0, 279.4)));
     let (cw, ch) = preset(CARDS, "card", "standard").unwrap_or_else(|| (num("cardW", 20.0, 300.0, 63.0), num("cardH", 20.0, 300.0, 88.0)));
     let (short, long) = (pw.min(ph), pw.max(ph));
@@ -682,6 +685,38 @@ pub async fn use_current_numbers(pool: &SqlitePool, owner: &str, id: &str) -> Ap
     }
     account.bring_up_to_date(settings);
     save(pool, owner, id, p["name"].as_str().unwrap_or("Proxies"), &doc, p["copies"].as_i64().unwrap_or(0), Base::Version(p["version"].as_i64().unwrap_or(0)), None).await?;
+    Ok(true)
+}
+
+/// Prints a project with this profile, as Use does in its Layout (LayoutPanel.tsx `onProfile`): the
+/// profile's settings and its numbers as they are now, keeping the order the cards print in, the
+/// slots left empty and whether calibration sheets print corrected. False when it did already.
+pub async fn use_profile(pool: &SqlitePool, owner: &str, id: &str, profile: &str) -> AppResult<bool> {
+    let p = read(pool, owner, id).await?;
+    let mut doc = p["doc"].clone();
+    let account = gear::read(pool, owner).await?;
+    let from = account.profiles.iter().find(|x| x.id == profile).ok_or(AppError::NotFound("print profile"))?;
+    if from.id.len() > 32 {
+        return Err(bad("A project can't name that profile: they choose it in its Layout, Profiles."));
+    }
+    let mut next = account.settings(from);
+    for k in ["sort", "skip", "calibrationCorrected"] {
+        match doc["settings"].get(k) {
+            Some(v) => next.insert(k.into(), v.clone()),
+            None => next.remove(k),
+        };
+    }
+    next.insert("profileId".into(), json!(from.id));
+    for (_, k) in gear::LIVE_KEYS {
+        next.insert(k.into(), json!(true));
+    }
+    account.bring_up_to_date(&mut next);
+    doc["settings"] = Value::Object(next);
+    let (doc, copies) = clean_doc(&doc)?;
+    if doc["settings"] == p["doc"]["settings"] {
+        return Ok(false);
+    }
+    save(pool, owner, id, p["name"].as_str().unwrap_or("Proxies"), &doc, copies, Base::Version(p["version"].as_i64().unwrap_or(0)), None).await?;
     Ok(true)
 }
 
