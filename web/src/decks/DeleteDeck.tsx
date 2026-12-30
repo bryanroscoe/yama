@@ -8,6 +8,7 @@ import { useNavigate } from "react-router";
 import { api, type DeckView } from "../api";
 import { Button, Dialog, ErrorText } from "../components/ui";
 import { configurationLabel } from "./buildCatalog";
+import { forgetPublicPages } from "../shared/data";
 
 export interface DeleteWording {
   /** "Delete deck" or "Delete list": the button and the sheet's heading. */
@@ -53,6 +54,7 @@ export function DeleteDeck({ deck, onClose }: { deck: DeckView; onClose: () => v
       if (deck.parent_id)
         qc.setQueryData<DeckView>(["deck", deck.parent_id], (prev) => prev && { ...prev, configurations: prev.configurations.filter((c) => c.id !== deck.id) });
       void qc.invalidateQueries({ queryKey: ["decks"] });
+      forgetPublicPages(qc);
       void qc.invalidateQueries({ queryKey: ["deck"], predicate: (q) => q.queryKey[1] !== deck.id });
       onClose();
       // The deleted deck's page leaves the history and the cache, so Back goes to where the

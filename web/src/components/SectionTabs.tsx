@@ -55,7 +55,7 @@ export function SectionTabs({ tabs, label = "Sections" }: { tabs: SectionTab[]; 
  * Page tabs: the same strip for a page whose sections are real subpages (a deck: Cards, Stats,
  * History). Each tab is a link, so the back button and a shared link land on the same tab.
  */
-export function PageTabs({ tabs, current, hrefFor, label = "Sections" }: { tabs: SectionTab[]; current: string; hrefFor: (id: string) => string; label?: string }) {
+export function PageTabs({ tabs, current, hrefFor, label = "Sections", state }: { tabs: SectionTab[]; current: string; hrefFor: (id: string) => string; label?: string; /** Kept in the tabs' links: where the page's way back goes, say. */ state?: unknown }) {
   // A new tab opens at its start: when the strip is stuck to the top (the page scrolled past it),
   // scroll back to where it sits, so the tab's content starts just under it.
   const mark = useRef<HTMLSpanElement>(null);
@@ -73,7 +73,7 @@ export function PageTabs({ tabs, current, hrefFor, label = "Sections" }: { tabs:
     <span ref={mark} aria-hidden="true" />
     <nav className="section-tabs" aria-label={label}>
       {tabs.map((t) => (
-        <Link key={t.id} to={hrefFor(t.id)} aria-current={current === t.id ? "page" : undefined}>
+        <Link key={t.id} to={hrefFor(t.id)} state={state} aria-current={current === t.id ? "page" : undefined}>
           {t.label}
           {t.note != null && t.note !== "" && <span>{t.note}</span>}
         </Link>

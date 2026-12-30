@@ -105,8 +105,9 @@ box or a plan's list always starts Private. A first public deck asks for a handl
 in the deck's Share sheet). Without one the deck is public by link; it joins the profile once a
 handle is chosen.
 
-Since 30 Dec 2026 that includes accounts from before November 12, 2026, unless the account chose
-otherwise. One that already had public decks then is asked once, on its Decks page: "Yama decks are now
+Since 30 Dec 2026 that includes accounts from before November 12, 2026, unless the account had
+answered the question below or chosen Link only. One that already had public decks, or chose Link
+only, is asked once, on its Decks page: "Yama decks are now
 public by default. Make yours public?" It chooses what new decks start as (Public, Link only or
 Private) and whether its existing decks change; none changes unless it says so, and until it
 answers its public decks stay on its profile only.

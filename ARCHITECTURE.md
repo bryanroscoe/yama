@@ -5445,7 +5445,9 @@ deck: the handle, how many decks, and the newest few. It shows nothing the profi
 also sorts, and finds decks by @handle. Home shows the newest public decks.
 
 **Everyone's default is public.** Migration 0135 covers the accounts from before 12 November that
-never answered the question and had no public deck: new decks start public, and the account counts
-as having taken it on. Three things don't change: an answer someone gave (Link only and Private
-included), every existing deck's own setting, and an older account that already had public decks,
+never answered the question, were still on Private and had no public deck: new decks start public,
+and the account counts as having taken it on. Private was what every account then started with, so
+one chosen on purpose there can't be told apart; the save step still shows the choice each time.
+Three things don't change: an answer someone gave or a Link only setting, every existing deck's own
+setting, and an older account that already had public decks,
 which is still asked, because its decks were shared when the privacy page said they weren't listed.

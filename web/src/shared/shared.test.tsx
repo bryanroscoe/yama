@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { PeoplePage } from "../browse/People";
-import { asDeckView, cameFrom, type People, type Profile, type ProfileDeck, type SharedDeck as SharedDeckData } from "./data";
+import { asDeckView, cameFrom, forgetPublicPages, type People, type Profile, type ProfileDeck, type SharedDeck as SharedDeckData } from "./data";
 import { SharedDeck } from "./SharedDeck";
 import { SharedProfile } from "./SharedProfile";
 
@@ -65,7 +65,7 @@ const profileDeck = (n: number): ProfileDeck => ({
 const profile = (decks: number): Profile => ({ handle: "ann", decks: Array.from({ length: decks }, (_, i) => profileDeck(i + 1)), collection: false, wants: false, plans: [], proxy_sheets: [] });
 
 describe("a shared deck", () => {
-  const page = () => draw("/d/abc123", "/d/:token", <SharedDeck />, [[["shared-deck", "abc123"], shared]]);
+  const page = () => draw("/d/abc123", "/d/:token", <SharedDeck />, [[["shared-deck-page", "abc123"], shared]]);
   it("is the deck page, with what a visitor can do", () => {
     const html = page();
     expect(html).toContain("Counters matter</h1>");
@@ -112,6 +112,21 @@ describe("the people list", () => {
     expect(html).toContain('href="/u/ann"');
     expect(html).toContain("31 public decks");
     expect(html).toContain('href="/d/t1"');
+  });
+});
+
+describe("what is kept between pages", () => {
+  it("never gives the importer's copy of a list to the deck page: they are different answers", () => {
+    const html = draw("/d/abc123", "/d/:token", <SharedDeck />, [[["shared-deck", "abc123"], { name: "Counters matter", text: "1 Sol Ring" }]]);
+    expect(html).not.toContain("Counters matter");
+  });
+  it("is forgotten when sharing changes, and nothing else is", () => {
+    const client = new QueryClient();
+    const open = [["shared-deck-page", "a"], ["shared-deck", "a"], ["shared-profile", "ann"], ["browse", ""], ["browse-people", ""]];
+    for (const key of [...open, ["decks"], ["deck", "1"], ["sharing", "me"]]) client.setQueryData(key, {});
+    forgetPublicPages(client);
+    expect(client.getQueryCache().getAll().map((q) => q.queryKey[0])).toEqual(["decks", "deck", "sharing"]);
+    client.clear();
   });
 });
 

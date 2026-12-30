@@ -1,7 +1,7 @@
 // What the public deck page and the profile show, as the server sends it
 // (server/src/sharing/pages.rs): a deck's list and what is worked out from it, never anything of
 // its owner's account. The pages draw it with the deck page's own components.
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { api, type Card, type CheapestPrinting, type CommanderRecord, type DeckAnalysis, type DeckCard, type DeckCheckResult, type DeckEntry, type DeckSummary, type DeckView, type LinePrice, type PrintingsValue, type PrintRef, type SinglesValue } from "../api";
 import { useMe } from "../auth";
 import { gone } from "../components/QueryError";
@@ -106,9 +106,23 @@ export interface People {
 /** A link that isn't shared (any more) won't be on a second asking. */
 const retry = (tries: number, error: unknown) => !gone(error) && tries < 2;
 
+/** What anyone may read is asked for again each time it is opened: its owner may have stopped
+ *  sharing it since. */
+const FRESH = 0;
+
+/** The public pages' answers, and the importer's own copy of a shared list (ImportPage.tsx). */
+const PUBLIC_QUERIES: ReadonlySet<unknown> = new Set(["shared-deck-page", "shared-deck", "shared-profile", "browse", "browse-people"]);
+
+/** After a change to what an account shares: nothing read before it is shown again. */
+export function forgetPublicPages(client: QueryClient) {
+  client.removeQueries({ predicate: (q) => PUBLIC_QUERIES.has(q.queryKey[0]) });
+}
+
 export function useSharedDeck(token: string) {
   return useQuery({
-    queryKey: ["shared-deck", token],
+    // Not the importer's ["shared-deck", token]: that is another answer, the list as text.
+    queryKey: ["shared-deck-page", token],
+    staleTime: FRESH,
     queryFn: ({ signal }) => api<SharedDeck>(`/api/public/decks/${encodeURIComponent(token)}/page`, { signal }),
     retry,
     // Another list of the same deck keeps this one on screen until it arrives.
@@ -119,6 +133,7 @@ export function useSharedDeck(token: string) {
 export function useProfile(handle: string) {
   return useQuery({
     queryKey: ["shared-profile", handle.toLowerCase()],
+    staleTime: FRESH,
     queryFn: ({ signal }) => api<Profile>(`/api/public/people/${encodeURIComponent(handle)}`, { signal }),
     retry,
   });

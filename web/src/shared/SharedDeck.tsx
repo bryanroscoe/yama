@@ -107,13 +107,13 @@ function DeckPage({ deck: d, query, token }: { deck: Deck; query: ReturnType<typ
               </span>
             </span>
           </div>
-          <div className="wide-only"><Tiles view={view} analysis={a} hrefFor={tabHref} /></div>
+          <div className="wide-only"><Tiles view={view} analysis={a} hrefFor={tabHref} state={state} /></div>
         </div>
       </ArtPanel>
 
       <div className="page deck-body" inert={query.isPlaceholderData} aria-busy={query.isPlaceholderData}>
         <RefreshFailed query={query} what="this deck" />
-        <div className="phone-only"><Tiles view={view} analysis={a} hrefFor={tabHref} /></div>
+        <div className="phone-only"><Tiles view={view} analysis={a} hrefFor={tabHref} state={state} /></div>
         <div className="deck-actionbar">
           <div className="deck-actions" role="toolbar" aria-label="Deck actions">
             {own && <ButtonLink variant="primary" to={`/decks/${own.id}`}>Open your deck</ButtonLink>}
@@ -141,7 +141,7 @@ function DeckPage({ deck: d, query, token }: { deck: Deck; query: ReturnType<typ
         {goldfish && <SampleHand deck={view} art={commander?.image_art_crop ?? null} artist={commander?.artist ?? null} onClose={() => setGoldfish(false)} />}
         {exporting && <DeckExport deck={view} shared onClose={() => setExporting(false)} />}
 
-        <PageTabs tabs={[{ id: "cards", label: "Cards", note: v.total }, { id: "stats", label: "Stats" }]} current={tab} hrefFor={tabHref} label="Deck sections" />
+        <PageTabs tabs={[{ id: "cards", label: "Cards", note: v.total }, { id: "stats", label: "Stats" }]} current={tab} hrefFor={tabHref} state={state} label="Deck sections" />
 
         {tab === "cards" && (
           <div className="cards-layout">
@@ -188,24 +188,24 @@ function DeckPage({ deck: d, query, token }: { deck: Deck; query: ReturnType<typ
 }
 
 /** The hero's tiles, as on the deck page; its Record tile is the owner's, so Power stands there. */
-function Tiles({ view, analysis: a, hrefFor }: { view: DeckView; analysis: DeckAnalysis | null; hrefFor: (tab: string) => string }) {
+function Tiles({ view, analysis: a, hrefFor, state }: { view: DeckView; analysis: DeckAnalysis | null; hrefFor: (tab: string) => string; state: unknown }) {
   const value = valueTile(view);
   const measures = a ? `measures ${a.power_bracket}` : null;
   return (
     <div className="deck-head-tiles">
-      <Link className="deck-head-tile" to={`${hrefFor("cards")}#why-bracket-head`}>
+      <Link className="deck-head-tile" state={state} to={`${hrefFor("cards")}#why-bracket-head`}>
         <span className="deck-head-tile-label">Bracket</span>
         <b className="num">{view.bracket ?? "None"}</b>
         <span className="deck-head-tile-note">
           {view.bracket != null ? [bracketName(view.bracket), measures].filter(Boolean).join(", ") : ["Not declared", measures].filter(Boolean).join(", ")}
         </span>
       </Link>
-      <Link className="deck-head-tile" to={`${hrefFor("stats")}#deck-value`}>
+      <Link className="deck-head-tile" state={state} to={`${hrefFor("stats")}#deck-value`}>
         <span className="deck-head-tile-label">Value</span>
         <b className="num">{value.big}</b>
         <span className="deck-head-tile-note">{value.note}</span>
       </Link>
-      <Link className="deck-head-tile" to={hrefFor("stats")}>
+      <Link className="deck-head-tile" state={state} to={hrefFor("stats")}>
         <span className="deck-head-tile-label">Power</span>
         <b className="num">{a ? a.power.toFixed(1) : "None"}</b>
         <span className="deck-head-tile-note">{a ? `Of 10, give or take ${a.margin.toFixed(1)}` : "Not worked out"}</span>

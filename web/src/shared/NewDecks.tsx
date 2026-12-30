@@ -13,7 +13,7 @@ const HOME = { to: "/", text: "Home" };
 /** `own`: the share tokens of the reader's own decks, which they don't need to discover. */
 export function NewDecks({ own }: { own?: ReadonlySet<string> }) {
   const heading = useId();
-  const list = useQuery({ queryKey: ["browse", ""], queryFn: ({ signal }) => api<Listing>("/api/public/browse", { signal }), staleTime: 5 * 60_000 });
+  const list = useQuery({ queryKey: ["browse", ""], queryFn: ({ signal }) => api<Listing>("/api/public/browse", { signal }) });
   const decks = list.data?.decks.filter((d) => !own?.has(d.token)).slice(0, SHOWN) ?? [];
   return (
     <section aria-labelledby={heading}>

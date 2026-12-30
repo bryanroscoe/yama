@@ -7,6 +7,7 @@ import { ActionBar, Button, ButtonLink, Dialog, ErrorText, Field, Segmented } fr
 import { configurationLabel } from "./buildCatalog";
 import { ChooseHandle } from "./ChooseHandle";
 import "./share.css";
+import { forgetPublicPages } from "../shared/data";
 
 export const VISIBILITY_CHOICES: { value: Visibility; label: string; hint: string }[] = [
   { value: "private", label: "Private", hint: "Only you." },
@@ -61,6 +62,7 @@ export function ShareDeck({ deck, onClose }: { deck: DeckView; onClose: () => vo
     void qc.invalidateQueries({ queryKey: ["deck"] });
     void qc.invalidateQueries({ queryKey: ["decks"] });
     void qc.invalidateQueries({ queryKey: ["sharing"] });
+    forgetPublicPages(qc);
   };
   const set = useMutation({
     mutationFn: ({ id, visibility }: { id: string; visibility: Visibility }) => api(`/api/decks/${encodeURIComponent(id)}`, { method: "PATCH", json: { visibility } }),

@@ -2513,6 +2513,16 @@ async fn older_accounts_that_never_answered_start_public_without_any_deck_changi
     let empty = account("empty@example.com", "private", None, None).await;
     let shares = account("shares@example.com", "private", None, Some("public")).await;
     let said_link = account("link@example.com", "link", Some("2026-12-29T00:00:00Z"), Some("private")).await;
+    // Link only chosen without ever answering the question: in Sharing settings, and by saving a
+    // deck that way.
+    let (set_link, set_auth) = user(&pool, "set-link@example.com").await;
+    let (saved_link, saved_auth) = user(&pool, "saved-link@example.com").await;
+    for id in [&set_link, &saved_link] {
+        sqlx::query("UPDATE users SET new_deck_visibility = 'private', public_listed_at = NULL WHERE id = ?").bind(id).execute(&pool).await.unwrap();
+    }
+    assert_eq!(send(&app, Method::PUT, "/api/me/sharing", Some(&set_auth), Some(json!({ "new_deck_visibility": "link" }))).await.0, StatusCode::OK);
+    let (s, made) = send(&app, Method::POST, "/api/decks", Some(&saved_auth), Some(json!({ "name": "By link", "op_id": "saved-by-link", "visibility": "link", "cards": [] }))).await;
+    assert!(s.is_success(), "{s} {made:?}");
     sqlx::raw_sql(include_str!("../../migrations/0135_public_default_everyone.sql")).execute(&pool).await.unwrap();
     let now = |id: String| {
         let pool = pool.clone();
@@ -2530,4 +2540,8 @@ async fn older_accounts_that_never_answered_start_public_without_any_deck_changi
     assert_eq!((default.as_str(), listed, its_deck.as_deref()), ("private", None, Some("public")), "it is still asked about the deck it shares");
     let (default, listed, _) = now(said_link).await;
     assert_eq!((default.as_str(), listed.as_deref()), ("link", Some("2026-12-29T00:00:00Z")), "an answer stays");
+    for id in [set_link, saved_link] {
+        let (default, listed, _) = now(id).await;
+        assert_eq!((default.as_str(), listed), ("link", None), "Link only was a choice, and it is still asked");
+    }
 }
