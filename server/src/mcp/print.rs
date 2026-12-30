@@ -3420,7 +3420,7 @@ mod tests {
         assert!(call(&app, &other, "update_print_project", json!({"project": "project-use1", "profile": "Crown"})).await.0);
 
         ok("record_print_calibration", json!({"profile": "Matte", "sheet": sheet("2026-12-29", 0.0, 0.2, -0.3)})).await;
-        let log = async || crate::print::profiles::list(&pool, &owner).await.unwrap().iter().find(|p| p["name"] == "Matte").unwrap()["calibration"].as_array().cloned().unwrap_or_default();
+        let log = async || crate::print::profiles::list(&pool, &owner).await.unwrap().iter().find(|p| p["name"] == "Matte").unwrap()["calibration_log"].as_array().cloned().unwrap_or_default();
         let id = log().await[0]["id"].clone();
         let change = |how: &str| json!({"profile": "Matte", "sheet": {"log": "backs", "id": id, "change": how}});
         ok("save_print_profile", change("leave_out")).await;
