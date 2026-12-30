@@ -122,9 +122,13 @@ fn every_tool_is_well_formed() {
         }
         assert!(schema.get("required").is_none_or(|r| r.as_array().is_some_and(|r| !r.is_empty())), "{name}: an empty required list");
         unbounded_text(schema, name, "");
-        assert!(t["annotations"]["readOnlyHint"].is_boolean() && t["annotations"]["openWorldHint"].is_boolean(), "{name} lacks annotations");
+        for hint in ["readOnlyHint", "destructiveHint", "openWorldHint"] {
+            assert!(t["annotations"][hint].is_boolean(), "{name} doesn't say its {hint}");
+        }
         if t["annotations"]["readOnlyHint"] == false {
-            assert!(t["annotations"]["destructiveHint"].is_boolean() && t["annotations"]["idempotentHint"].is_boolean(), "{name}: a write says whether it destroys and repeats");
+            assert!(t["annotations"]["idempotentHint"].is_boolean(), "{name}: a write says whether it repeats");
+        } else {
+            assert_eq!(t["annotations"]["destructiveHint"], false, "{name} only reads");
         }
     }
     // What each caller may not have.
@@ -763,6 +767,68 @@ async fn an_account_is_listed_the_tools_it_can_use() {
     let with_run = super::registry::Has::load(&pool, &account(false), &off).await.unwrap();
     assert_eq!((with_run.lab_runs, lab_tools(with_run)), (true, lab_reads.len() + lab_starts.len()), "their own run to read, whatever they may start");
     assert!(none(has(&app, &other, &stores).await) && none(has(&app, &other, &datasets).await), "another account's rows don't count");
+}
+
+/// The short list for chat apps and their directories (`/mcp/chat`).
+#[test]
+fn the_short_list_stands_on_its_own() {
+    use super::chat;
+    let full = tools::list(&who(true), &Via::Key);
+    let short = super::registry::list_chat(&who(false), &Via::OAuth);
+    assert_eq!(names(&short), chat::TOOLS, "every tool on the short list exists and is offered, in its order");
+    // A directory holds an app to the list it reviewed, and flags "dozens" of tools.
+    assert!(short.len() < 24, "{} tools", short.len());
+    let size = serde_json::to_string(&short).unwrap().len();
+    assert!(size <= 36_000, "the short list is {size} bytes of definitions");
+    // Nothing on it sends the assistant to a tool it doesn't have.
+    let missing: Vec<&str> = names(&full).into_iter().filter(|n| !chat::TOOLS.contains(n)).collect();
+    let words = |text: &str| text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).map(str::to_string).collect::<BTreeSet<_>>();
+    for t in &short {
+        let said = words(&t.to_string());
+        let gone: Vec<&&str> = missing.iter().filter(|n| said.contains(**n)).collect();
+        assert!(gone.is_empty(), "{} names {gone:?}, not on the short list", t["name"]);
+        assert!(full.contains(t), "{} differs from the full list's", t["name"]);
+    }
+    let said = words(chat::INSTRUCTIONS);
+    assert!(!missing.iter().any(|n| said.contains(*n)), "the short list's instructions name a tool it lacks");
+    assert!(chat::INSTRUCTIONS.chars().count() <= 1_500, "{} characters", chat::INSTRUCTIONS.chars().count());
+    // A read-only connection gets only the tools that read.
+    let read = super::registry::list_chat(&who(false), &Via::OAuthLimited(crate::oauth::Access::Read));
+    assert!(!read.is_empty() && read.len() < short.len() && read.iter().all(|t| t["annotations"]["readOnlyHint"] == true));
+}
+
+/// The short list over HTTP: what it says of itself, and that nothing off it can be called.
+#[tokio::test]
+async fn the_short_list_answers_only_for_its_tools() {
+    let (app, pool) = app().await;
+    let (_, session) = user(&pool, "chat@example.com").await;
+    let mcp = key(&app, &session).await;
+    let ask = |method: &'static str, params: Value| {
+        let (app, mcp) = (app.clone(), mcp.clone());
+        async move {
+            let (status, r) = send(&app, Method::POST, "/mcp/chat", Some(&mcp), Some(json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))).await;
+            assert_eq!(status, StatusCode::OK, "{method}: {r}");
+            r
+        }
+    };
+    let hello = ask("initialize", json!({"protocolVersion": "2025-06-18"})).await;
+    assert_eq!(hello["result"]["capabilities"], json!({"tools": {"listChanged": false}}));
+    assert_eq!(hello["result"]["instructions"], super::chat::INSTRUCTIONS);
+    // A new account gets the whole list: a directory's scan and a person's own look the same.
+    let listed = ask("tools/list", json!({})).await;
+    assert_eq!(names(listed["result"]["tools"].as_array().unwrap()), super::chat::TOOLS);
+    let overview = ask("tools/call", json!({"name": "get_overview", "arguments": {}})).await;
+    assert_eq!(overview["result"]["isError"], false, "{overview}");
+    // An older name of a listed tool works; a tool that isn't listed doesn't, by any name.
+    let older = ask("tools/call", json!({"name": "overview", "arguments": {}})).await;
+    assert_eq!(older["result"]["isError"], false, "{older}");
+    for off in ["get_plan", "save_research", "start_lab_run", "get_commander_recommendations", "approve_plan", "no_such_tool"] {
+        let r = ask("tools/call", json!({"name": off, "arguments": {}})).await;
+        assert_eq!(r["error"]["code"], -32602, "{off}: {r}");
+    }
+    for off in ["prompts/list", "resources/list", "resources/read"] {
+        assert_eq!(ask(off, json!({})).await["error"]["code"], -32601, "{off}");
+    }
 }
 
 #[test]

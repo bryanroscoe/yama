@@ -234,6 +234,133 @@ async fn openai_plugin_callback_supports_sign_in_refresh_and_revocation() {
     assert_eq!((status, error["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_redirect_uri")));
 }
 
+/// The six callbacks Gemini registers together (developers.google.com/connected-apps/mcp/oauth).
+fn google_callbacks() -> Vec<String> {
+    super::redirect::GOOGLE_HOSTS.iter().flat_map(|h| ["r", "a"].map(|p| format!("https://{h}/{p}/user_bound_custom-mcp-1f2e"))).collect()
+}
+
+#[tokio::test]
+async fn gemini_keeps_one_refresh_token() {
+    let (app, pool) = oauth_app().await;
+    let (_, session) = user(&pool, "gemini@example.com").await;
+    let callbacks = google_callbacks();
+    let (status, made) = register(&app, json!({"client_name": "Gemini", "redirect_uris": callbacks, "token_endpoint_auth_method": "client_secret_post"})).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let (client, secret) = (made["client_id"].as_str().unwrap(), made["client_secret"].as_str().unwrap());
+    // Google's guide names no `resource`: the sign-in is then for the full address, and its token
+    // works on the short list too.
+    let redirect = callbacks[0].as_str();
+    let mut params = authorize_params(client, redirect, VERIFIER);
+    params.retain(|(k, _)| *k != "resource");
+    let (status, r) = decide(&app, &session, &params, true).await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    let code = params_of(r["redirect"].as_str().unwrap())["code"].clone();
+    let (status, _, first) = form(
+        &app,
+        "/oauth/token",
+        &[("grant_type", "authorization_code"), ("code", &code), ("redirect_uri", redirect), ("code_verifier", VERIFIER), ("client_id", client), ("client_secret", secret)],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let token = first["refresh_token"].as_str().unwrap().to_string();
+    let pairs = [("grant_type", "refresh_token"), ("refresh_token", token.as_str()), ("client_id", client), ("client_secret", secret)];
+
+    // Used again and again, long after the ten seconds a rotating token has: the same one comes
+    // back, good for another 30 days, with a new access token each time.
+    for _ in 0..3 {
+        sqlx::query("UPDATE oauth_tokens SET expires_at = '2999-01-01T00:00:00Z', created_at = '2026-01-01T00:00:00Z' WHERE kind = 'refresh'").execute(&pool).await.unwrap();
+        let (status, _, again) = form(&app, "/oauth/token", &pairs, None).await;
+        assert_eq!(status, StatusCode::OK, "{again}");
+        assert_eq!(again["refresh_token"], token.as_str());
+        assert_ne!(again["access_token"], first["access_token"]);
+        assert_eq!(status_at(&app, "/mcp/chat", again["access_token"].as_str().unwrap()).await, StatusCode::OK);
+        let (used, until): (Option<String>, String) = sqlx::query_as("SELECT used_at, expires_at FROM oauth_tokens WHERE kind = 'refresh'").fetch_one(&pool).await.unwrap();
+        assert!(used.is_none(), "it stays listed as connected");
+        assert!(until < "2999".to_string() && until > crate::util::now(), "its 30 days start again: {until}");
+    }
+    // It still needs the client's secret, and ends when it expires or the person disconnects.
+    let (status, _, _) = form(&app, "/oauth/token", &pairs[..3], None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    sqlx::query("UPDATE oauth_tokens SET expires_at = '2026-01-01T00:00:00Z' WHERE kind = 'refresh'").execute(&pool).await.unwrap();
+    let (status, _, err) = form(&app, "/oauth/token", &pairs, None).await;
+    assert_eq!((status, err["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_grant")));
+    sqlx::query("UPDATE oauth_tokens SET expires_at = '2999-01-01T00:00:00Z' WHERE kind = 'refresh'").execute(&pool).await.unwrap();
+    let grant: String = sqlx::query_scalar("SELECT id FROM oauth_grants").fetch_one(&pool).await.unwrap();
+    let (status, _) = send(&app, Method::DELETE, &format!("/api/me/connected-apps/{grant}"), Some(&session), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _, err) = form(&app, "/oauth/token", &pairs, None).await;
+    assert_eq!((status, err["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_grant")));
+}
+
+/// `tools/list` at one of the two addresses with a bearer token: the status.
+async fn status_at(app: &Router, path: &str, token: &str) -> StatusCode {
+    send(app, Method::POST, path, Some(token), Some(rpc("tools/list", json!({})))).await.0
+}
+
+#[tokio::test]
+async fn a_sign_in_for_the_short_list_opens_only_the_short_list() {
+    let (app, pool) = oauth_app().await;
+    let (_, session) = user(&pool, "chat@example.com").await;
+    let chat = format!("{BASE}/mcp/chat");
+
+    // It is found the way the full address is: a 401 there names its own metadata.
+    let (status, headers, _) =
+        request(&app, Method::POST, "/mcp/chat", &[("content-type", "application/json".into())], Body::from(rpc("ping", json!({})).to_string())).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(headers[header::WWW_AUTHENTICATE], format!(r#"Bearer resource_metadata="{BASE}/.well-known/oauth-protected-resource/mcp/chat", scope="mcp""#));
+    let (status, prm) = send(&app, Method::GET, "/.well-known/oauth-protected-resource/mcp/chat", None, None).await;
+    assert_eq!((status, &prm["resource"]), (StatusCode::OK, &json!(chat)));
+    assert_eq!(prm["authorization_servers"], json!([BASE]));
+
+    let client = public_client(&app, CLAUDE_AI).await;
+    let mut params = authorize_params(&client, CLAUDE_AI, VERIFIER);
+    for (k, v) in &mut params {
+        if *k == "resource" {
+            *v = chat.clone();
+        }
+    }
+    let (status, r) = decide(&app, &session, &params, true).await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    let code = params_of(r["redirect"].as_str().unwrap())["code"].clone();
+    // The code is for the short list: asking for the full one with it is refused, and the code
+    // still works for what it was given for.
+    let (status, _, err) = exchange(&app, &client, &code, CLAUDE_AI, VERIFIER).await;
+    assert_eq!((status, err["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_target")));
+    let ask = |extra: Vec<(&'static str, String)>| {
+        let mut all = vec![("client_id", client.clone()), ("resource", chat.clone())];
+        all.extend(extra);
+        all
+    };
+    let pairs = ask(vec![("grant_type", "authorization_code".into()), ("code", code), ("redirect_uri", CLAUDE_AI.into()), ("code_verifier", VERIFIER.into())]);
+    let (status, _, t) = form(&app, "/oauth/token", &pairs.iter().map(|(k, v)| (*k, v.as_str())).collect::<Vec<_>>(), None).await;
+    assert_eq!(status, StatusCode::OK, "{t}");
+    let access = t["access_token"].as_str().unwrap();
+    assert_eq!(status_at(&app, "/mcp/chat", access).await, StatusCode::OK);
+    assert_eq!(status_at(&app, "/mcp", access).await, StatusCode::UNAUTHORIZED);
+
+    // Refreshing keeps it to the short list, whatever the request names.
+    let token = t["refresh_token"].as_str().unwrap();
+    let (status, _, err) = form(&app, "/oauth/token", &[("grant_type", "refresh_token"), ("refresh_token", token), ("client_id", &client), ("resource", &format!("{BASE}/mcp"))], None).await;
+    assert_eq!((status, err["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_target")));
+    let (status, again) = refresh(&app, &client, token).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(status_at(&app, "/mcp", again["access_token"].as_str().unwrap()).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(status_at(&app, "/mcp/chat", again["access_token"].as_str().unwrap()).await, StatusCode::OK);
+
+    // A sign-in for the full address works at both.
+    let (_, full, _) = connect(&app, &session).await;
+    assert_eq!(status_at(&app, "/mcp", &full).await, StatusCode::OK);
+    assert_eq!(status_at(&app, "/mcp/chat", &full).await, StatusCode::OK);
+
+    // An address that is neither is refused.
+    let mut wrong = authorize_params(&client, CLAUDE_AI, VERIFIER);
+    wrong.retain(|(k, _)| *k != "resource");
+    wrong.push(("resource", format!("{BASE}/mcp/other")));
+    let (_, r) = check(&app, &session, &wrong).await;
+    assert_eq!(r["ok"], false, "{r}");
+}
+
 #[tokio::test]
 async fn the_401_says_where_to_sign_in() {
     let (app, _) = oauth_app().await;

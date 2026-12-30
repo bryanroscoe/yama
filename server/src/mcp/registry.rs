@@ -214,10 +214,12 @@ pub fn offered_to(tool: &Tool, user: &User, via: &Via) -> bool {
     offered && (matches!(tool.kind, Kind::Read | Kind::Outside) || via.may_stage())
 }
 
+/// Every hint is said outright, also for a tool that only reads: OpenAI's directory asks for all
+/// three, and an unsaid `destructiveHint` means "destroys" in the protocol.
 fn annotations(kind: Kind) -> Value {
     match kind {
-        Kind::Read => json!({"readOnlyHint": true, "openWorldHint": false}),
-        Kind::Outside => json!({"readOnlyHint": true, "openWorldHint": true}),
+        Kind::Read => json!({"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false}),
+        Kind::Outside => json!({"readOnlyHint": true, "destructiveHint": false, "openWorldHint": true}),
         // Staging adds a pending row and nothing else: never destructive. A repeat stages a
         // second change unless the call carries an op_id.
         Kind::Stage => json!({"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false}),
@@ -366,6 +368,12 @@ pub fn list_for(user: &User, via: &Via, has: Has) -> Vec<Value> {
             tool
         })
         .collect()
+}
+
+/// `tools/list` on the short list (`chat::TOOLS`), in its own order and the same for every account.
+pub fn list_chat(user: &User, via: &Via) -> Vec<Value> {
+    let mut every = list(user, via);
+    super::chat::TOOLS.iter().filter_map(|name| every.iter().position(|t| t["name"] == *name).map(|at| every.swap_remove(at))).collect()
 }
 
 /// What an answer says when it carries text Yama didn't write and the caller didn't type.

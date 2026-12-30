@@ -1385,7 +1385,7 @@ pub(super) const TOOLS: &[Tool] = &[
                 "type": "object",
                 "properties": {
                     "search": {"type": "string", "description": "A player's or commander's name, or part of one."},
-                    "playgroup": {"type": "string", "description": "Only this playgroup's games, including ones they weren't in: its name or id (list_playgroups)."},
+                    "playgroup": {"type": "string", "description": "Only this playgroup's games, including ones they weren't in: its name or id."},
                     "filter": {"type": "string", "enum": ["all", "unfinished", "unnamed"], "description": "unfinished: not finished; unnamed: a seat still called Player 2 or similar (default all)."},
                     "order": {"type": "string", "enum": ["newest", "oldest"]},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Games to list (default 10)."},
