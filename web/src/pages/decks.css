@@ -557,6 +557,10 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   overflow: hidden;
+  /* Room for a descender, as on a deck's tile (.deck-tile-name): the clamp cuts at the box. The
+     margin gives it back, so nothing below moves. */
+  padding-bottom: 0.12em;
+  margin-bottom: -0.12em;
 }
 .deck-page .deck-hero .hero-title.is-long {
   font-size: var(--t-2xl);
@@ -565,6 +569,9 @@
 .deck-page .deck-hero .hero-title.is-longer {
   font-size: var(--t-xl);
   line-height: 1;
+  /* Its line is taller, so it needs less: more would show the top of a fourth line. */
+  padding-bottom: 0.07em;
+  margin-bottom: -0.07em;
 }
 /* A laptop has the width: only a very long name steps down, and by one size. */
 @media (min-width: 900px) {
@@ -575,6 +582,8 @@
   .deck-page .deck-hero .hero-title.is-longer {
     font-size: var(--t-2xl);
     line-height: 0.95;
+    padding-bottom: 0.1em;
+    margin-bottom: -0.1em;
   }
 }
 

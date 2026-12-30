@@ -6,7 +6,7 @@ routes:
 files:
   - web/src/shared/
   - server/src/sharing/pages.rs
-looked: 2026-12-30 6f8911e988e7 local copy, laptop and phone, first screens, signed out, signed in and without JavaScript
+looked: 2026-12-30 ff7b185add75 Live after the release, laptop and phone, signed out; the deck title's cut descender fixed
 worked: 2026-12-30 6f8911e988e7 local copy, laptop and phone, first screens, signed out, signed in and without JavaScript
 ---
 
