@@ -2042,6 +2042,15 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
     for (k, v) in patch_settings {
         settings.insert(k, v);
     }
+    // The page is the paper's own size, not the one the copy came from.
+    if let Some(name) = paper_arg.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        let gear = print::gear::read(pool, &user.id).await?;
+        if let Some(paper) = gear.of("paper").find(|x| x.name == name) {
+            print::paper_size::lay_out(&mut settings, paper).map_err(|why| {
+                AppError::bad(format!("\"{name}\" is another size than this layout's page, and the layout can't be made for it here: {why}. On Yama's Calibrate page (/print/calibrate), Add a paper shows the layout it would make."))
+            })?;
+        }
+    }
 
     st.limits.print_saves.check_user(user)?;
     let mut profile = print::profiles::Profile::from_json(&json!({
@@ -3276,6 +3285,42 @@ mod tests {
             let from = &all.iter().find(|p| p["id"] == json!("prof-clone-1")).unwrap()["settings"];
             assert_eq!((from["cutShiftY"].as_f64(), from["backOffsetX"].as_f64()), (Some(-0.6), Some(0.2)), "{name}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_copy_for_a_paper_of_another_size_is_laid_out_for_it_with_its_numbers() {
+        let (app, pool) = app().await;
+        let (owner, session) = power_user(&pool, "a4-mcp@example.com").await;
+        let key = super::super::tests::key(&app, &session, Some("mcp")).await;
+        for (tool, args) in [
+            ("save_print_gear", json!({"kind": "cutter", "name": "Cameo"})),
+            ("save_print_gear", json!({"kind": "paper", "name": "Black core", "page": "a4"})),
+        ] {
+            let (err, said) = call(&app, &key, tool, args).await;
+            assert!(!err, "{said}");
+        }
+        let base = crate::print::profiles::Profile::from_json(&json!({
+            "name": "Matte", "printer": "Photo printer", "paper": "Matte",
+            "settings": {"page": "letter", "landscape": true, "columns": 4, "rows": 2, "bleed": 0.625, "gapX": 0, "gapY": 0, "registration": "scm", "scmMarks": 3,
+                "flip": "hand-same", "cutMat": "electrostatic", "cutShiftX": -0.1, "cutShiftY": -0.2, "backOffsetY": 0.5}
+        }))
+        .unwrap();
+        crate::print::profiles::put(&pool, &owner, "prof-letter-1", &base).await.unwrap();
+        let (err, said) = call(&app, &key, "save_print_numbers", json!({"what": "backs", "printer": "Photo printer", "paper": "Black core", "flip": "hand-same", "landscape": true, "value": {"backOffsetY": 0.4}})).await;
+        assert!(!err, "{said}");
+
+        let (err, said) = call(&app, &key, "save_print_profile", json!({"copy_from": "Matte", "name": "Crown", "paper": "Black core"})).await;
+        assert!(!err && said.contains("a4 landscape"), "{said}");
+        let all = crate::print::profiles::list(&pool, &owner).await.unwrap();
+        let s = &all.iter().find(|p| p["name"] == "Crown").unwrap()["settings"];
+        assert_eq!((s["page"].as_str(), s["columns"].as_i64(), s["rows"].as_i64()), (Some("a4"), Some(4), Some(2)), "{s}");
+        // The backs are that paper's, the cutter's offset the same as before.
+        assert_eq!((s["backOffsetY"].as_f64(), s["cutShiftY"].as_f64()), (Some(0.4), Some(-0.2)), "{s}");
+
+        // A layout that can't be made for it is refused, and nothing is saved.
+        let (err, said) = call(&app, &key, "save_print_profile", json!({"copy_from": "Matte", "name": "Tall", "paper": "Black core", "landscape": false})).await;
+        assert!(err && said.contains("Add a paper"), "{said}");
+        assert_eq!(crate::print::profiles::list(&pool, &owner).await.unwrap().len(), 2);
     }
 
     #[tokio::test]

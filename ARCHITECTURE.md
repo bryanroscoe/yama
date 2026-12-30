@@ -5263,7 +5263,8 @@ follow the paper).
   notes. A **print profile** is a printer, a paper, a cutter and a sheet layout.
   (29 Dec 2026: the size is the paper's, the layout the profile's or project's. Add a paper lays the
   new profile out for the paper's size, `paperSize.ts`; where a saved profile or a project has another
-  page than its paper, the pages say so and never change it.)
+  page than its paper, the pages say so and never change it. 30 Dec 2026: `save_print_profile` lays a new
+  profile out the same way, `print/paper_size.rs`, and refuses a layout that doesn't carry over plainly.)
 - **Not set is not 0.** A number nobody measured has no row. A profile on a new paper gets the
   cutter's offset at once, and its backs say `unset` ("not calibrated for this paper yet"). Another
   paper's numbers are never filled in; when an app that knows no gear copies them along with a

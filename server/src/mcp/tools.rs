@@ -593,7 +593,7 @@ pub(super) const TOOLS: &[Tool] = &[
                 "copy_from":{"type":"string","maxLength":200,"description":"When creating: clone settings and printer from this existing profile (id or name)."},
                 "name":{"type":"string","maxLength":80,"description":"Profile name (required when creating)."},
                 "printer":{"type":"string","maxLength":120,"description":"Printer name (e.g. ET-8550)."},
-                "paper":{"type":"string","maxLength":120,"description":"Paper stock name. Its back alignment is that printer and paper's; another paper starts uncalibrated."},
+                "paper":{"type":"string","maxLength":120,"description":"Paper stock name. Its back alignment is that printer and paper's; another paper starts uncalibrated. A new profile is laid out for the paper's saved size."},
                 "cutter":{"type":"string","maxLength":120,"description":"Their cutter's name (get_print_gear); \"\" for none."},
                 "notes":{"type":"string","maxLength":2000,"description":"Notes (driver settings, paper type, tray)."},
                 "default":{"type":"boolean","description":"Make this their default print profile (false clears default on it)."},

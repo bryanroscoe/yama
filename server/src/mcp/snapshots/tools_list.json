@@ -1393,7 +1393,7 @@
             "type": "string"
           },
           "paper": {
-            "description": "Paper stock name. Its back alignment is that printer and paper's; another paper starts uncalibrated.",
+            "description": "Paper stock name. Its back alignment is that printer and paper's; another paper starts uncalibrated. A new profile is laid out for the paper's saved size.",
             "maxLength": 120,
             "type": "string"
           },
