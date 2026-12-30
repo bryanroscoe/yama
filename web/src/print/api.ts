@@ -258,8 +258,8 @@ export const deleteGear = (id: string) => api<Gear>(gearAt(id), { method: "DELET
 export const mergeGear = (id: string, into: string) => api<Gear>(`${gearAt(id)}/merge`, { method: "POST", json: { into } });
 export const addStudio = (cutter: string, change: { id: string; date: string; time?: string; note?: string; after?: string[] }) => api<Gear>(`${gearAt(cutter)}/studio`, { method: "POST", json: change });
 export const removeStudio = (cutter: string, change: string) => api<Gear>(`${gearAt(cutter)}/studio/${encodeURIComponent(change)}`, { method: "DELETE" });
-/** Sets numbers on what they belong to; with `everyone`, every profile with it uses them. */
-export const putNumbers = (n: Pick<GearQuestion, "what" | "printer_id" | "paper_id" | "cutter_id" | "key"> & { value: Partial<PrintSettings> | null; everyone?: boolean }) =>
+/** Sets numbers on what they belong to; with `everyone`, every profile with it uses them; with `if_unset`, only where there are none. */
+export const putNumbers = (n: Pick<GearQuestion, "what" | "printer_id" | "paper_id" | "cutter_id" | "key"> & { value: Partial<PrintSettings> | null; everyone?: boolean; if_unset?: boolean }) =>
   api<Gear>("/api/print/numbers", { method: "PUT", json: n });
 export const putPreset = (id: string, preset: Record<string, unknown>) => api<Gear>(`/api/print/presets/${encodeURIComponent(id)}`, { method: "PUT", json: preset });
 export const deletePreset = (id: string) => api<Gear>(`/api/print/presets/${encodeURIComponent(id)}`, { method: "DELETE" });
