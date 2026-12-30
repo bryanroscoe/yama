@@ -499,12 +499,44 @@ pub(super) const TOOLS: &[Tool] = &[
         needs: Needs::Nothing,
     },
     Tool {
+        name: "remove_from_print_project",
+        aliases: &[],
+        title: "Take cards out of a proxy print project, or change their copies",
+        description: "Take card lines out of one of their proxy print projects in progress, or change how many copies a line prints, \
+                      leaving its other lines, every picture, the card back, order and settings as they are. Name each line by card \
+                      name or line id (get_print_projects lists both; a name on several lines needs the line id). Give the version \
+                      get_print_projects shows. A project already printed changes only after its printed sheets (printed_sheets): \
+                      a change that would move a card on a printed sheet is refused.",
+        schema: || {
+            json!({"type":"object","properties":{
+                "project":{"type":"string","maxLength":200,"description":"The project's id or name."},
+                "version":{"type":"integer","minimum":1,"description":"The project's version as read (get_print_projects)."},
+                "cards":{"type":"array","minItems":1,"maxItems":1000,"description":"The lines to change, each once.","items":{"type":"object","properties":{
+                    "card":{"type":"string","maxLength":150,"description":"The line's card name (or front-face name) or line id."},
+                    "keep":{"type":"integer","minimum":0,"maximum":100,"description":"Copies the line prints after: 0 (default) takes the line out; another number sets its copies, with the same pictures."}
+                },"required":["card"],"additionalProperties":false}},
+                "printed_sheets":{"type":"integer","minimum":1,"description":"Only for a project already printed: the last sheet printed (at least its print log's). Allowed only in print order Added, and only for changes that leave every card on those sheets where it is."},
+                "op_id":{"type":"string","minLength":8,"maxLength":64,"pattern":"^[A-Za-z0-9_-]+$","description":"Your own id for this change, so a retry makes it once."}
+            },"required":["project","version","cards","op_id"],"additionalProperties":false})
+        },
+        kind: Kind::Write { destroys: false },
+        offer: Offer::Everyone,
+        search: false,
+        handler: run!(super::print::remove),
+        stages: None,
+        output: None,
+        untrusted: Some("project names and card names they typed, and MPC Autofill makers' names and file names"),
+        renamed: &[],
+        needs: Needs::Nothing,
+    },
+    Tool {
         name: "set_print_project_art",
         aliases: &[],
         title: "Pick card artwork in a proxy print project",
-        description: "Pick or replace card artwork on one or more faces of an in-progress proxy print project, leaving untouched cards, \
-                      order, settings, card back and line ids as they are. Give either an MPC Autofill Google Drive id or a Scryfall \
-                      set and collector number per face, with the version from get_print_projects.",
+        description: "Pick or replace card artwork on one or more faces of an in-progress proxy print project, or its card back, leaving \
+                      untouched cards, order, settings and line ids as they are. Give either an MPC Autofill Google Drive id or a Scryfall \
+                      set and collector number per face, and card_back as an MPC Autofill id or one of Yama's backs, with the version from \
+                      get_print_projects.",
         schema: || {
             json!({"type":"object","properties":{
                 "project":{"type":"string","maxLength":200,"description":"The project's id or name."},
@@ -515,8 +547,9 @@ pub(super) const TOOLS: &[Tool] = &[
                     "mpc_id":{"type":"string","maxLength":80,"description":"MPC Autofill Google Drive image id. Give this or set+number."},
                     "set":{"type":"string","maxLength":10,"description":"Scryfall printing set code (with number)."},
                     "number":{"type":"string","maxLength":20,"description":"Scryfall printing collector number (with set)."}
-                },"required":["card"],"additionalProperties":false}}
-            },"required":["project","version","picks"],"additionalProperties":false})
+                },"required":["card"],"additionalProperties":false}},
+                "card_back":{"type":"string","maxLength":80,"description":"Optional: the back every card without its own back prints with: an MPC Autofill card back's Google Drive id, \"magic\" (Scryfall's picture of Magic's back), \"magic-scan\" (Yama's 1200 dpi scan of it), one of Yama's backs (proxy-back, proxy-back-bleed, magic-back-bleed, mana-compass-bleed, arcane-filigree-tile, celestial-weave-tile, dark-leather-tile), or \"none\" for fronts only. Give picks, card_back or both."}
+            },"required":["project","version"],"additionalProperties":false})
         },
         kind: Kind::Write { destroys: false },
         offer: Offer::Everyone,

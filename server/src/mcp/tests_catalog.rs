@@ -502,6 +502,8 @@ fn isolation_cases(f: &Fixture) -> Vec<(&'static str, Value, ForOwner)> {
         ("mark_checklist", json!({"checklist": f.checklist, "mark": "done", "all_open": true}), Works),
         ("get_print_projects", json!({"project": f.print}), Shows),
         ("get_print_projects", json!({"deck": deck}), Works),
+        // Before it's marked done just below: lines change only on a project in progress.
+        ("remove_from_print_project", json!({"project": f.print, "version": 1, "cards": [{"card": "Sol Ring", "keep": 2}], "op_id": "iso-remove-0001"}), Works),
         ("update_print_project", json!({"project": f.print, "status": "done"}), Works),
         // All three have the owner's side in print.rs's own tests: two ask MPC Autofill, the third stages.
         ("add_to_print_project", json!({"project": f.print, "version": 1, "cards": [{"card": "Sol Ring"}], "op_id": "iso-add-0001"}), Unchecked),
