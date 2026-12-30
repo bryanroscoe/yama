@@ -819,7 +819,10 @@ list, mark one in progress or done, and note a cut tried on a print or how it ca
 profiles with their back alignment and calibration log, create/clone, update or delete a print
 profile (including per-paper back alignment and cutter mat), and add a sheet to a profile's log, setting
 the back alignment to the log's average when asked (`get_print_profiles`, `save_print_profile`,
-`record_print_calibration`). Since 27 Dec 2026 it reads a profile's cut log too, and adds a cut
+`record_print_calibration`). A new profile for a paper with a saved size is laid out for that size
+(30 Dec 2026), or refused with the reason when its layout doesn't carry over. `update_print_project` can switch a
+project to another profile (`profile`), as Use does in its Layout, and `save_print_profile` can leave a logged
+sheet out of its average, count it again or remove it (`sheet`). Since 27 Dec 2026 it reads a profile's cut log too, and adds a cut
 test sheet to it, setting Cut offset to the average of the sheets cut on the profile's mat when
 asked (`record_cut_check`). Since 28 Dec 2026 it reads and keeps printers, papers and cutters with
 their numbers, notes and print dialog settings, says which number is right where profiles differ,
