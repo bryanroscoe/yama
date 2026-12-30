@@ -10,7 +10,7 @@ files:
   - web/src/lab/confidence.tsx
   - web/src/lab/Evidence.tsx
   - web/src/lab/lab.css
-looked: 2026-12-27 8ef95d6f1553 laptop and phone, first screens, production
+looked: 2026-12-29 5ef8df8d3979 the table and two decks, laptop and phone, local copy
 worked: never
 ---
 
@@ -30,3 +30,4 @@ Every Commander precon ranked, with the evidence behind each number and your own
 
 - In the signed-in table the price takes four lines under each deck's name, more than the deck itself, so five decks fill a screen (27 Dec 2026).
 - Links in the public table are 16 px tall (27 Dec 2026).
+- A deck's Real games over time names an internal field, `commander_source`, in its small print (29 Dec 2026).
