@@ -104,10 +104,16 @@ export function Calibrate() {
   );
 }
 
-/** A profile by its name, and its paper when the name doesn't already say it. */
+/** Whether a name says these words, whole: "PRO-100" doesn't say "PRO-10". */
+const says = (name: string, words: string) =>
+  new RegExp(`(?:^|[^\\p{L}\\p{N}])${words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu").test(name);
+
+/** A profile by its name, with its printer and paper when the name doesn't already say them, and which of the two it has none of. */
 const paperName = (p: Profile) => {
-  const paper = p.paper.trim();
-  return paper && !p.name.toLowerCase().includes(paper.toLowerCase()) ? `${p.name}: ${paper}` : p.name;
+  const [printer, paper] = [p.printer.trim(), p.paper.trim()];
+  const unsaid = [printer, paper].filter((x) => x && !says(p.name, x));
+  const unset = [!printer && "printer", !paper && "paper"].filter(Boolean);
+  return `${p.name}${unsaid.length ? `: ${unsaid.join(", ")}` : ""}${unset.length ? ` (no ${unset.join(" or ")} set)` : ""}`;
 };
 
 /** A paper being added: one there already, by id, or a new one by name. `size` is what was chosen for one with none saved, null until then. */

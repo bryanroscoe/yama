@@ -509,6 +509,7 @@ fn isolation_cases(f: &Fixture) -> Vec<(&'static str, Value, ForOwner)> {
         ("record_print_calibration", json!({"profile": f.profile, "sheet": {"date": "2026-12-14", "printed_with": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}, "says": {"backRotate": 0.3, "backOffsetX": 0, "backOffsetY": -1}, "spread": 0.1}}), Works),
         ("record_cut_check", json!({"profile": f.profile, "sheet": {"date": "2026-12-27", "readings": {"1-left": 0.1, "1-top": -0.6}}}), Works),
         ("save_print_profile", json!({"profile": f.profile, "cutter": f.gear[2]}), Works),
+        ("save_print_profile", json!({"profile": f.profile, "delete": true}), Unchecked),
         ("save_print_gear", json!({"kind": "paper", "gear": f.gear[1], "notes": "Mine"}), Works),
         ("save_print_gear", json!({"kind": "paper", "gear": f.gear[1], "delete": true}), Unchecked),
         ("save_print_gear", json!({"kind": "paper", "gear": f.gear[1], "merge_into": f.gear[1]}), Unchecked),

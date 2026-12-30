@@ -134,7 +134,7 @@ fn same_numbers(group: Group, a: &Value, b: &Value) -> bool {
 }
 
 /// A group's settings, whole: what isn't there is as nobody set it.
-fn pick(group: Group, settings: &Value) -> Value {
+pub fn pick(group: Group, settings: &Value) -> Value {
     Value::Object(group.keys().iter().map(|k| (k.to_string(), settings.get(*k).filter(|v| !v.is_null()).cloned().unwrap_or_else(|| unset(k)))).collect())
 }
 
@@ -1073,12 +1073,14 @@ impl Account {
         Ok(())
     }
 
-    pub fn delete_profile(&mut self, id: &str) -> AppResult<()> {
+    /// Answers how many sheets went with it.
+    pub fn delete_profile(&mut self, id: &str) -> AppResult<usize> {
         let n = self.profile(id)?;
         self.profiles.remove(n);
+        let had = self.readings.len();
         // Its gear keeps its sheets; those that were only ever the profile's go with it.
         self.readings.retain(|r| !(r.profile_id == id && if r.kind == "cut" { r.cutter_id.is_empty() } else { r.printer_id.is_empty() }));
-        Ok(())
+        Ok(had - self.readings.len())
     }
 
     // ── the sheets read ──

@@ -249,7 +249,7 @@ function ItemRow({ kind, item, gear }: { kind: GearKind; item: GearItem; gear: G
               )}
             </ActionBar>
           </div>
-          <Facts rows={[...(size ? ([["Size", size]] as [string, ReactNode][]) : []), ["Profiles", item.profiles.length ? item.profiles.map((p) => p.name).join(", ") : <span className="dim">None</span>]]} />
+          <Facts rows={[...(size ? ([["Size", size]] as [string, ReactNode][]) : []), ["Profiles", item.profiles.length ? item.profiles.map((p) => <div key={p.id}>{p.name}</div>) : <span className="dim">None</span>]]} />
           {item.notes && <p className="small pp-profile-notes">{item.notes}</p>}
           {kind === "cutter" && <CutterNumbers cutter={item as Cutter} gear={gear} />}
           {remove.error && <ErrorText error={remove.error} small />}

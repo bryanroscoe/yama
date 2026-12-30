@@ -20,7 +20,7 @@ add_to_print_project	write
 set_print_project_art	write
 record_print_batch	write
 get_print_profiles	read
-save_print_profile	write
+save_print_profile	destructive
 record_print_calibration	write
 record_cut_check	write
 get_print_gear	read
@@ -128,7 +128,7 @@ add_to_print_project	write
 set_print_project_art	write
 record_print_batch	write
 get_print_profiles	read
-save_print_profile	write
+save_print_profile	destructive
 record_print_calibration	write
 record_cut_check	write
 get_print_gear	read
@@ -236,7 +236,7 @@ add_to_print_project	write
 set_print_project_art	write
 record_print_batch	write
 get_print_profiles	read
-save_print_profile	write
+save_print_profile	destructive
 record_print_calibration	write
 record_cut_check	write
 get_print_gear	read
@@ -344,7 +344,7 @@ add_to_print_project	write
 set_print_project_art	write
 record_print_batch	write
 get_print_profiles	read
-save_print_profile	write
+save_print_profile	destructive
 record_print_calibration	write
 record_cut_check	write
 get_print_gear	read
@@ -452,7 +452,7 @@ add_to_print_project	write
 set_print_project_art	write
 record_print_batch	write
 get_print_profiles	read
-save_print_profile	write
+save_print_profile	destructive
 record_print_calibration	write
 record_cut_check	write
 get_print_gear	read
@@ -558,7 +558,7 @@ add_to_print_project	write
 set_print_project_art	write
 record_print_batch	write
 get_print_profiles	read
-save_print_profile	write
+save_print_profile	destructive
 record_print_calibration	write
 record_cut_check	write
 get_print_gear	read

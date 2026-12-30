@@ -123,12 +123,17 @@ fn turn_words(key: &str) -> String {
     format!("{flip}, {way}")
 }
 
+/// Profiles by name, each in quotes: a name often has a comma of its own ("ET-8550, Matte").
+fn quoted(profiles: &Value) -> Vec<String> {
+    profiles.as_array().into_iter().flatten().filter_map(|p| p["name"].as_str()).map(|n| format!("\"{n}\"")).collect()
+}
+
 /// Everything in words. `gear` is [`Account::to_json`].
 fn gear_words(g: &Value) -> String {
     let name = |list: &str, id: &Value| g[list].as_array().into_iter().flatten().find(|i| i["id"] == *id).and_then(|i| i["name"].as_str()).unwrap_or("").to_string();
     let notes = |i: &Value| i["notes"].as_str().filter(|n| !n.is_empty()).map(|n| format!(" Notes: {n}")).unwrap_or_default();
     let used = |i: &Value| {
-        let names: Vec<&str> = i["profiles"].as_array().into_iter().flatten().filter_map(|p| p["name"].as_str()).collect();
+        let names = quoted(&i["profiles"]);
         if names.is_empty() { " No profile uses it.".to_string() } else { format!(" Profiles: {}.", names.join(", ")) }
     };
     let list = |k: &str| g[k].as_array().cloned().unwrap_or_default();
@@ -143,8 +148,7 @@ fn gear_words(g: &Value) -> String {
             _ => String::new(),
         };
         let choices: Vec<String> = q["choices"].as_array().into_iter().flatten().map(|c| {
-            let names: Vec<&str> = c["profiles"].as_array().into_iter().flatten().filter_map(|p| p["name"].as_str()).collect();
-            format!("{} ({})", numbers_words(what, &c["value"]), names.join(", "))
+            format!("{} ({})", numbers_words(what, &c["value"]), quoted(&c["profiles"]).join(", "))
         }).collect();
         let _ = writeln!(
             out,
@@ -467,7 +471,7 @@ mod tests {
         ok("save_print_profile", json!({"name": "Matte cards", "printer": "Photo printer", "paper": "Matte", "cutter": "Cameo", "settings": {"cutMat": "electrostatic"}})).await;
         ok("save_print_numbers", json!({"what": "cut_offset", "cutter": "Cameo", "mat": "electrostatic", "value": {"cutShiftY": -0.6}, "everyone": true})).await;
         let gear = ok("get_print_gear", json!({})).await;
-        for words in ["Printer \"Photo printer\"", "Dry overnight", "backs not calibrated", "preset \"ICC matte\" on Studio", "thick paper on"] {
+        for words in ["Printer \"Photo printer\"", "Profiles: \"Matte cards\".", "Dry overnight", "backs not calibrated", "preset \"ICC matte\" on Studio", "thick paper on"] {
             assert!(gear.contains(words), "{words}: {gear}");
         }
         assert!(ok("get_print_profiles", json!({"profile": "Matte cards"})).await.contains("When printing, choose: preset \"ICC matte\" on Studio"));

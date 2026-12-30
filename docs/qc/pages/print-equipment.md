@@ -7,8 +7,8 @@ files:
   - web/src/print/GearParts.tsx
   - web/src/print/Presets.tsx
   - web/src/print/print.css
-looked: 2026-12-29 f24d6e9d8c5f every step on a real server with made-up data, laptop and phone
-worked: 2026-12-29 f24d6e9d8c5f every step on a real server with made-up data, laptop and phone
+looked: 2026-12-29 6fe9dbff7c3f local copy with made-up data, laptop and phone, every step; the papers merged had one log between them
+worked: 2026-12-29 6fe9dbff7c3f local copy with made-up data, laptop and phone, every step; the papers merged had one log between them
 ---
 
 The printers, papers and cutters print profiles are made of: notes, what was measured, and what to choose in the computer's print dialog.
@@ -20,6 +20,7 @@ The printers, papers and cutters print profiles are made of: notes, what was mea
 - Two profiles disagree on a number: the question shows both. Use one: both profiles have it and the question goes.
 - Note a Studio calibration on the cutter: it asks for a new cut test, and older cuts leave the average on Calibrate. Take it back: they return.
 - Merge two papers: it asks first, the one kept has its own numbers and both logs, and the other's profiles are on it.
+- Profiles show one to a line, a name with commas in it still reading as one.
 - Delete is offered only on one no profile uses.
 
 ## Look for

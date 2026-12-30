@@ -584,9 +584,9 @@ pub(super) const TOOLS: &[Tool] = &[
     Tool {
         name: "save_print_profile",
         aliases: &[],
-        title: "Create or update a print profile",
+        title: "Create, update or delete a print profile",
         description: "Create a new print profile (optionally cloning settings and printer from copy_from) or update an existing one's \
-                      name, printer, paper, notes, default flag, back alignment, cutter mat/offset, flip, orientation or colour. Saves directly.",
+                      name, printer, paper, notes, default flag, back alignment, cutter mat/offset, flip, orientation or colour, or delete one. Saves directly.",
         schema: || {
             json!({"type":"object","properties":{
                 "profile":{"type":"string","maxLength":200,"description":"Existing profile's id or name to update. Omit to create a new profile."},
@@ -615,10 +615,11 @@ pub(super) const TOOLS: &[Tool] = &[
                     "saturation":{"type":"integer","minimum":-60,"maximum":60},
                     "gamma":{"type":"number","minimum":0.5,"maximum":2,"description":"Above 1 lifts dark parts."}
                 },"additionalProperties":false},
+                "delete":{"type":"boolean","description":"true, with profile (its id) alone: delete it, only when they ask. What is saved for its printer, paper and cutter stays."},
                 "op_id":{"type":"string","minLength":8,"maxLength":64,"pattern":"^[A-Za-z0-9_-]+$","description":"Optional (create only): your own id, so a retry creates it once."}
             },"additionalProperties":false})
         },
-        kind: Kind::Write { destroys: false },
+        kind: Kind::Write { destroys: true },
         offer: Offer::Everyone,
         search: false,
         handler: run!(super::print::save_profile),

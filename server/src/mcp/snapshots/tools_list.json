@@ -1256,12 +1256,12 @@
     },
     {
       "annotations": {
-        "destructiveHint": false,
+        "destructiveHint": true,
         "idempotentHint": true,
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Create a new print profile (optionally cloning settings and printer from copy_from) or update an existing one's name, printer, paper, notes, default flag, back alignment, cutter mat/offset, flip, orientation or colour. Saves directly.",
+      "description": "Create a new print profile (optionally cloning settings and printer from copy_from) or update an existing one's name, printer, paper, notes, default flag, back alignment, cutter mat/offset, flip, orientation or colour, or delete one. Saves directly.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1357,6 +1357,10 @@
             "description": "Make this their default print profile (false clears default on it).",
             "type": "boolean"
           },
+          "delete": {
+            "description": "true, with profile (its id) alone: delete it, only when they ask. What is saved for its printer, paper and cutter stays.",
+            "type": "boolean"
+          },
           "flip": {
             "description": "How backs turn over; by hand, the other or same end first.",
             "enum": [
@@ -1407,7 +1411,7 @@
         "type": "object"
       },
       "name": "save_print_profile",
-      "title": "Create or update a print profile"
+      "title": "Create, update or delete a print profile"
     },
     {
       "annotations": {
