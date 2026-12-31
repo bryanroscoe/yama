@@ -919,7 +919,7 @@ export interface DeckCheckResult {
   mld: string[];
   extra_turns: string[];
   combos: Combo[];
-  /** Deck cards Spellbook didn't know. */
+  /** Deck cards Spellbook didn't know; always empty on checks since 30 Dec 2026. */
   unrecognized: string[];
 }
 
@@ -928,9 +928,11 @@ export interface Combo {
   cards: string[];
   templates: string[];
   results: string[];
-  /** Spellbook's own count: two pieces at most, the commander left out (it's always there). */
+  /** Spellbook's own count: two pieces at most, the commander among them (checks before
+   *  30 Dec 2026 left it out). */
   definitely_two_card: boolean;
-  /** Two cards, but one more thing to set up (a prerequisite, or a result that needs context). */
+  /** Two cards and one more thing: the commander, a card in the library, a prerequisite, or a
+   *  result that needs context. */
   arguably_two_card: boolean;
   mana_needed: string | null;
   flags: string[];

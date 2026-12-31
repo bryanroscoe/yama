@@ -255,7 +255,7 @@ pub async fn serve(cfg: Config, pool: SqlitePool) -> anyhow::Result<()> {
     // checks pace their Spellbook requests with it.
     let research = Arc::new(crate::mcp::research::client::Research::new(cfg.offline, pool.clone()));
     if cfg.deck_checks {
-        crate::deck_checks::spawn_worker(pool.clone(), http_client(), crate::deck_checks::SPELLBOOK_ESTIMATE_URL.into(), research.clone());
+        crate::deck_checks::spawn_worker(pool.clone(), http_client(), crate::deck_checks::SPELLBOOK_API.into(), research.clone());
     }
     let play = crate::play::PlayHub::start(cfg.engine_card_data.clone(), pool.clone());
     // Forge as a second Lab engine, when its worker container is set up (lab/forge.rs).

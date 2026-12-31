@@ -94,6 +94,18 @@ describe("estimate value", () => {
   });
 });
 
+describe("estimate value from Spellbook's verdicts (since 30 Dec 2026)", () => {
+  it("reads 3, 4 and 5 without quoting a tag Spellbook no longer sends", () => {
+    expect(estimateValue("3", 3)).toMatchObject({ value: "3" });
+    expect(estimateValue("3", 3).sub("Clash")).toBe("From Commander Spellbook's signals");
+    expect(estimateValue("3", 4).sub("Clash")).toBe("From Commander Spellbook's signals and December 2026 rules");
+    expect(estimateValue("5", 5).value).toBe("5");
+    expect(estimateExplanation("4", 4)).toContain("starting suggestion");
+    expect(estimateValue("unknown", null).value).toBe("Unknown");
+    expect(estimateExplanation("unknown")).toContain("can't interpret");
+  });
+});
+
 describe("Game Changer limits", () => {
   it("checks Permanent Fast Mana and Bracket 4 limits without treating counts as a power rating", () => {
     expect(gameChangerFloor([])).toContain("doesn't establish a bracket");

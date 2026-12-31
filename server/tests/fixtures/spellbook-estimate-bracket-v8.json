@@ -1,0 +1,53 @@
+{
+ "bracket": 3,
+ "verdicts": [
+  {
+   "bracket": 1,
+   "verdict": "not_allowed"
+  },
+  {
+   "bracket": 2,
+   "verdict": "not_allowed"
+  },
+  {
+   "bracket": 3,
+   "verdict": "judgement_call"
+  },
+  {
+   "bracket": 4,
+   "verdict": "allowed"
+  },
+  {
+   "bracket": 5,
+   "verdict": "allowed"
+  }
+ ],
+ "reasons": [
+  {
+   "rule": "contextual_two_card_combo",
+   "notAllowed": [],
+   "judgementCall": [
+    1,
+    2,
+    3
+   ],
+   "cards": [],
+   "variants": [
+    "847-4364"
+   ]
+  },
+  {
+   "rule": "game_changers",
+   "notAllowed": [
+    1,
+    2
+   ],
+   "judgementCall": [],
+   "cards": [
+    "Rhystic Study",
+    "The One Ring"
+   ],
+   "variants": []
+  }
+ ]
+}

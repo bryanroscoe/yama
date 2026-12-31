@@ -174,7 +174,7 @@ analysis's `bracket` field):
   Fast Mana) in Bracket 4, and 7+ Game Changers, 4+ Permanent Fast Mana Game Changers or mass
   land denial in Bracket 5 (Unlimited); with a Commander Spellbook check, any definitely
   two-card combo or more than one extra-turn card requires at least Bracket 4, and at least the
-  bracket Spellbook's tag names. It comes with what it found, in words. `/precons` shows it only
+  bracket Spellbook's verdicts suggest. It comes with what it found, in words. `/precons` shows it only
   when it asks for more than the list plays like ("Bracket 3 by the card rules: 1 Game Changer:
   Narset, Parter of Veils"); the deck page's Bracket panel already lists the same things.
 
@@ -184,7 +184,8 @@ the API as the band the score falls in.
 
 Stock precon lists get their own Commander Spellbook check (`precon_checks`,
 `deck_checks/precons.rs`): the deck-check worker asks about one stock list at a time when no
-person's deck is due, through the same pacer, and again after 30 days. A stock list is
+person's deck is due, through the same pacer, once each (Spellbook's terms of 30 Dec 2026 rule out
+bulk runs of its tools). Their Game Changers follow Yama's own card data after that. A stock list is
 public catalog data, so nothing of anyone's is sent. These answers are apart from people's deck
 checks in both directions.
 

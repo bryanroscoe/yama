@@ -1,0 +1,287 @@
+{
+ "count": null,
+ "next": null,
+ "previous": null,
+ "results": {
+  "identity": "URW",
+  "included": [
+   {
+    "id": "847-4364",
+    "uses": [
+     {
+      "card": {
+       "id": 4364,
+       "name": "Aurelia, the Warleader",
+       "oracleId": "0f5a3a09-2f07-4774-9e0f-e99d9a444166",
+       "typeLine": "Legendary Creature — Angel"
+      },
+      "quantity": 1,
+      "usedFace": null,
+      "zoneLocations": [
+       "B"
+      ],
+      "exileCardState": "",
+      "mustBeCommander": false,
+      "libraryCardState": "",
+      "graveyardCardState": "",
+      "battlefieldCardState": ""
+     },
+     {
+      "card": {
+       "id": 847,
+       "name": "Gilraen, Dúnedain Protector",
+       "oracleId": "27e83bae-0ffe-4cc7-a6c0-cbca25f2ba4e",
+       "typeLine": "Legendary Creature — Human Noble"
+      },
+      "quantity": 1,
+      "usedFace": null,
+      "zoneLocations": [
+       "B"
+      ],
+      "exileCardState": "",
+      "mustBeCommander": false,
+      "libraryCardState": "",
+      "graveyardCardState": "",
+      "battlefieldCardState": ""
+     }
+    ],
+    "status": "OK",
+    "bracket": 1,
+    "spoiler": false,
+    "identity": "RW",
+    "produces": [
+     {
+      "feature": {
+       "id": 3,
+       "name": "Infinite creature LTB",
+       "status": "H",
+       "uncountable": true
+      },
+      "quantity": 1
+     },
+     {
+      "feature": {
+       "id": 4,
+       "name": "Infinite creature ETB",
+       "status": "H",
+       "uncountable": true
+      },
+      "quantity": 1
+     },
+     {
+      "feature": {
+       "id": 19,
+       "name": "Infinite combat phases",
+       "status": "S",
+       "uncountable": true
+      },
+      "quantity": 1
+     },
+     {
+      "feature": {
+       "id": 57,
+       "name": "Infinite untap of creatures you control",
+       "status": "H",
+       "uncountable": true
+      },
+      "quantity": 1
+     },
+     {
+      "feature": {
+       "id": 205,
+       "name": "Infinite combat damage",
+       "status": "S",
+       "uncountable": true
+      },
+      "quantity": 1
+     }
+    ],
+    "requires": [],
+    "popularity": 1143,
+    "manaNeeded": "",
+    "variantCount": 1,
+    "manaValueNeeded": 0,
+    "easyPrerequisites": "",
+    "notablePrerequisites": "Creatues you control can tap to produce at least {2}.\nGilraen does not have summoning sickness."
+   }
+  ],
+  "includedByChangingCommanders": [],
+  "almostIncluded": [
+   {
+    "id": "513-5034--46",
+    "uses": [
+     {
+      "card": {
+       "id": 513,
+       "name": "Hullbreaker Horror",
+       "oracleId": "d4a84e78-d9b9-4c67-8a4b-4329e65f0f15",
+       "typeLine": "Creature — Kraken Horror"
+      },
+      "quantity": 1,
+      "usedFace": null,
+      "zoneLocations": [
+       "B"
+      ],
+      "exileCardState": "",
+      "mustBeCommander": false,
+      "libraryCardState": "",
+      "graveyardCardState": "",
+      "battlefieldCardState": ""
+     },
+     {
+      "card": {
+       "id": 5034,
+       "name": "Sol Ring",
+       "oracleId": "6ad8011d-3471-4369-9d68-b264cc027487",
+       "typeLine": "Artifact"
+      },
+      "quantity": 1,
+      "usedFace": null,
+      "zoneLocations": [
+       "B"
+      ],
+      "exileCardState": "",
+      "mustBeCommander": false,
+      "libraryCardState": "",
+      "graveyardCardState": "",
+      "battlefieldCardState": ""
+     }
+    ],
+    "status": "OK",
+    "bracket": 1,
+    "spoiler": false,
+    "identity": "U",
+    "produces": [
+     {
+      "feature": {
+       "id": 11,
+       "name": "Infinite colorless mana",
+       "status": "S",
+       "uncountable": true
+      },
+      "quantity": 1
+     },
+     {
+      "feature": {
+       "id": 17,
+       "name": "Infinite storm count",
+       "status": "H",
+       "uncountable": true
+      },
+      "quantity": 1
+     }
+    ],
+    "requires": [
+     {
+      "quantity": 1,
+      "template": {
+       "id": 46,
+       "name": "Permanent Castable for {C}",
+       "scryfallApi": "https://api.scryfall.com/cards/search?q=%28mv%3C%3D1+%28mana%3D%7B0%7D+or+mana%3D%7B1%7D+or+mana%3D%7BC%7D%29+is%3Apermanent%29+legal%3Acommander",
+       "scryfallQuery": "mv<=1 (mana={0} or mana={1} or mana={C}) is:permanent"
+      },
+      "zoneLocations": [
+       "H"
+      ],
+      "exileCardState": "",
+      "mustBeCommander": false,
+      "libraryCardState": "",
+      "graveyardCardState": "",
+      "battlefieldCardState": ""
+     }
+    ],
+    "popularity": 390149,
+    "manaNeeded": "",
+    "variantCount": 1,
+    "manaValueNeeded": 0,
+    "easyPrerequisites": "",
+    "notablePrerequisites": ""
+   }
+  ],
+  "almostIncludedByAddingColors": [
+   {
+    "id": "3363-6248",
+    "uses": [
+     {
+      "card": {
+       "id": 3363,
+       "name": "The One Ring",
+       "oracleId": "3aa83ed2-f48b-4ce6-a614-2c54ddf50538",
+       "typeLine": "Legendary Artifact"
+      },
+      "quantity": 1,
+      "usedFace": null,
+      "zoneLocations": [
+       "H"
+      ],
+      "exileCardState": "",
+      "mustBeCommander": false,
+      "libraryCardState": "",
+      "graveyardCardState": "",
+      "battlefieldCardState": ""
+     },
+     {
+      "card": {
+       "id": 6248,
+       "name": "Phenomenon Investigators",
+       "oracleId": "cc9088c4-6f6b-4a1a-90f1-794eb1e938c6",
+       "typeLine": "Creature — Human Detective"
+      },
+      "quantity": 1,
+      "usedFace": null,
+      "zoneLocations": [
+       "B"
+      ],
+      "exileCardState": "",
+      "mustBeCommander": false,
+      "libraryCardState": "",
+      "graveyardCardState": "",
+      "battlefieldCardState": ""
+     }
+    ],
+    "status": "OK",
+    "bracket": 3,
+    "spoiler": false,
+    "identity": "UB",
+    "produces": [
+     {
+      "feature": {
+       "id": 2617,
+       "name": "Lock",
+       "status": "H",
+       "uncountable": true
+      },
+      "quantity": 1
+     },
+     {
+      "feature": {
+       "id": 249,
+       "name": "Prevent all damage that would be dealt to you",
+       "status": "H",
+       "uncountable": true
+      },
+      "quantity": 1
+     },
+     {
+      "feature": {
+       "id": 172,
+       "name": "You have protection from everything",
+       "status": "H",
+       "uncountable": true
+      },
+      "quantity": 1
+     }
+    ],
+    "requires": [],
+    "popularity": 40,
+    "manaNeeded": "{4} each turn",
+    "variantCount": 13,
+    "manaValueNeeded": 4,
+    "easyPrerequisites": "Phenomenon Investigators has \"Doubt\" chosen.",
+    "notablePrerequisites": ""
+   }
+  ],
+  "almostIncludedByChangingCommanders": [],
+  "almostIncludedByAddingColorsAndChangingCommanders": []
+ }
+}

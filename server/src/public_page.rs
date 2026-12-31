@@ -257,7 +257,9 @@ pub(crate) fn bracket_name(n: i64) -> &'static str {
 /// Yama's starting suggestion from a Spellbook check (components/deckCheck.ts, estimateValue and
 /// estimateExplanation; keep them in step): the value, the line under it, and why.
 pub(crate) fn suggestion(r: &CheckResult) -> (String, String, &'static str) {
-    let checked = ["C", "O", "P", "S", "R"].contains(&r.bracket_tag.as_str());
+    let checked = ["3", "4", "5", "C", "O", "P", "S", "R"].contains(&r.bracket_tag.as_str());
+    // The letters are tags Spellbook sent before 30 Dec 2026; a number is Yama's reading of its verdicts.
+    let signals = if ["3", "4", "5"].contains(&r.bracket_tag.as_str()) { "signals".to_string() } else { format!("\"{}\" signals", r.bracket_label) };
     let (_, raw_base) = crate::deck_checks::bracket_of_tag(&r.bracket_tag);
     match (r.bracket_tag.as_str(), r.bracket) {
         ("E", None) | ("E", Some(..=2)) => (
@@ -273,9 +275,9 @@ pub(crate) fn suggestion(r: &CheckResult) -> (String, String, &'static str) {
         (_, Some(b)) if checked && (2..=5).contains(&b) => (
             b.to_string(),
             if raw_base.is_some_and(|raw| b > raw) {
-                format!("From Commander Spellbook's \"{}\" signals and December 2026 rules", r.bracket_label)
+                format!("From Commander Spellbook's {signals} and December 2026 rules")
             } else {
-                format!("From Commander Spellbook's \"{}\" signals", r.bracket_label)
+                format!("From Commander Spellbook's {signals}")
             },
             "This starting suggestion uses the Game Changers (including Permanent Fast Mana), mass land denial, extra turns and known two-card combos found by Commander Spellbook under Wizards' December 2026 rules. Confirm how early and consistently the deck can win before choosing a bracket. Yama never assigns Exhibition (1) automatically, and only suggests Unlimited (5) when card-list signals exceed Bracket 4's limits: choose it yourself for cEDH or other no-holds-barred builds under those counts.",
         ),
@@ -401,7 +403,7 @@ pub(crate) fn bracket_panel(declared: Declared, result: Option<&CheckResult>, ga
     write!(s, "<h3>Two-card combos: {}</h3>", two.len()).unwrap();
     s.push_str(&if two.is_empty() { "<p class=\"dim\">Commander Spellbook found none in this list.</p>".into() } else { combos(&two) });
     if !arguably.is_empty() {
-        write!(s, "<h3>Arguably two-card: {}</h3><p class=\"dim\">Two cards, plus one more thing that has to be in place first.</p>{}", arguably.len(), combos(&arguably)).unwrap();
+        write!(s, "<h3>Arguably two-card: {}</h3><p class=\"dim\">Two cards, plus one more: the commander, a card in the library or something that has to be in place first.</p>{}", arguably.len(), combos(&arguably)).unwrap();
     }
     if !longer.is_empty() {
         write!(s, "<details><summary>Combos with more pieces: {}</summary>{}</details>", longer.len(), combos(&longer)).unwrap();
