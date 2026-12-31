@@ -305,6 +305,28 @@ fieldset.seat.seat-card2 {
   font-size: var(--t-18);
 }
 
+/* Pick decks: a line a seat, as the seats' rows look, with Keep beside it. */
+.pick-decks-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pick-decks-lines > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+}
+.pick-decks-lines .pick-decks-name {
+  overflow-wrap: anywhere;
+}
+.pick-decks-note {
+  margin: 0;
+}
+
 /* ── recent games ───────────────────────────────────────────────────────── */
 
 .recent-games {

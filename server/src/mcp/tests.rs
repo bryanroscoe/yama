@@ -457,6 +457,42 @@ async fn a_deck_edit_waits_for_review_then_applies_once() {
     assert_eq!(all.as_array().unwrap().len(), 2);
 }
 
+/// The box has 99 cards and what goes in isn't settled: the list can say so when asked, never by
+/// accident, and never over 100 or with another problem.
+#[tokio::test]
+async fn a_deck_edit_can_leave_a_slot_open() {
+    use crate::decks::{Board, DeckCard};
+    let (app, pool) = app().await;
+    seed_cards(&pool).await;
+    let (a, a_session) = user(&pool, "bryan@example.com").await;
+    let card = |id: &str, name: &str, qty, board| DeckCard { oracle_id: id.into(), name: name.into(), qty, board };
+    let cards = vec![card("o-cmd", "Test Commander", 1, Board::Commander), card("o-sol", "Sol Ring", 1, Board::Main), card("o-forest", "Forest", 98, Board::Main)];
+    let deck_id = crate::decks::create_deck_with_cards(&pool, &a, "Full Elves", None, cards).await.unwrap();
+    let mcp = key(&app, &a_session, Some("mcp")).await;
+
+    let (err, text) = call(&app, &mcp, "edit_deck", json!({"deck": "Full Elves", "remove": ["Sol Ring"]})).await;
+    assert!(err && text.contains("99 cards") && text.contains("open_slots true"), "{text}");
+    // Too many cards, or a second Sol Ring, is refused with or without it, and isn't sent that way.
+    for args in [
+        json!({"deck": "Full Elves", "add": ["Forest"], "open_slots": true}),
+        json!({"deck": "Full Elves", "add": ["Forest"]}),
+        json!({"deck": "Full Elves", "add": ["Sol Ring"], "remove": ["Forest", "Forest"], "open_slots": true}),
+    ] {
+        let (err, text) = call(&app, &mcp, "edit_deck", args).await;
+        assert!(err && text.contains("would break the deck") && !text.contains("open_slots"), "{text}");
+    }
+
+    let (err, text) = call(&app, &mcp, "edit_deck", json!({"deck": "Full Elves", "remove": ["Sol Ring"], "open_slots": true})).await;
+    assert!(!err && text.contains("99 cards"), "the change says the list is short: {text}");
+    let (err, text) = call(&app, &mcp, "apply_change", json!({"id": change_id(&text)})).await;
+    assert!(!err, "{text}");
+    assert_eq!(current_cards(&pool, &deck_id).await.0, ["Forest", "Test Commander"]);
+
+    // Filling the slot is an ordinary edit.
+    let (err, text) = call(&app, &mcp, "edit_deck", json!({"deck": "Full Elves", "add": ["Arcane Signet"]})).await;
+    assert!(!err, "{text}");
+}
+
 #[tokio::test]
 async fn plan_and_collection_changes_apply_through_their_own_ops() {
     let (app, pool) = app().await;

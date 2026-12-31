@@ -1,15 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FORMATS, formatDeckPower, formatLabel, identityName, MATCH_LENGTHS, newMatch, parseDeckPower, wonText, type DeckPower, type FunRating, type PlayerSetup, type TableFormat, type TableSetup, type WinCondition, fmtDateTime } from "@yama/core";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { api, type DeckSummary, type GameDetail, type GameRow, type Playgroup } from "../api";
 import { signInPath, useMe } from "../auth";
 import { ArtPanel, artCredits } from "../components/ArtPanel";
-import { Button, CheckRow, Dialog, ErrorText, Loading, PageHeader, Pips, Segmented } from "../components/ui";
+import { ActionBar, Button, CheckRow, Dialog, ErrorText, Loading, PageHeader, Pips, Segmented } from "../components/ui";
 import { FirstPlayerPicker, FunPicker, KnockoutPicker, NotePicker, WinConditionPicker, type KnockoutAnswer } from "../components/GameCapture";
 import { localDay } from "./versions";
 import { discardLogged, queueLogged, sendLogged, signedInUser, useLoggedQueue, worthKeeping, type LoggedGame } from "./loggedQueue";
 import { afterRemoving, applyDraftPatch, applySeatPatch, withDraftIds, emptySeat, fitSeatsToGroup, patchSeat, personPatch, seatDeckLabel, seatHolds, rebuildForGroup, stillHolds, togglePerson, withHandles, withoutGroup, type SeatDraft, type SeatPatch } from "./seats";
+import { matchDecks, yourDeckPatch } from "./deckMatch";
+import { PickDecks } from "./PickDecks";
 import { discardGame, dropGuestGames, saveGuestGames, startGame, sync, useGuestGames, useWaitingGuestGame, useOutbox, usePendingDeletes, useRejected, useSyncStatus, useTable, DISCARD_GAME } from "./store";
 import { isGuest } from "../guest";
 import { LayoutPicker, LayoutSketch } from "./LayoutPicker";
@@ -292,6 +294,7 @@ function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
   const guest = isGuest();
   const groups = useQuery({ queryKey: ["playgroups"], queryFn: ({ signal }) => api<Playgroup[]>("/api/playgroups", { signal }), enabled: !guest });
   const decks = useQuery({ queryKey: ["decks"], queryFn: ({ signal }) => api<DeckSummary[]>("/api/decks", { signal }), enabled: !guest });
+  const games = useQuery({ queryKey: ["games"], queryFn: ({ signal }) => api<GameRow[]>("/api/games", { signal }), enabled: !guest });
   const [groupId, setGroupId] = useState<string>("");
   const [life, setLife] = useState(40);
   const [format, setFormat] = useState<TableFormat>("commander");
@@ -302,6 +305,7 @@ function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
   const [phones, setPhones] = useState<"one" | "everyone">(() => (last?.phones === "everyone" ? "everyone" : "one"));
   const wide = useWide();
   const [editing, setEditing] = useState<number | null>(null);
+  const [picking, setPicking] = useState(false);
   /** The open seat's sheet, to bring it back to its top when Next shows the following seat. */
   const seatSheet = useRef<HTMLDivElement>(null);
   const restored = !!last?.seats?.length;
@@ -346,19 +350,7 @@ function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
       return patchSeat(all, 0, {
         ...(mine ? {} : { name: myRow?.display_name ?? me.data?.display_name ?? x.name, memberId: myRow?.id }),
         userId: me.data?.id,
-        deckId: d.id,
-        deckVersionId: d.current_version_id ?? undefined,
-        preconId: undefined,
-        deckLabel: undefined,
-        deckTyped: undefined,
-        deckPower: toDeckPower(d.power),
-        commanderName: d.commanders[0] ?? "",
-        colorIdentity: d.color_identity,
-        art: d.commander_image ?? undefined,
-        artist: d.commander_artist ?? undefined,
-        // A choice until the cards say the two can pair (deckCommanders).
-        partnerName: undefined,
-        commanderChoices: d.commanders.length > 1 ? d.commanders : undefined,
+        ...yourDeckPatch(d, true),
       });
     });
     // Only onto the seat as it was set here: a commander chosen from the deck's list meanwhile stays.
@@ -394,6 +386,19 @@ function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
   const shuffle = () => {
     setEditing(null);
     setSeats((s) => shuffled(s));
+  };
+  // "Pick decks": the chosen ones go onto the seats they were picked for.
+  const matchable = useMemo(() => matchDecks(decks.data, games.data, me.data?.id), [decks.data, games.data, me.data?.id]);
+  const seatPicks = (picks: (DeckSummary | null)[]) => {
+    setPicking(false);
+    seats.forEach((s, i) => {
+      const d = picks[i];
+      if (!d) return;
+      const patch = yourDeckPatch(d, !!me.data && s.userId === me.data.id);
+      setSeats((all) => applyDraftPatch(all, s.draftId!, patch));
+      const picked = { ...emptySeat(), ...patch };
+      void deckCommanders(d).then((c) => c && setSeats((all) => applyDraftPatch(all, s.draftId!, (now) => (stillHolds(now, picked) ? c : null))));
+    });
   };
   const layoutKey = useLayoutChoice(seats.length);
   const seatArt = (i: number) => seats[i]?.art;
@@ -517,8 +522,15 @@ function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
       {showWho && <WhoPlaying groups={groups.data ?? []} groupId={groupId} groupReady={!groupId || !!group} onGroup={chooseGroup} people={people} seats={seats} onToggle={toggle} />}
       <div className="ng-section-head">
         <h2>{format === "commander" ? "Players and decks" : "Players"}</h2>
-        {seats.length > 2 && <Button variant="quiet" size="small" onClick={shuffle}>Shuffle seats</Button>}
+        <ActionBar>
+          {/* Two decks of yours at least, or there's nothing to choose between. */}
+          {format === "commander" && seats.length > 1 && matchable.length > 1 && !games.isPending && <Button size="small" onClick={() => setPicking(true)}>Pick decks</Button>}
+          {seats.length > 2 && <Button variant="quiet" size="small" onClick={shuffle}>Shuffle seats</Button>}
+        </ActionBar>
       </div>
+      {picking && (
+        <PickDecks seats={seats} powers={seats.map((s) => seatDeckPower(s, decks.data))} decks={matchable} games={games.data} me={me.data?.id} onUse={seatPicks} onClose={() => setPicking(false)} />
+      )}
       {wide ? (
         <div className="ng-body">
           <div className="ng-seats">

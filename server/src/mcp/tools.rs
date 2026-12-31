@@ -1675,7 +1675,8 @@ pub(super) const TOOLS: &[Tool] = &[
         description: staged!(
             "Change one of their Yama decks: add cards to the main deck and remove cards from it, one copy per name \
              (name a card twice for two copies). Applying saves a new version of the deck, with your note; the old \
-             version stays in its history. If the deck changes before they apply it, it won't apply."
+             version stays in its history. If the deck changes before they apply it, it won't apply. A list has 100 \
+             cards; when they took one out of the box and haven't picked what goes in, open_slots saves it short."
         ),
         schema: || {
             json!({
@@ -1685,6 +1686,7 @@ pub(super) const TOOLS: &[Tool] = &[
                     "add": {"type": "array", "items": {"type": "string"}, "description": "Card names to add."},
                     "remove": {"type": "array", "items": {"type": "string"}, "description": "Card names to remove."},
                     "note": {"type": "string", "description": "Why, in a sentence; saved with the version."},
+                    "open_slots": {"type": "boolean", "description": "true when they took cards out and haven't said what replaces them: the list may end under 100 cards, with the slots left open (default false). Never to get past a refusal they don't know about."},
                 },
                 "required": ["deck"],
                 "additionalProperties": false,
