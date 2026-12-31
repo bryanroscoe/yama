@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/print/
   - packages/core/src/print/
-looked: 2026-12-29 fadf23287ab4 local copy, laptop and phone; the Profiles tab only: use, make, edit and delete a profile, and a reload; cards, PDF and the other tabs not repeated
+looked: 2026-12-31 2ee508b77484 local server with made-up data, laptop and phone; the double-faced choices, reprint marks and Print dialog; cards added through the API, no PDF made
 worked: 2026-12-29 e2e0271265dd every step on a real server with made-up data, laptop and phone, uploads only (MPC Autofill's and Scryfall's pictures not reached); 1100 and 900 px looked at
 ---
 
@@ -35,6 +35,7 @@ One project: its cards, the sheet and the layout, down to the PDF and the cut fi
 - The project's name is cut, with no way to see all of it (phone, 27 Dec 2026).
 - The buttons beside the name don't share a middle line: Print sits higher than Share, Undo lower (laptop, 27 Dec 2026).
 - Columns and Rows cut "As many as fit" short in the side pane (laptop, 27 Dec 2026).
+- A double-faced card's name gets a narrow column beside its two pictures, and a long word breaks ("Aberratio-n") (laptop, 31 Dec 2026).
 - The picture picker says "Filter 1 images" (27 Dec 2026).
 - The sheet preview doesn't show Missing bleed or the colour settings (Brightness and the rest); only the PDF has them (29 Dec 2026).
 

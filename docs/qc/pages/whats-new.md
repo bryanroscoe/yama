@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/pages/WhatsNew.tsx
   - web/src/whatsNew.ts
-looked: 2026-12-31 46fcbba02575 local copy with card data only and a made-up account, laptop and phone
+looked: 2026-12-31 e8698a4f064f laptop and phone, the newest entry
 worked: 2026-12-31 46fcbba02575 local copy with card data only and a made-up account, laptop and phone
 ---
 
