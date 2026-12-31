@@ -1685,6 +1685,7 @@ pub(super) const TOOLS: &[Tool] = &[
                     "add": {"type": "array", "items": {"type": "string"}, "description": "Card names to add."},
                     "remove": {"type": "array", "items": {"type": "string"}, "description": "Card names to remove."},
                     "note": {"type": "string", "description": "Why, in a sentence; saved with the version."},
+                    "open_slots": {"type": "boolean", "description": "true when they took cards out and haven't said what replaces them: the list may end under 100 cards, with the slots left open (default false). Never to get past a refusal they don't know about."},
                 },
                 "required": ["deck"],
                 "additionalProperties": false,
