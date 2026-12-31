@@ -175,7 +175,8 @@ describe("answering the one-time question", () => {
     act(() => radio("Keep my 2 public decks public").click());
     typeHandle("saget");
     await act(async () => button("Save my answer")!.click());
-    await until(() => !!button("Skip the handle"), "the handle step");
+    // It shows a moment before the last write is done with, and a press waits for that.
+    await until(() => button("Skip the handle")?.disabled === false, "the handle step");
     act(() => button("Skip the handle")!.click());
     expect(closed).toBe(1);
     expect(client.getQueryData<Sharing>(["sharing", "u1"])).toMatchObject({ handle: null, public_listed_at: "2026-11-12T00:00:00Z" });

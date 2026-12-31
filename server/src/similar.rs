@@ -61,7 +61,7 @@ pub const SHOWN: usize = 12;
 pub const MOST: usize = 40;
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/api/cards/{oracle_id}/similar", get(similar_to_card)).route("/api/decks/{id}/fits", get(fits_deck))
+    Router::new().route("/api/cards/{oracle_id}/similar", get(similar_to_card)).route("/api/decks/{id}/fits", get(fits_deck)).route("/api/decks/{id}/jobs", get(cuts::of_deck))
 }
 
 /// One card as the comparison keeps it.
@@ -81,6 +81,10 @@ struct Entry {
     /// Its first paper printing's day.
     first: Option<chrono::NaiveDate>,
     edhrec_rank: Option<i64>,
+    /// Which of [`cuts::JOBS`] it does, a bit each, and whether it does one of those or another
+    /// any deck wants.
+    jobs: u8,
+    handy: bool,
     /// Its cheapest paper printing's market price, any finish, and the price's day.
     cheapest: Option<(f64, String)>,
 }
@@ -159,6 +163,7 @@ impl Index {
             let cards: Vec<Entry> = facts
                 .iter()
                 .map(|f| {
+                    let (jobs, handy) = cuts::jobs_of(f, tags.get(&f.oracle_id).map_or(&[], Vec::as_slice));
                     let (rating, points) = rated.get(&f.oracle_id).copied().unwrap_or_default();
                     // Its mana symbols as printed: the closeness reads every color of mana alike,
                     // and Azorius Signet isn't Boros Signet.
@@ -179,6 +184,8 @@ impl Index {
                         game_changer: game_changers.contains(&f.oracle_id),
                         first: f.first,
                         edhrec_rank: f.rank,
+                        jobs,
+                        handy,
                         cheapest: f.usd.zip(f.usd_date.clone()),
                     }
                 })
@@ -220,19 +227,7 @@ impl Index {
         let about = self.traits.read(&self.nonland(deck));
         let inside: HashSet<usize> = deck.iter().map(|h| h.card).collect();
         let scored: Vec<(usize, f64)> = (0..self.cards.len()).filter(|c| !self.cards[*c].land && !inside.contains(c) && allowed(*c)).map(|c| (c, self.traits.score(&about, c))).collect();
-        let mut scores: Vec<f64> = scored.iter().map(|s| s.1).collect();
-        scores.sort_by(f64::total_cmp);
-        let best = match scores.len() {
-            0 => 0.0,
-            n => {
-                // Between the two places the share falls between.
-                let at = (n - 1) as f64 * FIT_BEST;
-                let (low, high) = (scores[at.floor() as usize], scores[at.ceil() as usize]);
-                // A few cards in a small pool may be the only ones that share anything.
-                let best = low + (high - low) * at.fract();
-                if best > 0.0 { best } else { scores[n - 1] }
-            }
-        };
+        let best = best_of(scored.iter().map(|s| s.1).collect(), FIT_BEST);
         let mut out: Vec<Fit> = scored
             .into_iter()
             .map(|(card, score)| {
@@ -259,6 +254,18 @@ impl Index {
         }
         near
     }
+}
+
+/// The score a share of `at` of them are under: what counts as having all of what a deck is about.
+fn best_of(mut scores: Vec<f64>, at: f64) -> f64 {
+    scores.sort_by(f64::total_cmp);
+    let Some(top) = scores.last() else { return 0.0 };
+    // Between the two places the share falls between.
+    let at = (scores.len() - 1) as f64 * at;
+    let (low, high) = (scores[at.floor() as usize], scores[at.ceil() as usize]);
+    let best = low + (high - low) * at.fract();
+    // A few cards may be the only ones that share anything.
+    if best > 0.0 { best } else { *top }
 }
 
 /// A card of a deck, by its place in the index, and whether it is a commander.
@@ -445,6 +452,7 @@ async fn found<const N: usize>(pool: &SqlitePool, owner: &str, index: &Index, fr
 /// One of the owner's decks as both answers read it.
 pub struct Deck {
     pub name: String,
+    version: String,
     /// The colors its cards may be: its commanders', or with none those of its main deck.
     identity: u8,
     cards: Vec<DeckCard>,
@@ -473,15 +481,15 @@ impl Room {
 
 /// The owner's own live deck, or "not found": nobody else's list is read.
 async fn deck(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<Deck> {
-    let row: Option<(String, String, Option<i64>)> = sqlx::query_as(
-        "SELECT d.name, v.cards, d.bracket FROM decks d JOIN deck_versions v ON v.id = d.current_version_id AND v.deck_id = d.id
+    let row: Option<(String, String, String, Option<i64>)> = sqlx::query_as(
+        "SELECT d.name, v.id, v.cards, d.bracket FROM decks d JOIN deck_versions v ON v.id = d.current_version_id AND v.deck_id = d.id
           WHERE d.id = ? AND d.owner_id = ? AND d.archived = 0",
     )
     .bind(id)
     .bind(owner)
     .fetch_optional(pool)
     .await?;
-    let (name, cards, given) = row.ok_or(AppError::NotFound("deck"))?;
+    let (name, version, cards, given) = row.ok_or(AppError::NotFound("deck"))?;
     let cards: Vec<DeckCard> = serde_json::from_str(&cards).map_err(anyhow::Error::from)?;
     let lead = if cards.iter().any(|c| c.board == Board::Commander) { Board::Commander } else { Board::Main };
     let of: Vec<&str> = cards.iter().filter(|c| c.board == lead).map(|c| c.oracle_id.as_str()).collect();
@@ -496,7 +504,7 @@ async fn deck(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<Deck> {
         .bind(serde_json::to_string(&played).map_err(anyhow::Error::from)?)
         .fetch_all(pool)
         .await?;
-    Ok(Deck { name, identity: colors.iter().fold(0, |a, c| a | rating::identity_bits(c)), cards, room: Room::new(given, changers) })
+    Ok(Deck { name, version, identity: colors.iter().fold(0, |a, c| a | rating::identity_bits(c)), cards, room: Room::new(given, changers) })
 }
 
 impl Deck {
@@ -602,6 +610,7 @@ async fn fits_deck(State(st): State<AppState>, CurrentUser(user): CurrentUser, P
     Ok(Json(fits(&st, &user.id, &id, p.limit.unwrap_or(SHOWN), p.max_usd).await?.0))
 }
 
+pub mod cuts;
 pub mod eval;
 mod traits;
 

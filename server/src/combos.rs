@@ -328,16 +328,37 @@ pub struct Found {
     pub cards: Vec<String>,
 }
 
+/// Whether an import has ever finished, so "no combos" can be told from "not known yet".
+pub async fn imported(pool: &SqlitePool) -> sqlx::Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM import_runs WHERE kind = ? AND error IS NULL AND finished_at IS NOT NULL)").bind(KIND).fetch_one(pool).await
+}
+
+/// Which of these cards (by oracle id) are in a stored combo made only of them.
+pub async fn pieces(pool: &SqlitePool, oracle_ids: &[&str]) -> sqlx::Result<HashSet<String>> {
+    let found: Vec<String> = sqlx::query_scalar(
+        "WITH whole AS (
+             SELECT cc.combo AS n FROM spellbook_combo_cards cc
+               JOIN spellbook_cards sc ON sc.n = cc.card
+               JOIN spellbook_combos c ON c.n = cc.combo
+              WHERE sc.oracle_id IN (SELECT value FROM json_each(?))
+              GROUP BY c.n HAVING COUNT(*) = c.cards
+         )
+         SELECT DISTINCT sc.oracle_id FROM whole
+           JOIN spellbook_combo_cards cc ON cc.combo = whole.n
+           JOIN spellbook_cards sc ON sc.n = cc.card",
+    )
+    .bind(serde_json::to_string(oracle_ids).unwrap_or_default())
+    .fetch_all(pool)
+    .await?;
+    Ok(found.into_iter().collect())
+}
+
 /// The stored combos made only of cards in `cards`' commander and main boards, at most `limit`:
 /// those of fewest cards first, then the most popular. `None` until an import has finished (a
 /// first one still running, or stopped part-way, doesn't count), so a caller can tell "no
 /// combos" from "not known yet".
 pub async fn in_list(pool: &SqlitePool, cards: &[DeckCard], limit: usize) -> sqlx::Result<Option<Vec<Found>>> {
-    let imported: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM import_runs WHERE kind = ? AND error IS NULL AND finished_at IS NOT NULL)")
-        .bind(KIND)
-        .fetch_one(pool)
-        .await?;
-    if !imported {
+    if !imported(pool).await? {
         return Ok(None);
     }
     // The list's own name for each card, by oracle id.

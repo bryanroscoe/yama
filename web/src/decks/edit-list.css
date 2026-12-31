@@ -339,6 +339,9 @@
     grid-column: 1 / -1;
     grid-template-columns: 5.5rem 5.5rem minmax(0, 1fr);
   }
+  .edit-list-hit-in:empty {
+    display: none;
+  }
   .edit-list-hit-in {
     grid-column: 1 / -1;
   }

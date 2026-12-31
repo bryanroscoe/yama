@@ -295,3 +295,89 @@ async fn a_rebuild_of_the_ratings_is_read_without_making_anyone_wait() {
     }
     panic!("the new ratings were never read");
 }
+
+/// What a deck has of each job, and what could come out of it (`GET /api/decks/{id}/jobs`).
+#[tokio::test]
+async fn a_deck_reads_its_jobs_and_what_could_come_out() {
+    let (app, pool) = app().await;
+    seed(&pool).await;
+    for (card, slug) in [("beast", "spot-removal"), ("gift", "spot-removal"), ("pest", "spot-removal"), ("draw", "draw")] {
+        sqlx::query("INSERT INTO card_tags (oracle_id, slug) VALUES (?, ?)").bind(card).bind(slug).execute(&pool).await.unwrap();
+    }
+    let (me, token) = user(&pool, "me@example.com").await;
+    let (_, other) = user(&pool, "you@example.com").await;
+    let deck = deck_of(&pool, &me, &["llanowar", "mystic", "hierarch", "beast", "gift", "pest", "draw", "land"]).await;
+    let ask = async |id: &str| send(&app, Method::GET, &format!("/api/decks/{id}/jobs"), Some(&token), None).await.1;
+
+    // Too few cards to hold to what whole decks run: the counts are said and nothing comes out.
+    let r = ask(&deck).await;
+    let count = |r: &Value, job: &str| r["jobs"].as_array().unwrap().iter().find(|j| j["job"] == job).unwrap()["count"].as_i64().unwrap();
+    assert_eq!((r["cards"].as_i64(), r["whole"].as_bool(), r["cuts"].as_array().unwrap().len()), (Some(9), Some(false), 0), "{r}");
+    // Mana creatures are ramp by their text, though nothing tags them so. A land isn't.
+    assert_eq!((count(&r, "lands"), count(&r, "ramp"), count(&r, "removal"), count(&r, "draw"), count(&r, "wipes")), (1, 3, 3, 1, 0), "{r}");
+    assert_eq!(r["jobs"][1]["cards"], serde_json::json!(["Big Mystic", "Elvish Mystic", "Llanowar Elves"]), "{r}");
+    // Green and white: Playgroup.gg's ramp for those colors.
+    assert_eq!((r["jobs"][1]["low"].as_i64(), r["jobs"][1]["typical"].as_i64(), r["jobs"][1]["high"].as_i64()), (Some(11), Some(14), Some(17)), "{r}");
+
+    // The same cards with their Forests are a whole deck.
+    let forests = serde_json::json!({"oracle_id": "forest", "name": "Forest", "qty": 91, "board": "main"});
+    sqlx::query("UPDATE deck_versions SET cards = json_insert(cards, '$[#]', json(?)) WHERE deck_id = ?").bind(forests.to_string()).bind(&deck).execute(&pool).await.unwrap();
+    let r = ask(&deck).await;
+    assert_eq!((r["cards"].as_i64(), r["whole"].as_bool(), count(&r, "lands")), (Some(100), Some(true), 92), "{r}");
+    // Every copy of a card counts, and it is named once.
+    let copies = |qty: i64| sqlx::query("UPDATE deck_versions SET cards = (SELECT json_group_array(CASE WHEN json_extract(value, '$.oracle_id') = 'draw' THEN json_set(value, '$.qty', ?) ELSE json(value) END) FROM json_each(cards)) WHERE deck_id = ?").bind(qty).bind(deck.clone()).execute(&pool);
+    copies(4).await.unwrap();
+    let four = ask(&deck).await;
+    assert_eq!((count(&four, "draw"), four["jobs"][2]["cards"].as_array().unwrap().len()), (4, 1), "{four}");
+    copies(1).await.unwrap();
+    // The worst rated of its cards first, and never the commander or a land.
+    let cuts = ids(&r["cuts"]);
+    assert_eq!((cuts[0], cuts.len()), ("pest", 7), "{r}");
+    assert!(!cuts.contains(&"lead") && !cuts.contains(&"land"), "{r}");
+    assert_eq!((r["cuts"][0]["why"]["kind"].as_str(), r["cuts"][0]["rated_above"].as_i64(), r["cuts"][0]["of"].as_i64()), (Some("weaker"), Some(6), Some(6)), "{r}");
+
+    // A card of a combo the deck has stays.
+    let version: String = sqlx::query_scalar("SELECT current_version_id FROM decks WHERE id = ?").bind(&deck).fetch_one(&pool).await.unwrap();
+    let combos = serde_json::json!([{"id": "1-2", "cards": ["Pest Problem", "Beast Within"], "results": ["Infinite pests"]}]);
+    sqlx::query(
+        "INSERT INTO deck_version_checks (version_id, source, requested_at, checked_at, bracket_tag, combos) VALUES (?1, 'commander_spellbook', 'now', 'now', 'E', ?2)
+         ON CONFLICT DO UPDATE SET checked_at = 'now', bracket_tag = 'E', combos = ?2",
+    )
+    .bind(&version)
+    .bind(combos.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let r = ask(&deck).await;
+    assert_eq!((ids(&r["cuts"]).contains(&"pest"), ids(&r["cuts"]).len(), r["in_combos"].as_i64()), (false, 5, Some(2)), "{r}");
+
+    // With no check yet, Yama's copy of Spellbook's combos keeps them, and says it could look.
+    sqlx::query("DELETE FROM deck_version_checks").execute(&pool).await.unwrap();
+    let r = ask(&deck).await;
+    assert_eq!((r["in_combos"].as_i64(), r["combos_known"].as_bool()), (Some(0), Some(false)), "{r}");
+    for sql in [
+        "INSERT INTO spellbook_cards (n, oracle_id) VALUES (1, 'pest'), (2, 'draw'), (3, 'hydra')",
+        "INSERT INTO spellbook_combos (n, id, cards, popularity, run) VALUES (1, '1-2', 2, 5, 'r'), (2, '2-3', 2, 9, 'r')",
+        "INSERT INTO spellbook_combo_cards (card, combo) VALUES (1, 1), (2, 1), (2, 2), (3, 2)",
+        "INSERT INTO import_runs (id, kind, started_at, finished_at) VALUES ('r', 'spellbook_variants', 'now', 'now')",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    let r = ask(&deck).await;
+    assert_eq!((r["in_combos"].as_i64(), r["combos_known"].as_bool()), (Some(2), Some(true)), "{r}");
+    assert!(!ids(&r["cuts"]).contains(&"pest") && !ids(&r["cuts"]).contains(&"draw"), "{r}");
+
+    // Two cards that show the same rating: neither is said to be rated higher.
+    sqlx::query("UPDATE card_ratings SET rating = 80.2 WHERE oracle_id IN ('beast', 'gift')").execute(&pool).await.unwrap();
+    sqlx::query("UPDATE card_ratings SET rating = 80.4, computed_at = '2026-12-29T00:00:00Z' WHERE oracle_id IN ('llanowar', 'mystic', 'hierarch')").execute(&pool).await.unwrap();
+    let st = crate::testutil::state().await;
+    let index = Index::load(&pool, String::new()).await.unwrap();
+    *st.similar.kept.write().unwrap() = Some(Arc::new(index));
+    let kept = AppState { pool: pool.clone(), ..st };
+    let r = cuts::read(&kept, &me, &deck).await.unwrap();
+    assert!(r.cuts.iter().all(|c| c.rated_above == 0), "{:?}", r.cuts.iter().map(|c| c.rated_above).collect::<Vec<_>>());
+
+    // Nobody else's deck.
+    let (status, _) = send(&app, Method::GET, &format!("/api/decks/{deck}/jobs"), Some(&other), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

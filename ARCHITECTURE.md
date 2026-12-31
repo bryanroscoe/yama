@@ -5485,3 +5485,14 @@ past its bracket, and anything over a price the person picks.
 **No outside deck data.** EDHREC, Moxfield, Archidekt and ScryCheck know what other people play with a
 commander, and their terms rule out taking it. The guides are used to measure, never to suggest, and
 aren't kept in the repository.
+
+**What could come out, with a reason.** A swap has two halves, so Edit the list also offers up to ten
+of the deck's own cards to take out, by the same reading of the deck: of the first ten, six in ten
+were cards the guides cut, against one in three by chance. It never changes a list, and leaves out
+the commander, lands and the pieces of combos the deck has.
+
+**What a deck has of each job is shown, not scored.** The Stats tab counts ramp, draw, removal, wipes
+and protection beside the middle half of decks of the same colors, from Playgroup.gg's published
+deck template (CC BY 4.0, a dated copy in `server/src/similar/cuts.rs`, credited on the page).
+Being outside a range moved neither the adds nor the cuts people really made, so it is said and
+moves nothing.

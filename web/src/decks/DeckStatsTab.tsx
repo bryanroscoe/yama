@@ -13,8 +13,9 @@ import { DeckResults } from "../components/DeckResults";
 import { statCards } from "../components/DeckStats";
 import { HelpPopover } from "../components/HelpPopover";
 import { NameList, useOnlineSupport } from "../components/OnlineSupport";
-import { Button, CardImage, ErrorText, Loading, Segmented, ShowMore } from "../components/ui";
+import { Button, ButtonLink, CardImage, ErrorText, Loading, Segmented, ShowMore } from "../components/ui";
 import { BuyDeck } from "./BuyDeck";
+import { besideUsual, CUTS_HASH, JOB_NAMES, jobBar, useDeckJobs } from "./deckJobs";
 import { PowerLine, ScoreTable, ScryCheckButton, useDeckAnalysis } from "./DeckAnalysis";
 import { colorShares, commanderPlace, listAnd, curveColumns, isStockConfiguration, landFaceCopies, curveSpread, DIAL, dialArc, dialPoint, groupTotal, inputsNote, marginSpan, pctWidth, playsLike, points, POWER_BANDS, REFERENCES, comparisonOf, earlierVersions, powerChange, qualityNote, stockListOf, comparisonOfDeck, otherDecks, type Reference } from "./statsTab";
 import "./deckStatsTab.css";
@@ -36,6 +37,7 @@ export function DeckStatsTab({ deck: d, onCard }: { deck: DeckView; onCard: OnCa
         <CurveSection deck={d} />
         <ColorSection cards={d.cards} />
       </div>
+      <JobsSection deckId={d.id} versionId={d.version_id} onCard={onCard} />
       {a && a.themes.length > 0 && <ThemesSection analysis={a} images={images} inDeck={inDeck} onCard={onCard} />}
       <CombosSection deckId={d.id} versionId={d.version_id} images={images} inDeck={inDeck} onCard={onCard} />
       <BracketPanel deckId={d.id} versionId={d.version_id} declared={d.bracket} gameChangers={d.game_changers} onCard={onCard} open />
@@ -425,6 +427,60 @@ export function ColorSection({ cards }: { cards: DeckEntry[] }) {
 }
 
 /* ── Themes and combos ────────────────────────────────────────────────── */
+
+/** How many lands and how much ramp, draw, removal and protection the deck has, beside other decks of its colors. */
+function JobsSection({ deckId, versionId, onCard }: { deckId: string; versionId: string | null; onCard: OnCard }) {
+  const q = useDeckJobs(versionId ? deckId : undefined, versionId);
+  const [open, setOpen] = useState<string | null>(null);
+  const r = q.data;
+  // An extra: without an answer the rest of the tab stands.
+  if (!r) return null;
+  return (
+    <section className="stats-panel" aria-labelledby="stats-jobs-h">
+      <div className="stats-head">
+        <span className="stats-title">
+          <h2 id="stats-jobs-h" className="stats-h">What the cards do</h2>
+          <HelpPopover label="what the cards do">
+            <p>Cards are counted by Scryfall's role tags, so one card can count for two jobs. Lands count only as lands.</p>
+            <p>The usual range is the middle half of decks with the same color identity: a quarter run fewer, a quarter more. Being outside it isn't wrong. A deck that wins with a wide board wants fewer board wipes.</p>
+            <p>The ranges are from <a href="https://playgroup.gg/commander/deck-template" target="_blank" rel="noreferrer">Playgroup.gg's deck template</a>, read from 355,898 decks (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>).</p>
+          </HelpPopover>
+        </span>
+        <span className="dim small">Usual ranges: Playgroup.gg, {fmtDate(r.usual_as_of)}</span>
+      </div>
+      {!r.whole && <p className="dim">The usual ranges are for a whole deck. This list has {r.cards} {r.cards === 1 ? "card" : "cards"}.</p>}
+      <ul className="job-rows">
+        {r.jobs.map((j) => {
+          const bar = jobBar(j);
+          const name = JOB_NAMES[j.job];
+          const said = r.whole ? besideUsual(j) : "";
+          return (
+            <li key={j.job} className="job-row">
+              <span className="job-name">
+                {j.cards.length > 0 ? (
+                  <Button className="name-link" aria-expanded={open === j.job} onClick={() => setOpen(open === j.job ? null : j.job)}>{name}</Button>
+                ) : name}
+              </span>
+              <b className="job-count">{j.count}</b>
+              <span className="job-bar" aria-hidden="true">
+                <span className="usual" style={{ left: `${bar.low}%`, width: `${bar.high - bar.low}%` }} />
+                <span className="have" style={{ left: `${bar.count}%` }} />
+              </span>
+              <span className="job-said">
+                <span className={said === "Usual" ? "dim" : undefined}>{said}</span>
+                <span className="dim small">{j.low} to {j.high}</span>
+              </span>
+              {open === j.job && <span className="job-cards"><NameList names={j.cards} onCard={onCard} /></span>}
+            </li>
+          );
+        })}
+      </ul>
+      {r.cuts.length > 0 && (
+        <ButtonLink className="job-cuts" to={`/decks/${deckId}/edit${CUTS_HASH}`}>See what could come out</ButtonLink>
+      )}
+    </section>
+  );
+}
 
 export function ThemesSection({ analysis: a, images, inDeck, onCard }: { analysis: DeckAnalysis; images: Images; inDeck: Set<string>; onCard: OnCard }) {
   const [all, setAll] = useState<Set<string>>(new Set());

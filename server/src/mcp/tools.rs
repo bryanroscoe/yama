@@ -1332,8 +1332,8 @@ pub(super) const TOOLS: &[Tool] = &[
         description: "Cards that do the same job as a card, or that fit one of their decks: ones they have a free copy of \
                       apart from the rest, best first. With card, its close stand-ins, and the same card under another name \
                       marked same_card; add deck to keep to cards that could go in it. With deck alone, cards of its colors \
-                      with most of what the deck is about, weighed with the card rating, and staples: strong in most decks. \
-                      Keeps to its bracket's Game Changers; no lands.",
+                      with most of what the deck is about, weighed with the card rating; staples strong in most decks; how many cards do each job \
+                      (ramp, draw, removal) beside the usual; and which could come out. Keeps to its bracket's Game Changers; no lands.",
         schema: || {
             json!({
                 "type": "object",
@@ -3528,9 +3528,24 @@ async fn similar_cards(st: &AppState, user: &User, args: &Value) -> AppResult<St
             let (found, deck) = crate::similar::similar(st, &user.id, oid, deck.as_deref(), limit).await?;
             (Some(known), similar_rows(&found.yours), similar_rows(&found.others), deck)
         }
-        (None, Some(deck)) => {
-            let (found, deck) = crate::similar::fits(st, &user.id, &deck, limit, max_usd).await?;
-            for_deck = json!({"staples": similar_rows(&found.staples), "bracket": found.bracket, "no_game_changers": found.no_game_changers});
+        (None, Some(id)) => {
+            let (found, deck) = crate::similar::fits(st, &user.id, &id, limit, max_usd).await?;
+            let has = crate::similar::cuts::read(st, &user.id, &id).await?;
+            for_deck = json!({
+                "jobs": has.jobs.iter().map(|j| json!({"job": j.job, "count": j.count, "usual": [j.low, j.typical, j.high], "cards": j.cards})).collect::<Vec<_>>(),
+                "could_come_out": has.cuts.iter().map(|c| json!({
+                    "name": c.found.hit.card.name,
+                    "why": c.why,
+                    "little_in_common": c.little,
+                    "shares": c.found.shares,
+                    "rating": c.found.hit.card.rating.as_ref().and_then(|m| m.rating),
+                    "rated_above": c.rated_above,
+                    "of": c.of,
+                })).collect::<Vec<_>>(),
+                "combos_known": has.combos_known,
+                "whole_deck": has.whole,
+                "staples": similar_rows(&found.staples), "bracket": found.bracket, "no_game_changers": found.no_game_changers,
+            });
             (None, similar_rows(&found.yours), similar_rows(&found.others), Some(deck))
         }
         (None, None) => return Err(AppError::bad("Give a card, a deck, or both.")),
@@ -3540,7 +3555,7 @@ async fn similar_cards(st: &AppState, user: &User, args: &Value) -> AppResult<St
         "deck": deck.map(|d| d.name),
         "yours": yours,
         "others": others,
-        "note": format!("yours have a free copy: a real one no deck holds, in its box or its swappable spares (free counts them). closeness (0 to 1) compares Scryfall's role tags and the rules text, so read both cards before calling one a replacement; same_card is the same words, colors, cost, type and size under another name. For a deck, order is by how much of what the deck is about a card has, with the card rating: shares names it and how many of the deck's cards have it, most_like the deck's closest cards. staples are strong in most decks of its colors, not picked for this one. bracket is the deck's own, else the least its Game Changers allow; Game Changers that would pass it are left out, all of them when no_game_changers. None of this is from results. price_usd is the default printing (another when that has none), cheapest_usd the cheapest paper printing in any finish: market references with their dates, not store quotes; null is unknown, never zero. {RATING_NOTE}"),
+        "note": format!("yours have a free copy: a real one no deck holds, in its box or its swappable spares (free counts them). closeness (0 to 1) compares Scryfall's role tags and the rules text, so read both cards before calling one a replacement; same_card is the same words, colors, cost, type and size under another name. For a deck, order is by how much of what the deck is about a card has, with the card rating: shares names it and how many of the deck's cards have it, most_like the deck's closest cards. staples are strong in most decks of its colors, not picked for this one. bracket is the deck's own, else the least its Game Changers allow; Game Changers that would pass it are left out, all of them when no_game_changers. jobs counts the deck's lands and its nonland cards by role tag; usual is the 25th, 50th and 75th percentile of decks in its colors (Playgroup.gg deck template, read 30 Dec 2026, CC BY 4.0: credit it), and outside that isn't wrong. could_come_out is its cards rated lowest for how little they share with the rest, likeliest first (why: apart, little in common and none of the usual jobs; crowded, more of a job than usual; weaker, neither): in published upgrade guides about six of the first ten were really cut. Cards of combos the deck has are left out, unless combos_known is false: then check before cutting a piece. Both are empty of advice when whole_deck is false (under 95 cards). None of this is from results. price_usd is the default printing (another when that has none), cheapest_usd the cheapest paper printing in any finish: market references with their dates, not store quotes; null is unknown, never zero. {RATING_NOTE}"),
     });
     if let (Some(out), Value::Object(more)) = (out.as_object_mut(), for_deck) {
         out.extend(more);

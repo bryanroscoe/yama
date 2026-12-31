@@ -273,7 +273,7 @@ the same:
 | What fits (now) | 9.2%, 17.8%, 33.5% | 8.8%, 17.4%, 32.5% |
 | Two that fit to one strong anywhere | 7.5%, 15.3%, 31.4% | 12.8%, 28.8%, 51.3% |
 | What fits, as offered | 9.6%, 17.3%, 33.2% | 7.8%, 16.4%, 31.0% |
-| Two to one, as offered | 8.6%, 15.6%, 32.7% | 11.4%, 25.2%, 47.5% |
+| Two to one, as offered | 7.4%, 14.9%, 32.4% | 11.5%, 24.8%, 47.9% |
 
 **As offered** leaves out the Game Changers a deck's bracket has no room for, as the page does, and
 still counts the ones that were added as missed: a guide's deck by its own Game Changers, a plan's as
@@ -293,6 +293,48 @@ to one is what a reader of both lists would see; the page shows them apart.
 
 It reads words, not games. It can't tell a card a deck lacks from one it has enough of, and guides
 agree with each other only in part, so a card missing from them isn't wrong.
+
+## What could come out?
+
+`GET /api/decks/{id}/jobs` (`server/src/similar/cuts.rs`), for the owner's own deck. It answers two
+things the list of adds can't: what the deck already has enough of, and which card makes the room.
+
+**What the cards do.** Lands, by quantity, and nonland cards by Scryfall's role tags: `ramp` (or
+"{T}: Add" on the front, which Scryfall leaves untagged on Arcane Signet), `draw`, `spot-removal`
+that isn't also a `sweeper`, `sweeper`, and `protection`. One card can do two jobs. Beside each is the
+range from the 25th to the 75th percentile of decks with the same color identity, from
+[Playgroup.gg's deck template](https://playgroup.gg/commander/deck-template) (355,898 decks, read
+30 Dec 2026, CC BY 4.0, credited where it shows). Playgroup.gg counts from the same tags, and stock
+precons counted this way sit close to its middle numbers. A list under 95 cards isn't held to them.
+
+**What could come out.** For each nonland card but the commander, the deck's traits are read again
+without that card, and
+
+- points = rating + 20 × log10(score ÷ the score a tenth of the deck's cards beat + 0.03),
+
+lowest first, ten at most. A card of a combo the deck has stays: one in Yama's weekly copy of
+Commander Spellbook's combos, which needs no check of the deck, or one its last check found. So does
+a card with no rating to go by. Each says one reason: it shares little with the deck and does
+none of those jobs, nor finds or counters anything; the deck has more of its job than usual; or how
+many of the deck's other cards are rated higher.
+
+**Measured** (31 Dec 2026, the same command and files as above): of the first ten offered, the share
+people really cut, against what any ten would find. Pieces of combos a deck had are left out of both,
+as they are on the page.
+
+| Order | Guides (24 decks, 492 cuts) | Bryan's plans (20 decks, 565 cuts) |
+|---|---|---|
+| By chance | 34.1% | 47.2% |
+| Lowest rating | 54.6% | 69.0% |
+| What could come out | 60.8% | 76.5% |
+
+- The weight of 20 was the best of 10, 20, 35 and 50 on these same decks, so expect a little less.
+- **Tried and dropped**: a penalty for a job the deck has more of than usual, which neither helped nor
+  hurt, so it is a reason and doesn't move a card; closeness to the deck's five nearest cards; mana
+  value; a bonus for doing a basic job; and offering every card with little in common and no basic job,
+  which past the first ten were cut no more often than chance.
+- Pushing adds that fill a job the deck is short of found no more of the guides' cards. A shortage is
+  shown for the player to weigh.
 
 ## Where it shows
 
