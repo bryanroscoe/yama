@@ -2,6 +2,7 @@
 // cut guides clipped around the feed note, registration marks, corner clearing, sheet label and
 // turn-over feed directions, drawn from the same layout and chrome code as the PDF.
 import {
+  backCutLayout,
   backFaceBeside,
   backsTurned,
   cellOf,
@@ -30,6 +31,7 @@ import {
   type PrintProject,
   type PrintSettings,
   type RoundRect,
+  type SheetOptions,
   type SplitBackPairing,
   type YamaPictureSpec,
 } from "@yama/core/print";
@@ -119,6 +121,7 @@ export function SheetPreview({
   size = "small",
   made,
   pairSplitBacks,
+  cutMarks = "front",
 }: {
   project: PrintProject;
   placed: Placed[];
@@ -143,6 +146,7 @@ export function SheetPreview({
   made?: string;
   /** One-time backs-only opposite-face pairing for split double-faced slots. */
   pairSplitBacks?: SplitBackPairing;
+  cutMarks?: SheetOptions["cutMarks"];
 }) {
   const s = project.settings;
   const g = grid(s);
@@ -162,12 +166,15 @@ export function SheetPreview({
   });
   const rawAvoid = [chrome.noteBox, ...chrome.labelBoxes].filter((r) => r !== undefined);
   const backAvoid = side === "back" && s.backRotate ? rawAvoid.map((r) => turnedBox(r, { x: W / 2, y: H / 2 }, -s.backRotate)) : rawAvoid;
-  const lines = guideLines(g, s, placed.map((p) => p.slot), side, backAvoid);
-  const rotatedChrome = [...chrome.label, ...chrome.note].filter((op) => !op.unrotated);
-  const fixedChrome = [...chrome.label, ...chrome.note].filter((op) => op.unrotated);
-  const marks = side === "front" ? registrationMarks(g, s).marks : [];
-  // The fronts' corners left white around Silhouette Card Maker's marks, as the PDF does.
-  const clearing = side === "front" ? cornerClearing(g, s) : null;
+  const markedBack = side === "back" && cutMarks !== "front";
+  const lines = markedBack ? [] : guideLines(g, s, placed.map((p) => p.slot), side, backAvoid);
+  const chromeOps = markedBack ? [] : [...chrome.label, ...chrome.note];
+  const rotatedChrome = chromeOps.filter((op) => !op.unrotated);
+  const fixedChrome = chromeOps.filter((op) => op.unrotated);
+  // As in the PDF, the back's registration layer follows the artwork inside its rotation.
+  const markSettings = markedBack ? backCutLayout(s, []).settings : side === "front" && cutMarks !== "back" ? s : null;
+  const marks = markSettings ? registrationMarks(g, markSettings).marks : [];
+  const clearing = markSettings ? cornerClearing(g, markSettings) : null;
   const clipId = `pp-clear-${useId().replace(/[^A-Za-z0-9_-]/g, "")}`;
   const tileId = `pp-tile-${useId().replace(/[^A-Za-z0-9_-]/g, "")}`;
   const skipped = new Set(s.skip);
@@ -302,18 +309,20 @@ export function SheetPreview({
             {lines.map((l, i) => (
               <line key={i} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} stroke={s.guideColor} strokeWidth={Math.max(0.2, fromPt(s.guideWidth))} strokeDasharray={s.guideStyle === "dashed" ? "1.06 0.7" : undefined} />
             ))}
-            {clearing?.zones.map((z, i) => (
-              <g key={`c${i}`}>
-                <clipPath id={`${clipId}-${i}`}>
-                  <rect x={z.x} y={z.y} width={z.w} height={z.h} />
-                </clipPath>
-                {/* The fill reaches past its clip, as the PDF's does (FILL_PAST): ending on the clip's edge drew a white hairline across the cards. */}
-                <path clipPath={`url(#${clipId}-${i})`} fill="#fff" fillRule="evenodd" d={`M${z.x - PAST_MM} ${z.y - PAST_MM}h${z.w + 2 * PAST_MM}v${z.h + 2 * PAST_MM}h${-z.w - 2 * PAST_MM}Z ${clearing.keep.map(roundRect).join(" ")}`} />
-              </g>
-            ))}
-            {marks.map((m, i) => (
-              <rect key={`m${i}`} x={m.x} y={m.y} width={m.w} height={m.h} fill="#000" />
-            ))}
+            <g transform={markedBack ? `translate(${s.backOffsetX} ${s.backOffsetY})` : undefined}>
+              {clearing?.zones.map((z, i) => (
+                <g key={`c${i}`}>
+                  <clipPath id={`${clipId}-${i}`}>
+                    <rect x={z.x} y={z.y} width={z.w} height={z.h} />
+                  </clipPath>
+                  {/* The fill reaches past its clip, as the PDF's does (FILL_PAST): ending on the clip's edge drew a white hairline across the cards. */}
+                  <path clipPath={`url(#${clipId}-${i})`} fill="#fff" fillRule="evenodd" d={`M${z.x - PAST_MM} ${z.y - PAST_MM}h${z.w + 2 * PAST_MM}v${z.h + 2 * PAST_MM}h${-z.w - 2 * PAST_MM}Z ${clearing.keep.map(roundRect).join(" ")}`} />
+                </g>
+              ))}
+              {marks.map((m, i) => (
+                <rect key={`m${i}`} x={m.x} y={m.y} width={m.w} height={m.h} fill="#000" />
+              ))}
+            </g>
             {cuts.map((t, i) => (
               <rect key={`cut${i}`} className="pp-cut-line" x={t.x} y={t.y} width={t.w} height={t.h} rx={radius ?? 0} ry={radius ?? 0} fill="none" />
             ))}

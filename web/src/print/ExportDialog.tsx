@@ -231,7 +231,7 @@ function ScmNote({ s }: { s: PrintSettings }) {
 const hasCutSteps = (s: PrintSettings) => s.registration !== "none" && !(s.registration === "scm" && ("problem" in scmFor(s) || scmProblem(s)));
 
 /** How to print and cut the sheets with Silhouette Studio (SCM or custom Silhouette layout). */
-function SilhouetteCut({ s, slots }: { s: PrintSettings; slots: number[] }) {
+function SilhouetteCut({ s, slots, backMarks }: { s: PrintSettings; slots: number[]; backMarks: boolean }) {
   if (!hasCutSteps(s)) return null;
   return (
     <Details
@@ -250,7 +250,7 @@ function SilhouetteCut({ s, slots }: { s: PrintSettings; slots: number[] }) {
         </p>
       }
     >
-      <ScmSteps s={s} slots={slots} />
+      <ScmSteps s={s} slots={slots} backMarks={backMarks} />
     </Details>
   );
 }
@@ -593,31 +593,41 @@ export function ExportDialog({
     const words = mine ? profileWords(project.settings, profiles.data?.profiles) : undefined;
     return words && oneTime ? { ...words, profile: null, changedFrom: words.profile ?? words.changedFrom } : words;
   };
-  const [backRequested, setBackRequested] = useState(false);
-  const canCutBack = mode === "duplex" && s.flip === "hand-same" && s.landscape && s.page === "a4"
+  const [requestedMarks, setRequestedMarks] = useState<NonNullable<SheetOptions["cutMarks"]>>("front");
+  const [fileSide, setFileSide] = useState<"front" | "back">("front");
+  const canCutBack = mode !== "fronts" && s.flip === "hand-same" && s.landscape && s.page === "a4"
     && s.cutMat === "electrostatic" && !studio3Problem(s);
-  const cutFromBack = canCutBack && backRequested;
-  const problem = printProblem(effectiveGrid, mode) ?? (cutFromBack ? backMarkProblem(s) : null);
-  // Silhouette Card Maker's marks with no template for this paper and card: nothing would cut it (ScmNote says why).
+  const cutMarks = canCutBack ? requestedMarks : "front";
+  const both = cutMarks === "both";
+  const backMarks = cutMarks !== "front";
+  // The file selector changes only the cutter downloads, never the PDF or its validation.
+  const cutFromBack = cutMarks === "back" || (both && fileSide === "back");
+  const problem = printProblem(effectiveGrid, mode) ?? (backMarks ? backMarkProblem(effectiveSettings) : null);
   const noScmTemplate = s.registration === "scm" && "problem" in scmFor(s);
   const studio3Issue = s.registration !== "none" ? studio3Problem(s) : null;
   const frontSlots = cutSlotsFor(s, activeProject, pages ?? undefined);
-  const { settings: cutSettings, slots: cutSlots } = cutFromBack ? backCutLayout(s, frontSlots) : { settings: s, slots: frontSlots };
-  const cutName = activeProject.name + (cutFromBack ? " (back cut)" : "");
+  const front = { settings: s, slots: frontSlots };
+  const back = backMarks ? backCutLayout(s, frontSlots) : null;
+  const cutSlots = cutFromBack && back ? back.slots : frontSlots;
+  const cutName = activeProject.name + (cutFromBack ? " (backs up)" : both ? " (fronts up)" : "");
+  const pdfName = activeProject.name + (both ? " (marks on both sides)" : backMarks ? " (back cut)" : "");
   const cutProject = (p: PrintProject) => cutFromBack ? { ...p, settings: backCutLayout(p.settings, []).settings } : p;
-  const { pageW: cutPageW, pageH: cutPageH, trims: rawCutTrims } = sheetTrims(cutSettings, cutSlots);
-  const cutBorderIssue = s.registration !== "none" && !g.problem ? cutBorderProblem(cutPageW, cutPageH, cutTrims(rawCutTrims, s), s) : null;
+  const borderIssue = ({ settings, slots }: typeof front) => {
+    if (s.registration === "none" || g.problem) return null;
+    const { pageW, pageH, trims } = sheetTrims(settings, slots);
+    return cutBorderProblem(pageW, pageH, cutTrims(trims, settings), settings);
+  };
+  const cutBorderIssue = (cutMarks !== "back" ? borderIssue(front) : null) ?? (back && borderIssue(back));
   const chosenSheetLayouts = new Set((pages ?? all.map((_, i) => i)).map((i) => (all[i] ?? []).map((pl) => pl.slot).join(",")));
   const mixedCutSheets = chosenSheetLayouts.size > 1;
-  // Check the occupied slots as viewed from the side carrying the marks.
+  // Show conflicts from either face in the project's original slot numbering.
   const occupied = [...new Set((pages ?? []).flatMap((i) => all[i]?.map((pl) => pl.slot) ?? []))];
-  const underMarks = cutFromBack
-    ? slotsUnderMarks(g, cutSettings, cutSlots).map((slot) => frontSlots[cutSlots.indexOf(slot)]!)
-    : mode !== "backs" ? slotsUnderMarks(g, s, occupied) : [];
-  // Cards in a Cameo 5 Alpha's scan bands (4 marks): the scan can pass and the cut still land off.
+  const frontHits = cutMarks === "back" ? [] : slotsUnderMarks(g, s, frontSlots);
+  const backHits = back ? slotsUnderMarks(g, back.settings, back.slots).map((slot) => frontSlots[back.slots.indexOf(slot)]!) : [];
+  const underMarks = [...new Set([...(mode === "backs" ? [] : frontHits.filter(i => occupied.includes(i))), ...backHits])];
   const banded = mode !== "backs" ? slotsInAlphaBands(g, s, occupied) : [];
-  const cutScanBlocked = slotsUnderMarks(g, cutSettings, cutSlots).length > 0 || slotsInAlphaBands(g, s, cutSlots).length > 0;
-  const backBlocked = cutFromBack && (!!problem || cutScanBlocked || !!cutBorderIssue);
+  const cutScanBlocked = frontHits.length > 0 || backHits.length > 0 || slotsInAlphaBands(g, s, cutSlots).length > 0;
+  const backBlocked = backMarks && (!!problem || cutScanBlocked || !!cutBorderIssue);
   const sizes = sheetSizes(g, s);
   const exportSheets = Math.max(1, (pages ?? all).length);
   const noteText = mode === "duplex" ? `PAGE ${2 * exportSheets}: ${feedWords(s)}` : `BACKS: ${feedWords(s)}`;
@@ -695,7 +705,8 @@ export function ExportDialog({
           ].filter(Boolean)
         : [];
       const verb = opened === "preview-app" ? "opened in Preview" : opened === "tab" ? "opened in a new tab" : "is ready";
-      setDone(`${name} ${verb} (${(blob.size / 1048576).toFixed(1)} MB)${did.length ? `: ${did.join(", ")}` : ""}. Print it on paper size ${sizeWords(s)}, at actual size (100%), not "Fit".`);
+      const printTip = cut ? "" : ` Print it on paper size ${sizeWords(s)}, at actual size (100%), not "Fit".`;
+      setDone(`${name} ${verb} (${(blob.size / 1048576).toFixed(1)} MB)${did.length ? `: ${did.join(", ")}` : ""}.${printTip}`);
       if (cut && mine) noteCutFile(qc, projectId, up(s), cut);
       if (log && mine) {
         const placed = (pages ?? []).flatMap((i) => all[i] ?? []);
@@ -838,6 +849,7 @@ export function ExportDialog({
                 </div>
                 <SheetPreview
                   project={effectiveProject}
+                  cutMarks={cutMarks}
                   placed={all[previewSheetIdx] ?? []}
                   side={previewSide}
                   sheet={previewSheetIdx}
@@ -907,21 +919,35 @@ export function ExportDialog({
           ["duplex", "Fronts and backs"],
           ["backs", "Backs only"],
         ]}
-        onChange={(next) => { setBackRequested(false); setMode(next); }}
+        onChange={(next) => { if (next !== mode) { setRequestedMarks("front"); setFileSide("front"); setMode(next); setDone(null); } }}
         disabled={!!busy}
       />
-      {canCutBack && (
-        <CheckRow checked={cutFromBack} disabled={!!busy} onChange={(e) => setBackRequested(e.target.checked)}>
-          Cut from the back (experimental)
+      {canCutBack && mode === "duplex" && (
+        <>
+          <h3>Cutting marks</h3>
+          <Segmented
+            label="Cutting marks"
+            value={cutMarks}
+            options={[["front", "Front"], ["back", "Back"], ["both", "Both sides"]]}
+            disabled={!!busy}
+            onChange={(side) => { if (side !== cutMarks) { setRequestedMarks(side); setFileSide("front"); setDone(null); } }}
+          />
+        </>
+      )}
+      {canCutBack && mode === "backs" && (
+        <CheckRow checked={backMarks} disabled={!!busy} onChange={(e) => { setRequestedMarks(e.target.checked ? "back" : "front"); setDone(null); }}>
+          Add cutting marks to the backs
         </CheckRow>
       )}
-      {cutFromBack && (
+      {backMarks && (
         <p className="small">
-          For this export only. Download the PDF and matching Studio file together before changing modes.
-          The PDF puts the marks on the backs and leaves off back labels and guides. The builder preview shows the usual front cut.
+          {both
+            ? "This PDF has marks on both sides. Cut once per sheet. Choose the file for the side facing up on the mat."
+            : "Use the back cut file with the backs facing up on the mat."}{" "}
+          Print the fronts first. Backs have no feed arrows, labels or guides. Back cutting is experimental. The builder previews the front cut.
         </p>
       )}
-      {mode !== "fronts" && <FeedGuide settings={s} noteText={noteText} cutFromBack={cutFromBack} />}
+      {mode !== "fronts" && <FeedGuide settings={s} noteText={noteText} cutFromBack={mode === "duplex" && cutMarks === "back"} />}
       {feedIssue && (
         <p className="small">
           <StatusPill tone="warn">Check</StatusPill> {feedIssue}
@@ -1082,6 +1108,7 @@ export function ExportDialog({
                   <div className="pp-export-back-preview">
                     <SheetPreview
                       project={effectiveProject}
+                      cutMarks={cutMarks}
                       placed={all[selectedPages[0]!] ?? []}
                       side="back"
                       sheet={selectedPages[0]!}
@@ -1173,8 +1200,8 @@ export function ExportDialog({
             onClick={() =>
               void run(
                 "Getting the pictures",
-                (signal, onProgress, now) => buildPdf(now(effectiveProject), mode, { ...(cutFromBack ? { cutFromBack } : {}), pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress, profile: wordsFor(!!activeOverride) }),
-                fileName({ name: cutName + suffix }, "pdf"),
+                (signal, onProgress, now) => buildPdf(now(effectiveProject), mode, { ...(backMarks ? { cutMarks } : {}), pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress, profile: wordsFor(!!activeOverride) }),
+                fileName({ name: pdfName + suffix }, "pdf"),
                 mode,
               )
             }
@@ -1187,8 +1214,8 @@ export function ExportDialog({
             onClick={() =>
               void run(
                 "Getting the pictures",
-                (signal, onProgress, now) => buildPdf(now(effectiveProject), mode, { ...(cutFromBack ? { cutFromBack } : {}), pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress, profile: wordsFor(!!activeOverride) }),
-                fileName({ name: cutName + suffix }, "pdf"),
+                (signal, onProgress, now) => buildPdf(now(effectiveProject), mode, { ...(backMarks ? { cutMarks } : {}), pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress, profile: wordsFor(!!activeOverride) }),
+                fileName({ name: pdfName + suffix }, "pdf"),
                 mode,
                 { deliver: "open" },
               )
@@ -1220,6 +1247,12 @@ export function ExportDialog({
       {!!error && <ErrorText error={error} small />}
       {s.registration !== "none" && !g.problem && (
         <>
+          {both && (
+            <>
+              <h3>Cut file for</h3>
+              <Segmented label="Cut file for" value={fileSide} options={[["front", "Fronts up"], ["back", "Backs up"]]} disabled={!!busy} onChange={(side) => { setFileSide(side); setDone(null); }} />
+            </>
+          )}
           {cutBorderIssue && (
             <p className="small">
               <StatusPill tone="warn">Check</StatusPill> {cutBorderIssue}
@@ -1229,20 +1262,20 @@ export function ExportDialog({
             {!studio3Issue && (
               <Button
                 size="small"
-                disabled={backBlocked || !!busy || !pages || !sheets || !!cutBorderIssue || !rawCutTrims.length}
+                disabled={backBlocked || !!busy || !pages || !sheets || !!cutBorderIssue || !cutSlots.length}
                 onClick={() => void run("Writing the Studio file", (_, __, now) => cutTemplateStudio3File(cutProject(now(activeProject)).settings, activeProject, cutSlots), (x) => studio3FileName(cutName, x), undefined, { cut: "studio3" })}
               >
-                {s.cutMat === "electrostatic" ? "Studio file (.studio3, Electrostatic)" : "Studio file (.studio3)"}
+                {both ? (cutFromBack ? "Back cut (.studio3)" : "Front cut (.studio3)") : s.cutMat === "electrostatic" ? "Studio file (.studio3, Electrostatic)" : "Studio file (.studio3)"}
               </Button>
             )}
-            <Button size="small" variant="outline" disabled={backBlocked || !!busy || !pages || !sheets || !rawCutTrims.length || cutScanBlocked} onClick={() => void run("Drawing the cut test", (_, __, now) => cutTestPdf(cutProject(now(activeProject)).settings, activeProject, cutSlots, wordsFor(false), cutFromBack), cutFromBack ? "Back cut test sheet.pdf" : "Cut test sheet.pdf")}>
+            <Button size="small" variant="outline" disabled={backBlocked || !!busy || !pages || !sheets || !cutSlots.length || cutScanBlocked} onClick={() => void run("Drawing the cut test", (_, __, now) => cutTestPdf(cutProject(now(activeProject)).settings, activeProject, cutSlots, wordsFor(false), cutFromBack), cutFromBack ? "Back cut test sheet.pdf" : both ? "Front cut test sheet.pdf" : "Cut test sheet.pdf")}>
               Cut test sheet (PDF)
             </Button>
             {studio3Issue && (
               <Button
                 size="small"
                 variant="outline"
-                disabled={backBlocked || !!busy || !pages || !sheets || !rawCutTrims.length}
+                disabled={backBlocked || !!busy || !pages || !sheets || !cutSlots.length}
                 onClick={() => void run("Writing the DXF", (_, __, now) => cutTemplateDxfFile(cutProject(now(activeProject)).settings, activeProject, cutSlots), (x) => cutFileName(cutName, x, "dxf"), undefined, { cut: "dxf" })}
               >
                 Cutting template (DXF)
@@ -1270,7 +1303,7 @@ export function ExportDialog({
             <li>Test one dry sheet of the same stock before a batch. Check both faces for alignment, fray and ink transfer. Cutting from the back may move the rough edge to the front.</li>
           </ol>
         </Details>
-      ) : <SilhouetteCut s={s} slots={cutSlots} />}
+      ) : <SilhouetteCut s={s} slots={cutSlots} backMarks={backMarks} />}
 
       <Details label="Printing tips">
         <ul className="small pp-tips">
@@ -1332,10 +1365,10 @@ export function ExportDialog({
           >
             Card pictures (ZIP)
           </Button>
-          <Button disabled={backBlocked || !!busy || !pages || !sheets || !!g.problem || !rawCutTrims.length} onClick={() => void run("Writing the DXF", (_, __, now) => cutTemplateDxfFile(cutProject(now(activeProject)).settings, activeProject, cutSlots), (x) => cutFileName(cutName, x, "dxf"), undefined, { cut: "dxf" })}>
+          <Button disabled={backBlocked || !!busy || !pages || !sheets || !!g.problem || !cutSlots.length} onClick={() => void run("Writing the DXF", (_, __, now) => cutTemplateDxfFile(cutProject(now(activeProject)).settings, activeProject, cutSlots), (x) => cutFileName(cutName, x, "dxf"), undefined, { cut: "dxf" })}>
             Cutting template (DXF)
           </Button>
-          <Button disabled={backBlocked || !!busy || !pages || !sheets || !!g.problem || !rawCutTrims.length} onClick={() => void run("Drawing the template", (_, __, now) => cutTemplate(cutProject(now(activeProject)), cutSlots), (x) => cutFileName(cutName, x, "svg"), undefined, { cut: "svg" })}>
+          <Button disabled={backBlocked || !!busy || !pages || !sheets || !!g.problem || !cutSlots.length} onClick={() => void run("Drawing the template", (_, __, now) => cutTemplate(cutProject(now(activeProject)), cutSlots), (x) => cutFileName(cutName, x, "svg"), undefined, { cut: "svg" })}>
             Cutting template (SVG)
           </Button>
           <Button disabled={cutFromBack || !!busy || !!grid(calibrationSheetSettings(s)).backProblem} onClick={() => void run("Drawing the sheet", (_, __, now) => calibrationPdf(now(activeProject).settings, wordsFor(false)), "Calibration sheet.pdf", "alignment")}>

@@ -894,20 +894,53 @@ it("opts into matching back marks and Studio slots for one manual duplex export"
   const project = makeProject(2);
   project.settings = scmSettings({ ...project.settings, page: "a4", pageW: 210, pageH: 297, flip: "hand-same", cutMat: "electrostatic" });
   await show(project);
-  const toggle = () => [...document.querySelectorAll("label")].find(l => l.textContent?.includes("Cut from the back"))?.querySelector("input");
+  const toggle = () => findButton("Back");
   expect(toggle()).toBeUndefined();
   await act(async () => findButton("Fronts and backs")!.click());
-  expect(toggle()?.checked).toBe(false);
+  expect(toggle()?.getAttribute("aria-pressed")).toBe("false");
   await act(async () => toggle()!.click());
   expect(document.body.textContent).toContain("backs up");
   expect(document.body.textContent).not.toContain("Square (■) end");
   expect(document.body.textContent).not.toContain("fronts up");
   await act(async () => findButton("Make the PDF")!.click());
-  expect(mocks.buildPdf.mock.calls[0]![2]).toMatchObject({ cutFromBack: true });
+  expect(mocks.buildPdf.mock.calls[0]![2]).toMatchObject({ cutMarks: "back" });
   await act(async () => findButton("Studio file (.studio3, Electrostatic)")!.click());
   expect(mocks.cutTemplateStudio3File.mock.calls[0]![2]).toEqual([4, 5]);
-  expect(mocks.saveFile.mock.calls[1]![1]).toContain("back cut");
+  expect(mocks.saveFile.mock.calls[1]![1]).toContain("backs up");
   await act(async () => findButton("Fronts")!.click());
   await act(async () => findButton("Fronts and backs")!.click());
-  expect(toggle()?.checked).toBe(false);
+  expect(toggle()?.getAttribute("aria-pressed")).toBe("false");
+});
+
+it("keeps both faces marked while switching between matching front and back files", async () => {
+  const project = makeProject(2);
+  project.settings = { ...scmSettings({ ...project.settings, page: "a4", flip: "hand-same", cutMat: "electrostatic" }), registration: "silhouette", registrationInset: 10, skip: [1], offsetY: 0.3 };
+  await show(project);
+  const click = (name: string) => act(async () => findButton(name)!.click());
+  await click("Fronts and backs");
+  await click("Both sides");
+  expect(document.body.textContent).toContain("Print the fronts first");
+  expect(document.body.textContent).not.toContain("either side can go first");
+  await click("Make the PDF");
+  await click("Front cut (.studio3)");
+  await click("Backs up");
+  await click("Back cut (.studio3)");
+  await click("Make the PDF");
+  expect(mocks.buildPdf.mock.calls.map(c => c[2].cutMarks)).toEqual(["both", "both"]);
+  expect(mocks.cutTemplateStudio3File.mock.calls.map(c => [c[0].offsetY, c[0].skip, c[2]])).toEqual([
+    [0.3, [1], [0, 2]], [-0.3, [5], [4, 6]],
+  ]);
+  expect(mocks.saveFile.mock.calls.map(c => c[1])).toEqual([
+    expect.stringContaining("marks on both sides"), expect.stringContaining("fronts up"),
+    expect.stringContaining("backs up"), mocks.saveFile.mock.calls[0]![1],
+  ]);
+  await click("Backs only");
+  expect(findButton("Both sides")).toBeUndefined();
+  const addMarks = [...document.querySelectorAll("label")].find(l => l.textContent?.includes("Add cutting marks"))!.querySelector("input")!;
+  expect(addMarks.checked).toBe(false);
+  await act(async () => addMarks.click());
+  await click("Make the PDF");
+  expect(mocks.buildPdf.mock.calls.at(-1)!.slice(1)).toMatchObject(["backs", { cutMarks: "back" }]);
+  await click("Studio file (.studio3, Electrostatic)");
+  expect(mocks.cutTemplateStudio3File.mock.calls.at(-1)![2]).toEqual([4, 6]);
 });

@@ -326,3 +326,17 @@ describe("SheetPreview WYSIWYG parity with PDF", () => {
     expect(toggled).toEqual([placedKey(placed[0]!), placedKey(placed[1]!)]);
   });
 });
+
+it("previews the marked back with the artwork offset and no guides or labels", async () => {
+  const p = makeProject(scmLetter({ page: "a4", pageW: 210, pageH: 297, flip: "hand-same", cutMat: "electrostatic", backOffsetX: 0.1, backOffsetY: -1.9 }));
+  const placed = paginate(p.cards, p.settings, grid(p.settings))[0]!;
+  const marks = () => host.querySelectorAll('.pp-guides rect[fill="#000"]');
+  await render(<SheetPreview project={p} placed={placed} side="back" cutMarks="both" label="Backs" />);
+  expect(marks()).toHaveLength(5);
+  expect(marks()[0]!.parentElement!.getAttribute("transform")).toBe("translate(0.1 -1.9)");
+  expect(host.querySelectorAll(".pp-guides :is(text, polygon, line)")).toHaveLength(0);
+  await render(<SheetPreview project={p} placed={placed} side="front" cutMarks="back" label="Fronts" />);
+  expect(marks()).toHaveLength(0);
+  await render(<SheetPreview project={p} placed={placed} side="front" cutMarks="both" label="Fronts" />);
+  expect(marks()).toHaveLength(5);
+});

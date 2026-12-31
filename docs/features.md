@@ -549,16 +549,20 @@ included. Marking changes no setting.
   name, type, colour, mana value); a small label on each sheet (project, sheet, side) in the bottom
   or left margin. The sheets show as they'll print, page by page, fronts or backs; tap a card to
   change its picture.
-- **Cut from the back** is an experimental, one-export choice under **Fronts and backs** for
-  A4 landscape, same end first by hand, Electrostatic Mat and Studio-compatible three marks.
-  Front cutting remains the default. Calibrate duplex alignment with the usual front-cut pair
-  first. Download the new PDF and matching back cut file together. Only the backs carry marks,
-  which move and turn with the artwork. Cut files reflect occupied rows and grid placement,
+- **Cutting marks** under **Fronts and backs** lets you choose Front (default), Back or Both
+  sides for A4 landscape, same end first by hand, Electrostatic Mat and Studio-compatible three
+  marks. For separate print runs, print Fronts, then choose **Add cutting marks to the backs**
+  under **Backs only**. Back cutting is experimental. These choices apply to one export.
+  With both sides marked, choose **Fronts up** or **Backs up** under **Cut file for** to download
+  the matching Studio file, cut test or template. This leaves the PDF unchanged. Cut each sheet
+  once, from the chosen side. To compare edges, use two sheets. The builder previews front cuts.
+  Calibrate duplex alignment with the usual front-cut pair first. Back marks move and turn
+  with the artwork. Cut files reflect occupied rows and grid placement,
   keeping the mat's cutter correction in machine coordinates. The standalone cut test uses that
   back view. Read the remaining error facing the marks. The combined calibration reader assumes
   front cuts and cannot read a back cut.
   On the ET-8550 use actual size, manual feed and the same end first. Try plain paper, then one
-  fully dry sheet of Crowned 313 gsm. Load backs up, long edge first, square upper left on the
+  fully dry sheet of Crowned 313 gsm. For a back cut, load backs up, long edge first, square upper left on the
   powered Electrostatic Mat. Choose CAMEO 5 in Studio on the Alpha for the three-mark file.
   Cancel on a failed scan. Check alignment and both edges before a batch. Physical registration
   and any improvement in fraying are unverified.
