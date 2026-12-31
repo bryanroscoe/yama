@@ -22,6 +22,12 @@ describe("which decks can be picked", () => {
     expect(matchDecks(decks, [], "me").map((d) => d.deck.id)).toEqual(["a", "open-slot"]);
   });
 
+  it("leaves out a deck whose cards you mostly don't have, once you record copies", () => {
+    const decks = [deck("built", 6, { owned: 70, proxies: 19 }), deck("idea", 6, { owned: 30, proxies: 0 }), deck("unknown", 6)];
+    expect(matchDecks(decks, [], "me").map((d) => d.deck.id)).toEqual(["built"]);
+    expect(matchDecks([deck("a", 6, { owned: 0 }), deck("b", 6)], [], "me")).toHaveLength(2);
+  });
+
   it("knows when each was last out, lent ones and older versions too", () => {
     const decks = [deck("a", 6), deck("b", 6), deck("c", 6)];
     const games = [

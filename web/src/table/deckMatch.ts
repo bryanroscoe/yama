@@ -23,6 +23,8 @@ export const FAR = 0.7;
 const RESTED_DAYS = 60;
 /** A list this short is still being built, not a deck with a slot open. */
 const FEWEST_CARDS = 95;
+/** The share of a deck's cards, proxies included, that says it's built; for accounts that record copies. */
+const BUILT = 0.8;
 
 /** Whether the deck sat at this game: its own list, its name on a lent seat, or your seat's commander. */
 function satWith(deck: DeckSummary, s: GameRow["seats"][number], me?: string): boolean {
@@ -43,10 +45,13 @@ function lastPlayed(deck: DeckSummary, games: GameRow[], me?: string): string | 
 
 /**
  * The decks that can be picked: your Commander decks as built (not their other configurations, nor
- * a deck only planned), with a whole list and a power level to compare by.
+ * a deck only planned or mostly missing), with a whole list and a power level to compare by.
  */
 export function matchDecks(decks: DeckSummary[] | undefined, games: GameRow[] | undefined, me?: string): MatchDeck[] {
+  const copies = (d: DeckSummary) => (d.owned ?? 0) + (d.proxies ?? 0);
+  const records = (decks ?? []).some((d) => copies(d) > 0);
   return (decks ?? []).flatMap((deck) => {
+    if (records && copies(deck) < BUILT * deck.card_count) return [];
     const power = toDeckPower(deck.power);
     if (deck.parent_id || deck.format !== "commander" || deck.acquisition_status === "planned" || deck.card_count < FEWEST_CARDS || !deck.commanders.length || !power) return [];
     return [{ deck, power, last: lastPlayed(deck, games ?? [], me) }];

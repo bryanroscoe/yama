@@ -72,7 +72,7 @@ export function PickDecks({ seats, powers, decks, games, me, onUse, onClose }: {
         <ul className="pick-decks-lines">
           {lines.map((l, i) => {
             const s = shown[i]!;
-            const last = l.pick && (l.pick.last ? `last played ${fmtDate(l.pick.last, { year: false })}` : l.pick.deck.games ? "not played lately" : "no games yet");
+            const last = l.pick && (l.pick.last ? `last played ${fmtDate(l.pick.last, { year: false })}` : l.pick.deck.games ? "not played lately" : "no games recorded");
             return (
               <li key={seats[i]!.draftId ?? i}>
                 <ArtPanel className="seat-row-art" art={s.art} artist={s.artist} wash="left" empty={!s.deck} credit={false}>
