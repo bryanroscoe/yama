@@ -85,6 +85,17 @@ describe("Pick decks", () => {
     expect(used()[2]).toBeNull();
   });
 
+  it("never leaves a deck on one seat that it dealt to another", () => {
+    const [a, b] = all;
+    for (let i = 0; i < 20; i++) {
+      act(() => root.render(null));
+      open([seat({ name: "Me", userId: "me" }), seat({ name: "Sam", deckId: a!.id }), seat({ name: "Kim", deckId: b!.id })], [a!, b!]);
+      press("Use these decks");
+      expect(used()[0]).toBeNull();
+      expect(used().slice(1).sort()).toEqual(["a", "b"]);
+    }
+  });
+
   it("says nothing about when a deck was played while the games can't be read", () => {
     open([seat({ name: "Me", userId: "me" }), seat({ name: "Sam" })]);
     expect(host.textContent).toContain("no games recorded");

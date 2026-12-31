@@ -16,7 +16,7 @@ export interface MatchDeck {
   last: string | null;
 }
 
-/** Decks this far apart are called close; past the power level's own margin they aren't. */
+/** A table spanning this much power is close; past the power level's own margin it isn't even. */
 export const CLOSE = 0.4;
 export const FAR = 0.7;
 /** After this many days a deck is as rested as it gets. */
@@ -44,7 +44,10 @@ function seatOf(deck: DeckSummary, decks: DeckSummary[], g: GameRow, me?: string
     if (!mine && (s.precon_id || (s.user_id && s.deck_version_id))) return false;
     const { commander, partner } = splitPair(s);
     const led = [commander, partner].filter((c): c is string => !!c);
-    if (s.deck_label && fold(s.deck_label) === fold(deck.name)) return true;
+    // A seat with no deck name is labelled by its commanders, so that alone isn't a deck's name; and
+    // a deck of the same name led by someone else isn't this one.
+    const named = !!s.deck_label && s.deck_label !== led.join(" and ") && s.deck_label !== commander;
+    if (named && fold(s.deck_label!) === fold(deck.name) && led.every((c) => deck.commanders.includes(c))) return true;
     return alone && sameCards(led, deck.commanders) && (mine || led.length === 2);
   });
 }
@@ -87,45 +90,55 @@ function draw(from: MatchDeck[], now: number, random: () => number): MatchDeck {
   return from[from.length - 1]!;
 }
 
+/** The least a table's powers can span once `more` further decks from `among` join these ones. */
+function leastSpread(at: number[], among: number[], more: number): number {
+  const sorted = [...among].sort((a, b) => a - b);
+  const n = Math.min(more, sorted.length);
+  const [low, high] = [Math.min(...at), Math.max(...at)];
+  let least = Infinity;
+  for (const from of [low, ...sorted.filter((p) => p < low)]) {
+    const up = sorted.filter((p) => p >= from).slice(0, n);
+    if (up.length === n) least = Math.min(least, Math.max(high, ...up) - from);
+  }
+  return least;
+}
+
 /**
  * A deck for each open seat (null for a seat that keeps its own, and for one left when your decks
- * run out). The seats that keep a deck set the level when their power is known. Otherwise the
- * first deck drawn does, and only one with company near its level is drawn while there is any, so
- * a deck far above the rest never forces a lopsided game. `avoid` names the decks just shown, left
- * out while there are others as close.
+ * run out). A deck is only drawn if the whole table can still end up close: within CLOSE where
+ * your decks allow it, then FAR, else as near as they come, so a deck far above the rest is never
+ * dealt into a lopsided game. `avoid` names the decks just shown, left out while others are as
+ * close; `first` names the seats to fill first when there may not be enough.
  */
-export function pickMatch(seats: MatchSeat[], decks: MatchDeck[], { avoid = [], now = Date.now(), random = Math.random }: { avoid?: string[]; now?: number; random?: () => number } = {}): (MatchDeck | null)[] {
+export function pickMatch(seats: MatchSeat[], decks: MatchDeck[], { avoid = [], first = [], now = Date.now(), random = Math.random }: { avoid?: string[]; first?: number[]; now?: number; random?: () => number } = {}): (MatchDeck | null)[] {
   const taken = new Set(seats.flatMap((s) => (s?.deckId ? [s.deckId] : [])));
-  const known = seats.flatMap((s) => (s?.power != null ? [s.power] : []));
-  let level = known.length ? known.reduce((a, b) => a + b, 0) / known.length : null;
-  let left = seats.filter((s) => !s).length;
-  const near = (d: MatchDeck, to: number, reach: number) => Math.abs(d.power.power - to) <= reach + 1e-9;
-  return seats.map((s) => {
-    if (s) return null;
+  const table = seats.flatMap((s) => (s?.power != null ? [s.power] : []));
+  const out: (MatchDeck | null)[] = seats.map(() => null);
+  const open = seats.flatMap((s, i) => (s ? [] : [i])).sort((a, b) => Number(first.includes(b)) - Number(first.includes(a)));
+  open.forEach((seat, filled) => {
     const free = decks.filter((d) => !taken.has(d.deck.id));
-    if (!free.length) return null;
+    if (!free.length) return;
     const fresh = free.filter((d) => !avoid.includes(d.deck.id));
-    /** How far a deck is from what it has to match: the level, or the company it would need. */
-    const others = Math.min(left, free.length) - 1;
-    const to = level;
-    const fits = (d: MatchDeck, reach: number, among: MatchDeck[]) => (to !== null ? near(d, to, reach) : among.filter((o) => o !== d && near(o, d.power.power, reach)).length >= others);
-    const gap = (d: MatchDeck) => (to !== null ? Math.abs(d.power.power - to) : (free.filter((o) => o !== d).map((o) => Math.abs(o.power.power - d.power.power)).sort((a, b) => a - b)[others - 1] ?? 0));
-    // Decks not shown just now first, then any, before looking further off.
+    const more = open.length - filled - 1;
+    const span = (d: MatchDeck, from: MatchDeck[]) => leastSpread([...table, d.power.power], from.flatMap((o) => (o === d ? [] : [o.power.power])), more);
     let pool: MatchDeck[] = [];
+    // Decks not shown just now first, then any, before settling for a wider table.
     for (const [reach, from] of [[CLOSE, fresh], [CLOSE, free], [FAR, fresh], [FAR, free]] as const) {
-      pool = from.filter((d) => fits(d, reach, from));
+      // Fresh decks that can't fill the table would hide that others are needed.
+      if (from.length <= more && from !== free) continue;
+      pool = from.filter((d) => span(d, from) <= reach + 1e-9);
       if (pool.length) break;
     }
     if (!pool.length) {
-      const nearest = Math.min(...free.map(gap));
-      pool = free.filter((d) => gap(d) <= nearest + 1e-9);
+      const least = Math.min(...free.map((d) => span(d, free)));
+      pool = free.filter((d) => span(d, free) <= least + 1e-9);
     }
     const d = draw(pool, now, random);
     taken.add(d.deck.id);
-    left--;
-    level ??= d.power.power;
-    return d;
+    table.push(d.power.power);
+    out[seat] = d;
   });
+  return out;
 }
 
 /** The last finished game two of your decks both sat at, and which of them won it, if either did. */

@@ -457,6 +457,23 @@ async fn a_deck_edit_waits_for_review_then_applies_once() {
     assert_eq!(all.as_array().unwrap().len(), 2);
 }
 
+/// An oversized list may shrink, but going under 100 still has to be asked for.
+#[tokio::test]
+async fn an_oversized_list_does_not_slip_under_100() {
+    use crate::decks::{Board, DeckCard};
+    let (app, pool) = app().await;
+    seed_cards(&pool).await;
+    let (a, a_session) = user(&pool, "bryan@example.com").await;
+    let card = |id: &str, name: &str, qty, board| DeckCard { oracle_id: id.into(), name: name.into(), qty, board };
+    let cards = vec![card("o-cmd", "Test Commander", 1, Board::Commander), card("o-forest", "Forest", 101, Board::Main)];
+    crate::decks::create_deck_with_cards(&pool, &a, "Too Many", None, cards).await.unwrap();
+    let mcp = key(&app, &a_session, Some("mcp")).await;
+    let (err, text) = call(&app, &mcp, "edit_deck", json!({"deck": "Too Many", "remove": ["Forest"]})).await;
+    assert!(!err, "102 to 101: {text}");
+    let (err, text) = call(&app, &mcp, "edit_deck", json!({"deck": "Too Many", "remove": ["Forest", "Forest", "Forest"]})).await;
+    assert!(err && text.contains("99 cards") && text.contains("open_slots true"), "{text}");
+}
+
 /// The box has 99 cards and what goes in isn't settled: the list can say so when asked, never by
 /// accident, and never over 100 or with another problem.
 #[tokio::test]

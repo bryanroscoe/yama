@@ -55,6 +55,13 @@ describe("whose deck a seat held", () => {
     expect(last(pair, { user_id: "me", commander_name: "Same", deck_version_id: "v-b" })).toEqual([false, true]);
   });
 
+  it("isn't told by a label that is only the commander's name", () => {
+    const pair = [deck("a", 6, { name: "Ezuri", commanders: ["Ezuri"] }), deck("b", 6, { commanders: ["Ezuri"] })];
+    expect(last(pair, { user_id: "me", commander_name: "Ezuri", deck_label: "Ezuri", deck_version_id: "v-b" })).toEqual([false, true]);
+    // Same deck name, another commander: a guest's own deck.
+    expect(last([deck("a", 6)], { guest_name: "Kim", commander_name: "Someone else", deck_label: "Deck a" })).toEqual([false]);
+  });
+
   it("is a lent pair by its two commanders, which take the place of its name", () => {
     const pair = [deck("a", 6, { commanders: ["Kraum", "Tymna"] })];
     expect(last(pair, { user_id: "friend", commander_name: "Kraum", deck_label: "Kraum and Tymna" })).toEqual([true]);
@@ -77,6 +84,19 @@ describe("picking a match", () => {
       const [x, y] = pickMatch([null, null], all, { now: NOW, random: () => i / 100 });
       expect(x!.deck.id).not.toBe(y!.deck.id);
       expect(Math.abs(x!.power.power - y!.power.power)).toBeLessThanOrEqual(0.4 + 1e-9);
+    }
+  });
+
+  it("keeps a whole table close, not each deck to the first", () => {
+    const four = matchDecks([deck("a", 5.4), deck("b", 5), deck("c", 5.8), deck("d", 5.1)], [], "me");
+    const spread = (kept: number[], m: ReturnType<typeof pickMatch>) => {
+      const p = [...kept, ...m.flatMap((d) => (d ? [d.power.power] : []))];
+      return Math.max(...p) - Math.min(...p);
+    };
+    for (let i = 0; i < 100; i++) {
+      const random = () => (i * 37 % 100) / 100;
+      expect(spread([], pickMatch([null, null, null], four, { now: NOW, random }))).toBeLessThanOrEqual(0.4 + 1e-9);
+      expect(spread([5.4], pickMatch([{ deckId: "a", power: 5.4 }, null, null], four, { now: NOW, random }))).toBeLessThanOrEqual(0.4 + 1e-9);
     }
   });
 

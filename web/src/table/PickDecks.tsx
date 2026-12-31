@@ -45,7 +45,10 @@ export function PickDecks({ seats, powers, decks, all, games, me, onUse, onClose
 }) {
   const deal = (lines: Line[], avoid: string[]): Line[] => {
     const plan: MatchSeat[] = lines.map((l, i) => (!l.keep ? null : l.pick ? { deckId: l.pick.deck.id, power: l.pick.power.power } : { deckId: seats[i]!.deckId, power: powers[i]?.power }));
-    const drawn = pickMatch(plan, decks, { avoid });
+    // Seats holding a deck that can be dealt come first: one left over would still hold a deck now
+    // on another seat.
+    const first = seats.flatMap((s, i) => (decks.some((d) => d.deck.id === s.deckId) ? [i] : []));
+    const drawn = pickMatch(plan, decks, { avoid, first });
     // No deck left for a seat: it goes back to bringing its own.
     return lines.map((l, i) => (l.keep ? l : { pick: drawn[i]!, keep: !drawn[i] }));
   };

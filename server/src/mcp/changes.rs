@@ -411,10 +411,10 @@ async fn new_problems(pool: &SqlitePool, before: &[DeckCard], after: &[DeckCard]
     let size = |e: &String| e.ends_with("Commander decks have exactly 100 including the commander");
     let had = crate::decks::validate(before, &info).errors;
     let checked = crate::decks::validate(after, &info);
-    // A list already the wrong size may move toward 100 or wait under it, never past it: filling
-    // one open slot with two cards is a new problem.
+    // A list still under 100 may be any size under it, and one over may shrink. Going under from a
+    // whole deck takes open_slots, and filling one open slot with two cards is a new problem.
     let was: i64 = before.iter().filter(|c| c.board != Board::Side).map(|c| c.qty).sum();
-    let size_ok = if checked.total < 100 { open_slots || had.iter().any(size) } else { checked.total <= was };
+    let size_ok = if checked.total < 100 { open_slots || was < 100 } else { checked.total <= was };
     let new = checked.errors.into_iter().filter(|e| !had.contains(e) && !(size(e) && size_ok)).collect();
     Ok((new, info))
 }
