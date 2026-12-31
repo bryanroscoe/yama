@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/print/
   - packages/core/src/print/
-looked: 2026-12-31 2ee508b77484 local server with made-up data, laptop and phone; the double-faced choices, reprint marks and Print dialog; cards added through the API, no PDF made
+looked: 2026-12-31 2ee508b77484 laptop and phone, a local server with made-up data: double-faced cards; one PDF made on production data (two cards and a double-faced pair), its pages and mirrored backs looked at; nothing printed
 worked: 2026-12-29 e2e0271265dd every step on a real server with made-up data, laptop and phone, uploads only (MPC Autofill's and Scryfall's pictures not reached); 1100 and 900 px looked at
 ---
 
