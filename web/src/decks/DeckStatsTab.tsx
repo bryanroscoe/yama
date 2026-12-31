@@ -470,7 +470,7 @@ export function CombosPanel({ enabled = true, result: r, images, inDeck, onCard,
   const twoCard = r?.combos.filter((x) => x.definitely_two_card) ?? [];
   const arguably = r?.combos.filter((x) => !x.definitely_two_card && x.arguably_two_card) ?? [];
   const longer = r?.combos.filter((x) => !x.definitely_two_card && !x.arguably_two_card) ?? [];
-  const groups: [string, Combo[]][] = [["Two cards", twoCard], ["Two cards and a setup", arguably], ["More pieces", longer]];
+  const groups: [string, Combo[]][] = [["Two cards", twoCard], ["Two cards, plus one more", arguably], ["More pieces", longer]];
   return (
     <section className="stats-combos" aria-labelledby="stats-combos-h">
       <div className="stats-head-line">

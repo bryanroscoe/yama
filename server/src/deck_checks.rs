@@ -46,7 +46,7 @@ pub const SPELLBOOK_SITE: &str = "https://commanderspellbook.com/";
 /// is one card short of, which Yama drops: 100 combo staples in five colors fill three pages
 /// (31 Dec 2026), an ordinary deck part of one.
 const COMBO_PAGE: usize = 1000;
-const COMBO_PAGES: usize = 4;
+const COMBO_PAGES: usize = 10;
 
 /// How old an answer for the same list may be and still be reused when a version is saved.
 /// "Check again" asks for a newer one.
@@ -470,10 +470,12 @@ impl Flags {
     pub async fn load(conn: &mut sqlx::SqliteConnection, cards: &[DeckCard]) -> sqlx::Result<Self> {
         let ids: Vec<&str> = cards.iter().filter(|c| c.board != Board::Side && c.qty > 0).map(|c| c.oracle_id.as_str()).collect();
         // Not a planeswalker, which reaches an extra turn only through its last ability (Spellbook
-        // leaves those out too), nor a card that gives the turn to someone else (Emrakul).
+        // leaves those out too), nor a card that gives the turn to someone else (Emrakul, Eon
+        // Frolicker, Perch Protection's gift).
         let rows: Vec<(String, bool, bool)> = sqlx::query_as(
             "SELECT oracle_id, COALESCE(game_changer, 0),
                     type_line NOT LIKE '%Planeswalker%' AND oracle_text NOT LIKE '%that player takes an extra turn%'
+                    AND oracle_text NOT LIKE '%opponent takes an extra turn%' AND oracle_text NOT LIKE '%they take an extra turn%'
                     AND (oracle_text LIKE '%take an extra turn%' OR oracle_text LIKE '%takes an extra turn%'
                          OR oracle_text LIKE '%take two extra turns%' OR oracle_text LIKE '%takes two extra turns%'
                          OR oracle_text LIKE '%that many extra turns%')
@@ -1023,13 +1025,16 @@ pub async fn run_one(pool: &SqlitePool, http: &reqwest::Client, api: &str, versi
         }
     }
     let started = stamp();
-    let outcome = fetch(pool, http, api, &cards, version_id, &started, pacer).await;
+    let outcome = fetch(pool, http, api, &cards, Asking::Deck(version_id), &started, pacer).await;
     if let (Some(pacer), Err(CheckError::RateLimited(wait))) = (pacer, &outcome) {
         pacer.hold_off(Provider::Spellbook, *wait);
     }
     let stored = match &outcome {
-        Ok((result, raw)) => store(pool, version_id, result, Some(raw)).await,
-        Err(e) => record_failure(pool, version_id, &started, &e.to_string()).await,
+        Ok(Some((result, raw))) => store(pool, version_id, result, Some(raw)).await,
+        // Nobody wants it any more: nothing to keep, and no failure either.
+        Ok(None) => Ok(()),
+        // Its pause runs from now: the requests before the one that failed took their turns too.
+        Err(e) => record_failure(pool, version_id, &stamp(), &e.to_string()).await,
     };
     if let Err(e) = stored {
         tracing::warn!(error = %e, version_id, "couldn't save a deck check");
@@ -1052,10 +1057,27 @@ async fn still_wanted(pool: &SqlitePool, version_id: &str) -> sqlx::Result<bool>
     .await
 }
 
+/// Whose list a check is about.
+#[derive(Clone, Copy)]
+enum Asking<'a> {
+    /// A person's deck, by version: asked about only while they still want it.
+    Deck(&'a str),
+    /// A public stock list, by precon.
+    Stock(&'a str),
+}
+
+impl Asking<'_> {
+    fn id(&self) -> &str {
+        let (Self::Deck(id) | Self::Stock(id)) = self;
+        id
+    }
+}
+
 /// Spellbook's answer for `cards`, summarized, with the answer as Yama keeps it (so the same list
 /// elsewhere can be summarized from it). The caller has waited for the first request's turn;
-/// with `pacer`, the ones after it wait for theirs.
-async fn fetch(pool: &SqlitePool, http: &reqwest::Client, api: &str, cards: &[DeckCard], what: &str, started: &str, pacer: Option<&Research>) -> Result<(CheckResult, String), CheckError> {
+/// with `pacer`, the ones after it wait for theirs, and none is sent for a deck that was saved
+/// again, archived or deleted during the wait: that gives `None`.
+async fn fetch(pool: &SqlitePool, http: &reqwest::Client, api: &str, cards: &[DeckCard], what: Asking<'_>, started: &str, pacer: Option<&Research>) -> Result<Option<(CheckResult, String)>, CheckError> {
     if !cards.iter().any(|c| c.board != Board::Side) {
         return Err(CheckError::Failed("the deck has no cards to check".into()));
     }
@@ -1065,22 +1087,27 @@ async fn fetch(pool: &SqlitePool, http: &reqwest::Client, api: &str, cards: &[De
         if let Some(pacer) = pacer {
             pacer.pace(Provider::Spellbook).await;
         }
+        if let Asking::Deck(version) = what
+            && !still_wanted(pool, version).await.map_err(|e| CheckError::Failed(format!("couldn't read the checks: {e}")))?
+        {
+            return Ok(None);
+        }
         let got: ComboPage = ask(http, &format!("{api}/find-my-combos?limit={COMBO_PAGE}&offset={}", page * COMBO_PAGE), cards).await?;
         combos.extend(got.results.included);
         if got.next.is_none() {
             break;
         }
         if page + 1 == COMBO_PAGES {
-            tracing::warn!(what, combos = combos.len(), "Commander Spellbook had more combos than Yama asks for; kept the most popular");
+            tracing::warn!(what = what.id(), combos = combos.len(), "Commander Spellbook had more combos than Yama asks for; kept the most popular");
         }
     }
     if estimate.tag() == "unknown" {
-        tracing::warn!(what, verdicts = ?estimate.verdicts, "Commander Spellbook sent verdicts Yama can't read; shown as unknown");
+        tracing::warn!(what = what.id(), verdicts = ?estimate.verdicts, "Commander Spellbook sent verdicts Yama can't read; shown as unknown");
     }
     let answer = Verdicts { estimate, combos };
     let raw = json(&answer);
     let flags = async { Flags::load(&mut *pool.acquire().await?, cards).await }.await.map_err(|e: sqlx::Error| CheckError::Failed(format!("couldn't read the card data: {e}")))?;
-    Ok((summarize(Answer::Verdicts(answer), cards, &flags, started), raw))
+    Ok(Some((summarize(Answer::Verdicts(answer), cards, &flags, started), raw)))
 }
 
 /// Send `cards` to one of Spellbook's tools and read its answer.
@@ -1371,6 +1398,8 @@ mod tests {
             ("warp", "Sorcery", "Target player takes an extra turn after this one.", false),
             ("stretch", "Sorcery", "Target player takes two extra turns after this one.", false),
             ("ral", "Legendary Planeswalker — Ral", "−7: Flip five coins. Take an extra turn after this one for each coin that comes up heads.", false),
+            ("frolicker", "Creature — Elemental Otter", "Flying\nWhen this creature enters, if you cast it, target opponent takes an extra turn after this one.", false),
+            ("perch", "Instant", "Gift an extra turn (You may promise an opponent a gift as you cast this spell. If you do, they take an extra turn after this one.)", false),
             ("emrakul", "Legendary Creature — Eldrazi", "You gain control of target opponent during that player's next turn. After that turn, that player takes an extra turn.", false),
             ("nexus", "Legendary Artifact", "If a player would begin an extra turn, that player skips that turn instead.", false),
             ("study", "Enchantment", "", true),
@@ -1770,6 +1799,32 @@ mod tests {
         let (attempts, error): (i64, Option<String>) =
             sqlx::query_as("SELECT attempts, error FROM deck_version_checks WHERE version_id = ?").bind(&v).fetch_one(&pool).await.unwrap();
         assert_eq!((attempts, error), (0, None), "nothing was sent");
+    }
+
+    #[tokio::test]
+    async fn a_deck_archived_between_a_checks_two_questions_is_not_sent_again() {
+        use axum::{Router, routing::post};
+        let pool = crate::db::test_pool().await;
+        let owner = user(&pool).await;
+        let deck = crate::decks::create_deck_with_cards(&pool, &owner, "Rohan", None, rohan_sample()).await.unwrap();
+        let v = current_version(&pool, &deck).await;
+        // The deck is archived while Spellbook answers the first question; the second isn't here
+        // to be asked, so asking it would show as an error.
+        let on_ask = pool.clone();
+        let app = Router::new().route(
+            "/estimate-bracket",
+            post(move || async move {
+                sqlx::query("UPDATE decks SET archived = 1").execute(&on_ask).await.unwrap();
+                ESTIMATE
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        run_one(&pool, &crate::routes::http_client(), &url, &v, None).await.unwrap();
+        let row: (i64, Option<String>, Option<String>) =
+            sqlx::query_as("SELECT attempts, error, checked_at FROM deck_version_checks WHERE version_id = ?").bind(&v).fetch_one(&pool).await.unwrap();
+        assert_eq!(row, (0, None, None), "neither a failure nor an answer");
     }
 
     #[tokio::test]

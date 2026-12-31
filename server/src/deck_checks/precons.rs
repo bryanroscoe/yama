@@ -26,6 +26,19 @@ struct Stored {
 }
 
 impl Stored {
+    /// Ready the tag for the list's Game Changers being `now`: a 3 Spellbook gave for ones Wizards
+    /// has since taken off its list says nothing any more. A tag that may stand for something else
+    /// (a combo close to two cards, land denial, extra turns, more than the Game Changers ask for)
+    /// stays as it is.
+    fn without_changers(&mut self, now: &[String]) {
+        let floor = |names: &[String]| crate::brackets::rules_floor(names, &[], &[], &[]);
+        let theirs = floor(&self.game_changers);
+        let other = !self.mld.is_empty() || self.extra_turns.len() > 1 || self.combos.iter().any(|c| c.arguably_two_card || !c.flags.is_empty());
+        if floor(now) < theirs && !other && bracket_of_tag(&self.bracket_tag).1.is_some_and(|b| b <= theirs) {
+            self.bracket_tag = "E".into();
+        }
+    }
+
     fn result(self, checked_at: String) -> CheckResult {
         let (bracket_label, bracket) = suggested_bracket(&self.bracket_tag, &self.game_changers, &self.mld, &self.extra_turns, &self.combos);
         CheckResult {
@@ -101,6 +114,7 @@ async fn refresh_game_changers(pool: &SqlitePool, lists: &[(String, Vec<DeckCard
         now.sort();
         now.dedup();
         if now != kept.game_changers {
+            kept.without_changers(&now);
             kept.game_changers = now;
             sqlx::query("UPDATE precon_checks SET result = ? WHERE source = ? AND list_hash = ?").bind(json(&kept)).bind(SPELLBOOK).bind(&hash).execute(pool).await?;
             changed += 1;
@@ -167,12 +181,14 @@ pub(super) async fn run_next(pool: &SqlitePool, http: &reqwest::Client, api: &st
     let started = stamp();
     // Spellbook takes oracle ids; a card Yama's data doesn't know has none to send.
     let known: Vec<DeckCard> = cards.into_iter().filter(|c| !c.oracle_id.is_empty()).collect();
-    let outcome = fetch(pool, http, api, &known, &id, &started, pacer).await;
+    let outcome = fetch(pool, http, api, &known, Asking::Stock(&id), &started, pacer).await;
     if let (Some(pacer), Err(CheckError::RateLimited(wait))) = (pacer, &outcome) {
         pacer.hold_off(Provider::Spellbook, *wait);
     }
     let stored = match &outcome {
-        Ok((r, _)) => {
+        // Only a person's deck stops being wanted.
+        Ok(None) => return Ok(Turn::Yielded),
+        Ok(Some((r, _))) => {
             let kept = Stored {
                 bracket_tag: r.bracket_tag.clone(),
                 game_changers: r.game_changers.clone(),
@@ -210,7 +226,8 @@ pub(super) async fn run_next(pool: &SqlitePool, http: &reqwest::Client, api: &st
             .bind(&hash)
             .bind(SPELLBOOK)
             .bind(&id)
-            .bind(&started)
+            // The pause runs from the failure, not from the first of the check's requests.
+            .bind(stamp())
             .bind(e.to_string())
             // A row at the limit is only tried again after its long rest ([`due`]): a failure
             // then starts a new round of tries, not another month's wait.
@@ -314,10 +331,37 @@ mod tests {
         run_next(&pool, &http, &down, None).await.unwrap();
         assert_eq!(changers().await, ["Rhystic Study"]);
         sqlx::query("UPDATE cards SET game_changer = 0").execute(&pool).await.unwrap();
+        // Its combos (one arguably two cards) could be why Spellbook said 3, so the 3 stays.
         run_next(&pool, &http, &down, None).await.unwrap();
         assert!(changers().await.is_empty());
+        assert_eq!(results(&pool).await.unwrap().into_values().next().unwrap().bracket, Some(3));
         let checked: String = sqlx::query_scalar("SELECT checked_at FROM precon_checks").fetch_one(&pool).await.unwrap();
         assert!(checked.starts_with("2026-01-01"), "the answer keeps its own date");
+    }
+
+    #[test]
+    fn a_tag_given_for_a_dropped_game_changer_goes_with_it() {
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let stored = |tag: &str, changers: &[&str], mld: &[&str]| Stored {
+            bracket_tag: tag.into(),
+            game_changers: names(changers),
+            mld: names(mld),
+            extra_turns: vec![],
+            combos: vec![],
+            unrecognized: vec![],
+        };
+        let after = |mut s: Stored, now: &[&str]| {
+            s.without_changers(&names(now));
+            s.bracket_tag
+        };
+        assert_eq!(after(stored("3", &["Farewell"], &[]), &[]), "E");
+        assert_eq!(after(stored("P", &["Farewell"], &[]), &[]), "E", "one from before 30 Dec 2026");
+        // Still one left, one new, more than the Game Changers asked for, or another reason.
+        assert_eq!(after(stored("3", &["Farewell", "Rhystic Study"], &[]), &["Rhystic Study"]), "3");
+        assert_eq!(after(stored("E", &[], &[]), &["Farewell"]), "E");
+        assert_eq!(after(stored("4", &["Farewell"], &[]), &[]), "4");
+        assert_eq!(after(stored("3", &["Farewell"], &["Armageddon"]), &[]), "3");
+        assert_eq!(after(stored("B", &["Farewell"], &[]), &[]), "B");
     }
 
     #[tokio::test]

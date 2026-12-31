@@ -19,6 +19,14 @@ export function gameChangerFloor(cardsOrCount: readonly string[] | number): stri
   return `${count} Game Changers: above Bracket 4's limit of six, so Bracket 5 (Unlimited) under the usual guidelines.`;
 }
 
+/** Whether Spellbook counted the commander as a combo piece in this check. It started to on
+ * 30 December 2026; Yama has read its new answers since the 31st. */
+export function commanderAsPiece(checkedAt: string): string {
+  return checkedAt < "2026-12-31"
+    ? "Commander Spellbook counted your commander as always available when it made this check, so it isn't counted as a combo piece."
+    : "Your commander counts as a combo piece, though people disagree on that: your commander and two more cards show as arguably two-card.";
+}
+
 const RAW_TAG_BRACKET: Record<string, number> = { E: 2, C: 2, O: 2, P: 3, S: 3, R: 4, 3: 3, 4: 4, 5: 5 };
 
 /** Tags are 3, 4 and 5 for Spellbook's verdicts, E when they ask for nothing, and the letters

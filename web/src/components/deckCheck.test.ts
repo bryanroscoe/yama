@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DeckCheck } from "../api";
-import { checkStatus, estimateExplanation, estimateValue, gameChangerFloor, pollAfter } from "./deckCheck";
+import { checkStatus, commanderAsPiece, estimateExplanation, estimateValue, gameChangerFloor, pollAfter } from "./deckCheck";
 
 
 const NOW = new Date("2026-10-19T15:00:00Z");
@@ -103,6 +103,13 @@ describe("estimate value from Spellbook's verdicts (since 30 Dec 2026)", () => {
     expect(estimateExplanation("4", 4)).toContain("starting suggestion");
     expect(estimateValue("unknown", null).value).toBe("Unknown");
     expect(estimateExplanation("unknown")).toContain("can't interpret");
+  });
+});
+
+describe("the commander as a combo piece", () => {
+  it("says what Spellbook did when the check was made", () => {
+    expect(commanderAsPiece("2026-12-29T10:00:00.000Z")).toContain("isn't counted as a combo piece");
+    expect(commanderAsPiece("2026-12-31T18:00:00.000Z")).toContain("counts as a combo piece");
   });
 });
 

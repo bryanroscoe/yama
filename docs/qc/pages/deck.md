@@ -24,7 +24,7 @@ files:
   - web/src/components/statsText.ts
   - web/src/components/deckCheck.ts
   - web/src/components/deckChoices.ts
-looked: 2026-12-30 84c38746a36c local copy, laptop and phone, first screens of the list or deck page only
+looked: 2026-12-31 4a4cdf02f7ce Stats tab's bracket panel with a new and an old check, laptop and phone, made-up account; the combo list was off there
 worked: never
 ---
 

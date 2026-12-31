@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import { api, type Combo, type DeckCheck, type Estimated } from "../api";
 import { useDeckAnalysis } from "../decks/DeckAnalysis";
 import { playsLike } from "../decks/statsTab";
-import { checkStatus, estimateExplanation, estimateValue, gameChangerFloor, pollAfter, SENDS_LIST, suggestedBracket } from "./deckCheck";
+import { checkStatus, commanderAsPiece, estimateExplanation, estimateValue, gameChangerFloor, pollAfter, SENDS_LIST, suggestedBracket } from "./deckCheck";
 import { DeclareBracket } from "./DeclareBracket";
 import { NameList } from "./OnlineSupport";
 import { HelpPopover } from "./HelpPopover";
@@ -226,7 +226,7 @@ function BracketWhy({ result: r }: { result: DeckCheck["result"] }) {
     <>
       <p>{r ? estimateExplanation(r.bracket_tag, r.bracket) : "Yama suggests a starting bracket from the card list. Your declared bracket is what you tell the table, based on the deck's speed, consistency and intended play experience."}</p>
       {r && <p>{gameChangerFloor(r.game_changers)}</p>}
-      {r && <p>Your commander counts as a combo piece, though people disagree on that: your commander and two more cards show as arguably two-card. Yama uses Battlecruiser (2) as a provisional starting point when no higher-bracket signals are found.</p>}
+      {r && <p>{commanderAsPiece(r.checked_at)} Yama uses Battlecruiser (2) as a provisional starting point when no higher-bracket signals are found.</p>}
     </>
   );
 }
