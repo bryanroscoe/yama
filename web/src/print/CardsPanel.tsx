@@ -200,7 +200,12 @@ function AddCards({ project, change }: { project: PrintProject; change: Change }
                 delete base.back;
                 if (l.back) {
                   base.back = l.back;
-                  if (r?.backName) base.backName = r.backName;
+                  if (r?.backName) {
+                    base.backName = r.backName;
+                    // An order lists every card printed. When this project prints two of each
+                    // double-faced copy, two of the order's cards are one copy here.
+                    if (project.settings.dfcBacks === "pair") base.count = Math.ceil(l.count / 2);
+                  }
                 } else if (ownBack) {
                   base.back = { src: "mpc", id: order.cardback! };
                 }

@@ -10,6 +10,8 @@ vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()),
 // Holo stamps are looked at on MPC Autofill's image service: here every picture has none.
 vi.mock("./stamps", () => ({ checkStamp: vi.fn(async () => false), knownStamp: () => undefined, useStamp: () => undefined }));
 import { cleanSettings, DEFAULT_SETTINGS } from "@yama/core/print";
+import { mpcXml } from "@yama/core/plan";
+import { mpcOrderOf } from "./ExportDialog";
 import { PrintBuilder } from "./PrintBuilder";
 import { PrintProjects } from "./PrintProjects";
 import { SharedPrint } from "./SharedPrint";
@@ -596,6 +598,26 @@ describe("the print builder", () => {
     await act(async () => button("Two-sided sheet (2)").click());
     expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(2);
     expect(host.textContent).toContain("All 2 cards print their back faces on the back");
+  });
+
+  it("imports an order of paired double-faced cards as the same number of cards", async () => {
+    const delver = { id: "d", name: "Delver of Secrets // Insectile Aberration", count: 2, backName: "Insectile Aberration", front: { src: "mpc" as const, id: SOL }, back: { src: "mpc" as const, id: "9".repeat(33) } };
+    const paired = { v: 1 as const, name: "Order", cards: [delver], back: { src: "mpc" as const, id: BACK }, settings: { ...DEFAULT_SETTINGS } };
+    const { order } = mpcOrderOf(paired, "(S30) Standard Smooth", false);
+    expect(order!.quantity).toBe(4);
+    const base = mock.api.getMockImplementation()!;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { version?: number } }) => {
+      if (path === "/api/print/projects/p1" && !init?.method) return { ...project, doc: { ...doc, cards: [], settings: { page: "letter", dfcBacks: "pair" } } };
+      if (path === "/api/print/resolve") return { cards: [{ name: "Delver of Secrets", found: true, card: delver.name, oracle_id: "o1", back_name: delver.backName }] };
+      return base(path, init);
+    });
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="MPC Autofill order.xml"]')!;
+    Object.defineProperty(input, "files", { value: [new File([mpcXml(order!)], "order.xml", { type: "text/xml" })] });
+    await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+    await settled(() => expect(host.textContent).toContain("2 two-sided: deck + deck box"));
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(4);
   });
 
   it("checks cards to reprint in the list and on the sheet, previews repacked reprint sheets, saves, and clears", async () => {
