@@ -13,6 +13,8 @@ interface Line {
   keep: boolean;
 }
 
+const spread = (levels: number[]) => (levels.length > 1 ? Math.max(...levels) - Math.min(...levels) : 0);
+
 const seatHasDeck = (s: SeatDraft) => !!(s.deckId || s.deckLabel || s.commanderName);
 
 /**
@@ -52,6 +54,8 @@ export function PickDecks({ seats, powers, decks, all, games, me, onUse, onClose
     // No deck left for a seat: it goes back to bringing its own.
     return lines.map((l, i) => (l.keep ? l : { pick: drawn[i]!, keep: !drawn[i] }));
   };
+  const levelsOf = (now: Line[]) => now.flatMap((l, i) => (l.pick?.power ?? powers[i])?.power ?? []);
+  const apartIn = (now: Line[]) => spread(levelsOf(now));
   const [lines, setLines] = useState<Line[]>(() => {
     // Opening again after a game shouldn't offer the same decks.
     const now = seats.flatMap((s) => (s.deckId ? [s.deckId] : []));
@@ -68,8 +72,8 @@ export function PickDecks({ seats, powers, decks, all, games, me, onUse, onClose
       power: l.pick?.power ?? powers[i],
     };
   });
-  const levels = shown.flatMap((s) => (s.power ? [s.power.power] : []));
-  const apart = levels.length > 1 ? Math.max(...levels) - Math.min(...levels) : 0;
+  const levels = levelsOf(lines);
+  const apart = spread(levels);
   const pair = lines.length === 2 && lines[0]!.pick && lines[1]!.pick ? lastMet(lines[0]!.pick.deck, lines[1]!.pick.deck, all, games, me) : null;
   const open = lines.some((l) => !l.keep);
   // Every deck of yours is at the table and a seat still has none: say why it can't be lent one.
@@ -99,8 +103,11 @@ export function PickDecks({ seats, powers, decks, all, games, me, onUse, onClose
                     const keep = e.target.checked;
                     setLines((now) => {
                       const next = now.map((x, j) => (j === i ? { ...x, keep } : x));
-                      // A deck that was the seat's own gives way to one of yours at once; the rest stay.
-                      return keep || l.pick ? next : deal(next.map((x, j) => (j === i ? x : { ...x, keep: true })), []).map((x, j) => (j === i ? x : next[j]!));
+                      if (keep || l.pick) return next;
+                      // A deck that was the seat's own gives way to one of yours at once. The rest
+                      // stay, unless nothing comes near them: then the ones not kept are drawn again.
+                      const one = deal(next.map((x, j) => (j === i ? x : { ...x, keep: true })), []).map((x, j) => (j === i ? x : next[j]!));
+                      return apartIn(one) > FAR + 1e-9 ? deal(next, []) : one;
                     });
                   }}
                 >

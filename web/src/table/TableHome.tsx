@@ -96,6 +96,9 @@ export function TableHome() {
   const navigate = useNavigate();
   const showArt = useShowArt();
   const guest = isGuest();
+  // From Start until the table opens, the setup page stays: swapping it for the saved game put
+  // other links under a second press, which opened an old game instead.
+  const [starting, setStarting] = useState(false);
   // Said once, on arriving from the table: the state is cleared, so a reload or Back doesn't
   // say it again.
   const location = useLocation();
@@ -148,7 +151,7 @@ export function TableHome() {
           {guest && " It's kept on this device."}
         </p>
       )}
-      {game && state ? (
+      {game && state && !starting ? (
         <section className="stack" style={{ marginBottom: "2rem" }}>
           <PageHeader
             title="Saved game on this device"
@@ -199,7 +202,7 @@ export function TableHome() {
           {guest && <GuestNote />}
         </section>
       ) : (
-        <NewGame onStart={(share) => navigate("/table/play", { state: { share, fresh: true } })} />
+        <NewGame starting={starting} onStarting={() => setStarting(true)} onStart={(share) => navigate("/table/play", { state: { share, fresh: true } })} />
       )}
 
       {guest ? <>{notes}<GuestGames /></> : <RecentGames
@@ -289,7 +292,7 @@ function SaveGuestGames() {
   );
 }
 
-function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
+function NewGame({ starting, onStarting, onStart }: { starting: boolean; onStarting: () => void; onStart: (share: boolean) => void }) {
   const me = useMe();
   const guest = isGuest();
   const groups = useQuery({ queryKey: ["playgroups"], queryFn: ({ signal }) => api<Playgroup[]>("/api/playgroups", { signal }), enabled: !guest });
@@ -403,9 +406,8 @@ function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
   const layoutKey = useLayoutChoice(seats.length);
   const seatArt = (i: number) => seats[i]?.art;
 
-  const [starting, setStarting] = useState(false);
   const start = async () => {
-    setStarting(true);
+    onStarting();
     // Only a Commander game names commanders and Commander decks; a 20-life game left with a
     // seat's last commander would count toward that commander's and deck's results.
     const cmdr = format === "commander";

@@ -320,6 +320,10 @@ fieldset.seat.seat-card2 {
   align-items: center;
   gap: 16px;
 }
+/* As wide as "Own deck", so the lines end together whichever they say. */
+.pick-decks-lines > li > .check-row {
+  min-width: 92px;
+}
 /* A long deck name wraps, and the line grows with it. */
 .pick-decks-lines .seat-row-art.art-panel {
   height: auto;

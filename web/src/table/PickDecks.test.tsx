@@ -85,6 +85,23 @@ describe("Pick decks", () => {
     expect(used()[2]).toBeNull();
   });
 
+  it("draws your own again when nothing to lend comes near it, unless it's kept", () => {
+    const mine = [deck("far", 9.4), deck("b", 6), deck("c", 6.1)];
+    for (let i = 0; i < 30; i++) {
+      act(() => root.render(null));
+      open([seat({ name: "Me", userId: "me" }), seat({ name: "Sam" }), seat({ name: "Kim" })], mine);
+      press("Use these decks");
+      const first = used()[0];
+      const keeps = i % 2 === 1;
+      if (keeps) act(() => box(0).click());
+      act(() => box(1).click());
+      press("Use these decks");
+      if (keeps) expect(used()[0]).toBe(first);
+      else expect(used().slice(0, 2).sort()).toEqual(["b", "c"]);
+      expect(used()[2]).toBeNull();
+    }
+  });
+
   it("never leaves a deck on one seat that it dealt to another", () => {
     const [a, b] = all;
     for (let i = 0; i < 20; i++) {
