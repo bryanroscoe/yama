@@ -135,7 +135,7 @@ describe("DeckStatsTab", () => {
 
   it("joins a combo's cards with + and leaves a dashed slot for what it also needs", () => {
     const html = render();
-    expect(html).toContain("Two cards and a setup");
+    expect(html).toContain("Two cards, plus one more");
     expect(html).toMatch(/<span class="plus" aria-hidden="true">\+<\/span>/);
     expect(html).toContain('class="combo-pic slot">A sacrifice outlet');
     expect(html).toContain("Infinite ETB");

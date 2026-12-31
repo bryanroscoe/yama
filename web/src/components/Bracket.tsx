@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import { api, type Combo, type DeckCheck, type Estimated } from "../api";
 import { useDeckAnalysis } from "../decks/DeckAnalysis";
 import { playsLike } from "../decks/statsTab";
-import { checkStatus, estimateExplanation, estimateValue, gameChangerFloor, pollAfter, SENDS_LIST, suggestedBracket } from "./deckCheck";
+import { checkStatus, commanderAsPiece, estimateExplanation, estimateValue, gameChangerFloor, pollAfter, SENDS_LIST, suggestedBracket } from "./deckCheck";
 import { DeclareBracket } from "./DeclareBracket";
 import { NameList } from "./OnlineSupport";
 import { HelpPopover } from "./HelpPopover";
@@ -93,8 +93,8 @@ export function BracketPanel({ deckId, versionId, declared, gameChangers, onCard
     seen.current = r?.checked_at ?? "";
   }, [r, qc, deckId]);
 
-  // Grouped by Commander Spellbook's own count, which leaves the commander out and counts a
-  // notable prerequisite as a piece.
+  // Grouped by Commander Spellbook's own count, which counts the commander and a notable
+  // prerequisite as pieces.
   const twoCard = r?.combos.filter((x) => x.definitely_two_card) ?? [];
   const arguably = r?.combos.filter((x) => !x.definitely_two_card && x.arguably_two_card) ?? [];
   const longer = r?.combos.filter((x) => !x.definitely_two_card && !x.arguably_two_card) ?? [];
@@ -196,7 +196,7 @@ export function BracketPanel({ deckId, versionId, declared, gameChangers, onCard
           {arguably.length > 0 && (
             <div>
               <h3 className="bracket-subhead">Arguably two-card: {arguably.length}</h3>
-              <p className="note" style={{ margin: "0 0 0.4rem" }}>Two cards, plus one more thing that has to be in place first. How it works says what.</p>
+              <p className="note" style={{ margin: "0 0 0.4rem" }}>Two cards, plus one more: your commander, a card in the library or something that has to be in place first. How it works says what.</p>
               <ComboList combos={arguably} onCard={onCard} />
             </div>
           )}
@@ -226,7 +226,7 @@ function BracketWhy({ result: r }: { result: DeckCheck["result"] }) {
     <>
       <p>{r ? estimateExplanation(r.bracket_tag, r.bracket) : "Yama suggests a starting bracket from the card list. Your declared bracket is what you tell the table, based on the deck's speed, consistency and intended play experience."}</p>
       {r && <p>{gameChangerFloor(r.game_changers)}</p>}
-      {r && <p>Commander Spellbook counts your commander as always available, so it isn't counted as a combo piece. Yama uses Battlecruiser (2) as a provisional starting point when no higher-bracket signals are found.</p>}
+      {r && <p>{commanderAsPiece(r.checked_at)} Yama uses Battlecruiser (2) as a provisional starting point when no higher-bracket signals are found.</p>}
     </>
   );
 }

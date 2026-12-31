@@ -853,7 +853,7 @@ fn combo_summary(combo: &Value) -> Value {
         "notablePrerequisites",
         "description",
         "notes",
-        "bracketTag",
+        "bracket",
         "legalities",
         "popularity",
     ] {

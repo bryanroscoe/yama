@@ -13,9 +13,15 @@
 //! open sign-up, a stranger saving deck after deck) can keep Spellbook busy on Yama's behalf or
 //! hold up everyone else's checks.
 //!
-//! Spellbook's API guidelines (docs/api.md in SpaceCowMedia/commander-spellbook-backend, read
-//! 2026-10-19): sparse unauthenticated requests, name the service in the User-Agent, handle
-//! 429, credit and link to commanderspellbook.com. The card-list signals are theirs; Yama
+//! One check is two questions since Spellbook's 8.0 (30 Dec 2026): `/estimate-bracket` gives a
+//! verdict for each bracket and the rules behind it, naming cards and combo ids, and
+//! `/find-my-combos` gives the combos themselves. [`Answer`] keeps both together, and still reads
+//! the single answer older checks stored.
+//!
+//! Spellbook's API guidelines (read 2026-12-31): a few unauthenticated requests per person's
+//! action, name the service in the User-Agent, handle 429, credit and link to
+//! commanderspellbook.com. Its terms (30 Dec 2026) allow asking for a person's deck and keeping
+//! the answer with it, and not running the tools in bulk. The card-list signals are theirs; Yama
 //! interprets them as a dated starting suggestion, never replacing the owner's declared bracket.
 
 pub mod precons;
@@ -25,7 +31,7 @@ use crate::error::{AppError, AppResult};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use crate::mcp::research::client::{Provider, Research};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -33,8 +39,14 @@ use tokio::sync::Notify;
 
 /// `deck_version_checks.source` for Commander Spellbook.
 pub const SPELLBOOK: &str = "commander_spellbook";
-pub const SPELLBOOK_ESTIMATE_URL: &str = "https://backend.commanderspellbook.com/estimate-bracket";
+pub const SPELLBOOK_API: &str = "https://backend.commanderspellbook.com";
 pub const SPELLBOOK_SITE: &str = "https://commanderspellbook.com/";
+
+/// Combos asked for at a time, and how many pages of them. The pages also hold the combos a list
+/// is one card short of, which Yama drops: 100 combo staples in five colors fill three pages
+/// (31 Dec 2026), an ordinary deck part of one.
+const COMBO_PAGE: usize = 1000;
+const COMBO_PAGES: usize = 10;
 
 /// How old an answer for the same list may be and still be reused when a version is saved.
 /// "Check again" asks for a newer one.
@@ -126,8 +138,8 @@ async fn reuse(conn: &mut sqlx::SqliteConnection, version_id: &str, cards: &[Dec
     .fetch_optional(&mut *conn)
     .await?;
     let Some((raw, at)) = source else { return Ok(false) };
-    let Ok(est) = serde_json::from_str::<Estimate>(&raw) else { return Ok(false) };
-    let r = summarize(est, cards, &at);
+    let Ok(answer) = serde_json::from_str::<Answer>(&raw) else { return Ok(false) };
+    let r = summarize(answer, cards, &Flags::load(&mut *conn, cards).await?, &at);
     let done = sqlx::query(
         "UPDATE deck_version_checks SET requested_at = MIN(requested_at, ?), checked_at = ?, bracket_tag = ?, game_changers = ?, mld = ?,
             extra_turns = ?, combos = ?, unrecognized = ?, estimate = ?, list_hash = ?, attempts = 0, error = NULL
@@ -294,8 +306,9 @@ pub struct CheckView {
 pub struct CheckResult {
     /// When the request that got this answer was sent.
     pub checked_at: String,
-    /// Spellbook's tag: E C O P S R, or B when a card is banned. Kept as sent, so a tag Yama
-    /// doesn't know yet reads as unknown rather than as anything else.
+    /// What Spellbook's answer came to ([`Estimate::tag`]): E when nothing asks for a higher
+    /// bracket, 3, 4 or 5, or B when a card is banned. Checks from before Spellbook's 8.0 (30 Dec
+    /// 2026) hold the tag it sent then: E C O P S R, or B. Any other tag reads as unknown.
     pub bracket_tag: String,
     pub bracket_label: &'static str,
     /// Yama's starting suggestion: E defaults to Battlecruiser (2), never automatic Exhibition.
@@ -306,7 +319,8 @@ pub struct CheckResult {
     pub mld: Vec<String>,
     pub extra_turns: Vec<String>,
     pub combos: Vec<Combo>,
-    /// Deck cards Spellbook didn't know, so they played no part in the estimate.
+    /// Deck cards Spellbook didn't know, so they played no part in the estimate. Always empty
+    /// since Spellbook's 8.0, which doesn't say.
     pub unrecognized: Vec<String>,
 }
 
@@ -320,12 +334,12 @@ pub struct Combo {
     #[serde(default)]
     pub templates: Vec<String>,
     pub results: Vec<String>,
-    /// Spellbook's own count (`definitelyTwoCard`): at most two pieces, counting templates, a
-    /// notable prerequisite and a result that matters only in context as pieces, and leaving
-    /// the commander out because it's always available.
+    /// Spellbook's own count (its `two_card_combo` rule): at most two pieces, counting
+    /// templates, the commander, a notable prerequisite and a result that matters only in
+    /// context as pieces. Checks before its 8.0 left the commander out.
     #[serde(default)]
     pub definitely_two_card: bool,
-    /// Spellbook's `arguablyTwoCard`: at most two cards, plus at most one of those extras.
+    /// At most two cards, plus one of those extras or a card that stays in the library.
     #[serde(default)]
     pub arguably_two_card: bool,
     #[serde(default)]
@@ -333,12 +347,12 @@ pub struct Combo {
     /// Plain-language reasons this combo matters for brackets ("extra turns", "lock").
     #[serde(default)]
     pub flags: Vec<String>,
-    /// Spellbook's bracket tag for the combo on its own.
+    /// Spellbook's bracket tag for the combo on its own; none since its 8.0.
     #[serde(default)]
     pub bracket_tag: Option<String>,
 }
 
-/// Yama's base reading from Spellbook's tag alone. E is its fallback when no higher signal
+/// Yama's base reading from a check's tag alone. E is the fallback when no higher signal
 /// matches, not evidence of theme-over-power intent: suggest Battlecruiser provisionally.
 /// Keep the raw tag for attribution. [`suggested_bracket`] also applies the December 2026
 /// card-list rules on reads, so stored answers stay current without a new third-party request
@@ -351,6 +365,9 @@ pub fn bracket_of_tag(tag: &str) -> (&'static str, Option<i64>) {
         "P" => ("Powerful", Some(3)),
         "S" => ("Spicy", Some(3)),
         "R" => ("Ruthless", Some(4)),
+        "3" => (crate::brackets::name(3), Some(3)),
+        "4" => (crate::brackets::name(4), Some(4)),
+        "5" => (crate::brackets::name(5), Some(5)),
         "B" => ("Banned card", None),
         _ => ("Unknown tag", None),
     }
@@ -365,17 +382,124 @@ pub fn suggested_bracket(tag: &str, game_changers: &[String], mld: &[String], ex
     (label, bracket)
 }
 
-/// Whether [`bracket_of_tag`] knows a tag. A new tag from Spellbook is stored as sent and shown
-/// as unknown (never as banned) until Yama learns it.
-pub fn is_known_tag(tag: &str) -> bool {
-    matches!(tag, "E" | "C" | "O" | "P" | "S" | "R" | "B")
-}
 
 // ── Spellbook's response ───────────────────────────────────────────────────
 
+/// What Spellbook said about a list, kept as `deck_version_checks.estimate` so the same list
+/// elsewhere can be summarized from it.
+#[derive(Deserialize, Debug)]
+#[serde(untagged)]
+pub enum Answer {
+    /// Before Spellbook's 8.0 (30 Dec 2026): one answer, with a bracket tag.
+    Tagged(Tagged),
+    Verdicts(Verdicts),
+}
+
+/// `/estimate-bracket` and the combos `/find-my-combos` found in the list, as Yama keeps them.
+#[derive(Serialize, Deserialize, Debug)]
+pub struct Verdicts {
+    estimate: Estimate,
+    combos: Vec<Variant>,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct Estimate {
+    verdicts: Vec<Verdict>,
+    reasons: Vec<Reason>,
+}
+
+/// `allowed`, `judgement_call` or `not_allowed`, for one bracket.
+#[derive(Serialize, Deserialize, Debug)]
+struct Verdict {
+    bracket: i64,
+    verdict: String,
+}
+
+/// A rule the list trips, with the cards or the combos (by id) that trip it.
+#[derive(Serialize, Deserialize, Debug)]
+struct Reason {
+    rule: String,
+    #[serde(default)]
+    cards: Vec<String>,
+    #[serde(default)]
+    variants: Vec<String>,
+}
+
+impl Estimate {
+    fn trips(&self, rule: &str) -> bool {
+        self.reasons.iter().any(|r| r.rule == rule)
+    }
+
+    /// The bracket to start from: the lowest one Spellbook allows outright, or the one under it
+    /// when Spellbook leaves that to a judgement call. It leaves Brackets 1 to 3 to one for a
+    /// combo that is arguably two cards; 3 is then the start, as it was before its 8.0. `None`
+    /// when no bracket is allowed or the verdicts aren't ones Yama knows.
+    fn bracket(&self) -> Option<i64> {
+        let says = |b: i64, what: &str| self.verdicts.iter().any(|v| v.bracket == b && v.verdict == what);
+        let allowed = (1..=5).find(|b| says(*b, "allowed"))?;
+        Some(if says(allowed - 1, "judgement_call") { allowed - 1 } else { allowed })
+    }
+
+    /// [`CheckResult::bracket_tag`] for this answer. Spellbook allowing Bracket 1 only means it
+    /// found nothing: E, which reads as a provisional Battlecruiser.
+    fn tag(&self) -> &'static str {
+        if self.trips("banned_cards") {
+            return "B";
+        }
+        match self.bracket() {
+            Some(1 | 2) => "E",
+            Some(3) => "3",
+            Some(4) => "4",
+            Some(5) => "5",
+            _ => "unknown",
+        }
+    }
+}
+
+/// What Yama's own card data says about a list, by oracle id. Spellbook names only the cards that
+/// trip a rule: a single extra-turn card isn't mentioned, nor are a list's other Game Changers
+/// when one of them is fast mana.
+#[derive(Debug, Default)]
+pub struct Flags {
+    game_changers: HashSet<String>,
+    extra_turns: HashSet<String>,
+}
+
+impl Flags {
+    pub async fn load(conn: &mut sqlx::SqliteConnection, cards: &[DeckCard]) -> sqlx::Result<Self> {
+        let ids: Vec<&str> = cards.iter().filter(|c| c.board != Board::Side && c.qty > 0).map(|c| c.oracle_id.as_str()).collect();
+        // Not a planeswalker, which reaches an extra turn only through its last ability (Spellbook
+        // leaves those out too), nor a card that gives the turn to someone else (Emrakul, Eon
+        // Frolicker, Perch Protection's gift).
+        let rows: Vec<(String, bool, bool)> = sqlx::query_as(
+            "SELECT oracle_id, COALESCE(game_changer, 0),
+                    type_line NOT LIKE '%Planeswalker%' AND oracle_text NOT LIKE '%that player takes an extra turn%'
+                    AND oracle_text NOT LIKE '%opponent takes an extra turn%' AND oracle_text NOT LIKE '%they take an extra turn%'
+                    AND (oracle_text LIKE '%take an extra turn%' OR oracle_text LIKE '%takes an extra turn%'
+                         OR oracle_text LIKE '%take two extra turns%' OR oracle_text LIKE '%takes two extra turns%'
+                         OR oracle_text LIKE '%that many extra turns%')
+               FROM cards WHERE oracle_id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(serde_json::to_string(&ids).unwrap_or_default())
+        .fetch_all(conn)
+        .await?;
+        let mut flags = Self::default();
+        for (id, game_changer, extra_turn) in rows {
+            if game_changer {
+                flags.game_changers.insert(id.clone());
+            }
+            if extra_turn {
+                flags.extra_turns.insert(id);
+            }
+        }
+        Ok(flags)
+    }
+}
+
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
-pub struct Estimate {
+pub struct Tagged {
     bracket_tag: String,
     #[serde(default)]
     cards: Vec<ClassifiedCard>,
@@ -395,7 +519,7 @@ struct ClassifiedCard {
     extra_turn: bool,
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 struct SbCard {
     name: String,
@@ -425,7 +549,7 @@ struct ClassifiedCombo {
     arguably_two_card: bool,
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 struct Variant {
     id: String,
@@ -441,28 +565,124 @@ struct Variant {
     bracket_tag: Option<String>,
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug)]
 struct Uses {
     card: SbCard,
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug)]
 struct Requires {
     template: Named,
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug)]
 struct Produces {
     feature: Named,
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug)]
 struct Named {
     name: String,
 }
 
+/// A page of `/find-my-combos`. The combos a card short, or for another commander, are dropped.
+#[derive(Deserialize)]
+struct ComboPage {
+    #[serde(default)]
+    next: Option<String>,
+    results: ComboGroups,
+}
+
+#[derive(Deserialize)]
+struct ComboGroups {
+    included: Vec<Variant>,
+}
+
 /// Turn Spellbook's answer into what Yama stores, naming cards as the deck does.
-pub fn summarize(est: Estimate, deck: &[DeckCard], checked_at: &str) -> CheckResult {
+pub fn summarize(answer: Answer, deck: &[DeckCard], flags: &Flags, checked_at: &str) -> CheckResult {
+    match answer {
+        Answer::Tagged(est) => summarize_tagged(est, deck, checked_at),
+        Answer::Verdicts(v) => summarize_verdicts(v, deck, flags, checked_at),
+    }
+}
+
+/// Two-card combos first, then arguably two-card, then by their cards, so the order is stable
+/// between checks.
+fn sort_combos(combos: &mut [Combo]) {
+    combos.sort_by(|a, b| {
+        (b.definitely_two_card, b.arguably_two_card).cmp(&(a.definitely_two_card, a.arguably_two_card)).then_with(|| a.cards.cmp(&b.cards))
+    });
+}
+
+fn summarize_verdicts(answer: Verdicts, deck: &[DeckCard], flags: &Flags, checked_at: &str) -> CheckResult {
+    let Verdicts { estimate, combos } = answer;
+    let ours: HashMap<&str, &str> = deck.iter().map(|c| (c.oracle_id.as_str(), c.name.as_str())).collect();
+    // Reasons name cards in Spellbook's words. The deck's own name for one is the same but for
+    // case, or only a double-faced card's front.
+    let front = |n: &str| n.split(" // ").next().unwrap_or(n).trim().to_lowercase();
+    let by_name: HashMap<String, &str> = deck.iter().map(|c| (front(&c.name), c.name.as_str())).collect();
+    let cards = |rules: &[&str], own: &HashSet<String>| -> Vec<String> {
+        let named = estimate.reasons.iter().filter(|r| rules.contains(&r.rule.as_str())).flat_map(|r| &r.cards);
+        let mut v: Vec<String> = named.map(|n| by_name.get(&front(n)).map_or_else(|| n.clone(), |o| o.to_string())).collect();
+        v.extend(own.iter().filter_map(|id| ours.get(id.as_str())).map(|n| n.to_string()));
+        v.sort();
+        v.dedup();
+        v
+    };
+    let game_changers = cards(
+        &["game_changers", "many_game_changers", "too_many_game_changers", "fast_mana_game_changers", "too_many_fast_mana_game_changers"],
+        &flags.game_changers,
+    );
+    let mld = cards(&["mass_land_denial"], &HashSet::new());
+    let extra_turns = cards(&["extra_turn_cards"], &flags.extra_turns);
+
+    let mut rules: HashMap<&str, Vec<&str>> = HashMap::new();
+    for r in &estimate.reasons {
+        for v in &r.variants {
+            rules.entry(v.as_str()).or_default().push(r.rule.as_str());
+        }
+    }
+    let mut combos: Vec<Combo> = combos
+        .into_iter()
+        .map(|v| {
+            let trips = |rule: &str| rules.get(v.id.as_str()).is_some_and(|r| r.contains(&rule));
+            let definitely = trips("two_card_combo");
+            let arguably = ["contextual_two_card_combo", "three_card_combo_with_commander", "three_card_combo_with_library_card"].into_iter().any(trips);
+            let flags = [
+                ("infinite_extra_turns", "extra turns"),
+                ("mass_land_denial", "mass land denial"),
+                ("lock", "lock"),
+                ("skip_turns", "skips turns"),
+                ("control_all_opponents", "controls all opponents"),
+                ("control_some_opponents", "controls an opponent"),
+                ("win_from_hand", "wins from hand"),
+            ]
+            .into_iter()
+            .filter(|(rule, _)| trips(rule))
+            .map(|(_, label)| label.to_string())
+            .collect();
+            Combo {
+                definitely_two_card: definitely,
+                arguably_two_card: arguably || definitely,
+                flags,
+                cards: v.uses.iter().map(|u| u.card.oracle_id.as_deref().and_then(|id| ours.get(id)).map_or_else(|| u.card.name.clone(), |n| n.to_string())).collect(),
+                templates: v.requires.into_iter().map(|r| r.template.name).collect(),
+                results: v.produces.into_iter().map(|p| p.feature.name).collect(),
+                mana_needed: v.mana_needed.filter(|m| !m.is_empty()),
+                bracket_tag: None,
+                id: v.id,
+            }
+        })
+        .collect();
+    sort_combos(&mut combos);
+
+    let tag = estimate.tag();
+    let (bracket_label, bracket) = suggested_bracket(tag, &game_changers, &mld, &extra_turns, &combos);
+    CheckResult { checked_at: checked_at.to_string(), bracket_tag: tag.into(), bracket_label, bracket, game_changers, mld, extra_turns, combos, unrecognized: vec![] }
+}
+
+/// An answer from before Spellbook's 8.0, which classified every card and combo itself.
+fn summarize_tagged(est: Tagged, deck: &[DeckCard], checked_at: &str) -> CheckResult {
     let ours: HashMap<&str, &str> = deck.iter().map(|c| (c.oracle_id.as_str(), c.name.as_str())).collect();
     let name = |c: &SbCard| -> String {
         c.oracle_id.as_deref().and_then(|id| ours.get(id)).map_or_else(|| c.name.clone(), |n| n.to_string())
@@ -477,7 +697,7 @@ pub fn summarize(est: Estimate, deck: &[DeckCard], checked_at: &str) -> CheckRes
     let mld = pick(|c| c.mass_land_denial);
     let extra_turns = pick(|c| c.extra_turn);
 
-    let known: std::collections::HashSet<&str> = est.cards.iter().filter_map(|c| c.card.oracle_id.as_deref()).collect();
+    let known: HashSet<&str> = est.cards.iter().filter_map(|c| c.card.oracle_id.as_deref()).collect();
     let mut unrecognized: Vec<String> = deck
         .iter()
         .filter(|c| c.board != Board::Side && !known.contains(c.oracle_id.as_str()))
@@ -520,11 +740,7 @@ pub fn summarize(est: Estimate, deck: &[DeckCard], checked_at: &str) -> CheckRes
             }
         })
         .collect();
-    // Two-card combos first, then arguably two-card, then by their cards, so the order is
-    // stable between checks.
-    combos.sort_by(|a, b| {
-        (b.definitely_two_card, b.arguably_two_card).cmp(&(a.definitely_two_card, a.arguably_two_card)).then_with(|| a.cards.cmp(&b.cards))
-    });
+    sort_combos(&mut combos);
 
     let (bracket_label, bracket) = suggested_bracket(&est.bracket_tag, &game_changers, &mld, &extra_turns, &combos);
     CheckResult {
@@ -540,7 +756,7 @@ pub fn summarize(est: Estimate, deck: &[DeckCard], checked_at: &str) -> CheckRes
     }
 }
 
-/// The body Spellbook's estimate-bracket takes: cards by Scryfall oracle id (unambiguous, and
+/// The body both of Spellbook's deck tools take: cards by Scryfall oracle id (unambiguous, and
 /// Spellbook accepts them for every card), commander and main deck only.
 pub fn request_body(cards: &[DeckCard]) -> serde_json::Value {
     let list = |board: Board| -> Vec<serde_json::Value> {
@@ -679,7 +895,10 @@ pub async fn stored_for_list(pool: &SqlitePool, cards: &[DeckCard]) -> sqlx::Res
             .bind(list_hash(cards))
             .fetch_optional(pool)
             .await?;
-    Ok(source.and_then(|(raw, at)| Some(summarize(serde_json::from_str::<Estimate>(&raw).ok()?, cards, &at))))
+    let Some((raw, at)) = source else { return Ok(None) };
+    let Ok(answer) = serde_json::from_str::<Answer>(&raw) else { return Ok(None) };
+    let flags = Flags::load(&mut *pool.acquire().await?, cards).await?;
+    Ok(Some(summarize(answer, cards, &flags, &at)))
 }
 
 /// The estimated bracket of each version that has an answer: version id → (tag, bracket).
@@ -788,9 +1007,9 @@ async fn next_pending(pool: &SqlitePool) -> sqlx::Result<Next> {
     Ok(soonest.map_or(Next::Idle, Next::Later))
 }
 
-/// Check one version against Spellbook and store the answer (or the failure). With `pacer`,
-/// the request waits for Spellbook's shared turn and a 429 holds everyone off.
-pub async fn run_one(pool: &SqlitePool, http: &reqwest::Client, url: &str, version_id: &str, pacer: Option<&Research>) -> Result<(), CheckError> {
+/// Check one version against Spellbook at `api` and store the answer (or the failure). With
+/// `pacer`, each request waits for Spellbook's shared turn and a 429 holds everyone off.
+pub async fn run_one(pool: &SqlitePool, http: &reqwest::Client, api: &str, version_id: &str, pacer: Option<&Research>) -> Result<(), CheckError> {
     let cards = load_version_cards(pool, version_id).await.map_err(|e| CheckError::Failed(format!("couldn't read the deck: {e}")))?;
     let reused = reuse_answer(pool, version_id, &cards, &list_hash(&cards)).await.map_err(|e| CheckError::Failed(format!("couldn't read the checks: {e}")))?;
     if reused {
@@ -806,13 +1025,16 @@ pub async fn run_one(pool: &SqlitePool, http: &reqwest::Client, url: &str, versi
         }
     }
     let started = stamp();
-    let outcome = fetch(http, url, &cards, version_id, &started).await;
+    let outcome = fetch(pool, http, api, &cards, Asking::Deck(version_id), &started, pacer).await;
     if let (Some(pacer), Err(CheckError::RateLimited(wait))) = (pacer, &outcome) {
         pacer.hold_off(Provider::Spellbook, *wait);
     }
     let stored = match &outcome {
-        Ok((result, raw)) => store(pool, version_id, result, Some(raw)).await,
-        Err(e) => record_failure(pool, version_id, &started, &e.to_string()).await,
+        Ok(Some((result, raw))) => store(pool, version_id, result, Some(raw)).await,
+        // Nobody wants it any more: nothing to keep, and no failure either.
+        Ok(None) => Ok(()),
+        // Its pause runs from now: the requests before the one that failed took their turns too.
+        Err(e) => record_failure(pool, version_id, &stamp(), &e.to_string()).await,
     };
     if let Err(e) = stored {
         tracing::warn!(error = %e, version_id, "couldn't save a deck check");
@@ -835,12 +1057,61 @@ async fn still_wanted(pool: &SqlitePool, version_id: &str) -> sqlx::Result<bool>
     .await
 }
 
-/// Spellbook's answer for `cards`, summarized, with the answer as sent (kept, so the same list
-/// elsewhere can be summarized from it).
-async fn fetch(http: &reqwest::Client, url: &str, cards: &[DeckCard], version_id: &str, started: &str) -> Result<(CheckResult, String), CheckError> {
+/// Whose list a check is about.
+#[derive(Clone, Copy)]
+enum Asking<'a> {
+    /// A person's deck, by version: asked about only while they still want it.
+    Deck(&'a str),
+    /// A public stock list, by precon.
+    Stock(&'a str),
+}
+
+impl Asking<'_> {
+    fn id(&self) -> &str {
+        let (Self::Deck(id) | Self::Stock(id)) = self;
+        id
+    }
+}
+
+/// Spellbook's answer for `cards`, summarized, with the answer as Yama keeps it (so the same list
+/// elsewhere can be summarized from it). The caller has waited for the first request's turn;
+/// with `pacer`, the ones after it wait for theirs, and none is sent for a deck that was saved
+/// again, archived or deleted during the wait: that gives `None`.
+async fn fetch(pool: &SqlitePool, http: &reqwest::Client, api: &str, cards: &[DeckCard], what: Asking<'_>, started: &str, pacer: Option<&Research>) -> Result<Option<(CheckResult, String)>, CheckError> {
     if !cards.iter().any(|c| c.board != Board::Side) {
         return Err(CheckError::Failed("the deck has no cards to check".into()));
     }
+    let estimate: Estimate = ask(http, &format!("{api}/estimate-bracket"), cards).await?;
+    let mut combos = Vec::new();
+    for page in 0..COMBO_PAGES {
+        if let Some(pacer) = pacer {
+            pacer.pace(Provider::Spellbook).await;
+        }
+        if let Asking::Deck(version) = what
+            && !still_wanted(pool, version).await.map_err(|e| CheckError::Failed(format!("couldn't read the checks: {e}")))?
+        {
+            return Ok(None);
+        }
+        let got: ComboPage = ask(http, &format!("{api}/find-my-combos?limit={COMBO_PAGE}&offset={}", page * COMBO_PAGE), cards).await?;
+        combos.extend(got.results.included);
+        if got.next.is_none() {
+            break;
+        }
+        if page + 1 == COMBO_PAGES {
+            tracing::warn!(what = what.id(), combos = combos.len(), "Commander Spellbook had more combos than Yama asks for; kept the most popular");
+        }
+    }
+    if estimate.tag() == "unknown" {
+        tracing::warn!(what = what.id(), verdicts = ?estimate.verdicts, "Commander Spellbook sent verdicts Yama can't read; shown as unknown");
+    }
+    let answer = Verdicts { estimate, combos };
+    let raw = json(&answer);
+    let flags = async { Flags::load(&mut *pool.acquire().await?, cards).await }.await.map_err(|e: sqlx::Error| CheckError::Failed(format!("couldn't read the card data: {e}")))?;
+    Ok(Some((summarize(Answer::Verdicts(answer), cards, &flags, started), raw)))
+}
+
+/// Send `cards` to one of Spellbook's tools and read its answer.
+async fn ask<T: serde::de::DeserializeOwned>(http: &reqwest::Client, url: &str, cards: &[DeckCard]) -> Result<T, CheckError> {
     let res = http
         .post(url)
         .header(reqwest::header::ACCEPT, "application/json")
@@ -864,15 +1135,14 @@ async fn fetch(http: &reqwest::Client, url: &str, cards: &[DeckCard], version_id
         return Err(CheckError::Failed(format!("Commander Spellbook answered {status}")));
     }
     let raw = res
-        .text()
+        .bytes()
         .await
         .map_err(|e| CheckError::Failed(format!("Commander Spellbook's answer didn't read as expected ({})", short_error(&e))))?;
-    let est: Estimate = serde_json::from_str(&raw)
-        .map_err(|_| CheckError::Failed("Commander Spellbook's answer didn't read as expected (unexpected data)".into()))?;
-    if !is_known_tag(&est.bracket_tag) {
-        tracing::warn!(tag = %est.bracket_tag, version_id, "Commander Spellbook sent a bracket tag Yama doesn't know; shown as unknown");
-    }
-    Ok((summarize(est, cards, started), raw))
+    serde_json::from_slice(&raw).map_err(|e| {
+        // Its message names the field, never the list that was sent.
+        tracing::warn!(url, error = %e, "Commander Spellbook's answer has a shape Yama doesn't know");
+        CheckError::Failed("Commander Spellbook's answer didn't read as expected (unexpected data)".into())
+    })
 }
 
 fn short_error(e: &reqwest::Error) -> String {
@@ -944,8 +1214,8 @@ pub async fn backfill(pool: &SqlitePool) -> sqlx::Result<u64> {
 /// With no person's deck due: ask about one public stock list (precons.rs). True when the worker
 /// should look again at once (it got an answer, or a person's deck fell due while it waited); a
 /// failure or nothing to ask lets it rest.
-async fn stock_list_turn(pool: &SqlitePool, http: &reqwest::Client, url: &str, research: &Research) -> bool {
-    match precons::run_next(pool, http, url, Some(research)).await {
+async fn stock_list_turn(pool: &SqlitePool, http: &reqwest::Client, api: &str, research: &Research) -> bool {
+    match precons::run_next(pool, http, api, Some(research)).await {
         Ok(turn) => turn != precons::Turn::Idle,
         Err(CheckError::RateLimited(wait)) => {
             tracing::warn!(secs = wait.as_secs(), "Commander Spellbook rate limit; pausing stock list checks");
@@ -960,7 +1230,7 @@ async fn stock_list_turn(pool: &SqlitePool, http: &reqwest::Client, url: &str, r
 
 /// Run checks in the background for as long as the server runs, pacing Spellbook with
 /// `research`. People's decks go first; public stock lists fill the idle time.
-pub fn spawn_worker(pool: SqlitePool, http: reqwest::Client, url: String, research: Arc<Research>) {
+pub fn spawn_worker(pool: SqlitePool, http: reqwest::Client, api: String, research: Arc<Research>) {
     tokio::spawn(async move {
         match backfill(&pool).await {
             Ok(0) => {}
@@ -972,7 +1242,7 @@ pub fn spawn_worker(pool: SqlitePool, http: reqwest::Client, url: String, resear
             match next_pending(&pool).await {
                 Ok(Next::Due(version)) => {
                     let job = crate::perf::Job::start("deck check", Duration::from_secs(30));
-                    let result = run_one(&pool, &http, &url, &version, Some(&research)).await;
+                    let result = run_one(&pool, &http, &api, &version, Some(&research)).await;
                     job.finish(&result, "Commander Spellbook");
                     match result {
                         Ok(()) => tracing::debug!(version, "checked a deck with Commander Spellbook"),
@@ -984,14 +1254,14 @@ pub fn spawn_worker(pool: SqlitePool, http: reqwest::Client, url: String, resear
                     }
                 }
                 Ok(Next::Later(wait)) => {
-                    if !stock_list_turn(&pool, &http, &url, &research).await {
+                    if !stock_list_turn(&pool, &http, &api, &research).await {
                         let _ = tokio::time::timeout(wait.max(Duration::from_secs(1)), wake.notified()).await;
                     }
                 }
                 // Also look again now and then: the command line (import-decks) queues checks
                 // from another process, which can't wake this one.
                 Ok(Next::Idle) => {
-                    if !stock_list_turn(&pool, &http, &url, &research).await {
+                    if !stock_list_turn(&pool, &http, &api, &research).await {
                         let _ = tokio::time::timeout(IDLE_POLL, wake.notified()).await;
                     }
                 }
@@ -1008,7 +1278,26 @@ pub fn spawn_worker(pool: SqlitePool, http: reqwest::Client, url: String, resear
 mod tests {
     use super::*;
 
+    /// Spellbook's one answer before its 8.0 (30 Dec 2026), as older checks stored it.
     const FIXTURE: &str = include_str!("../tests/fixtures/spellbook-estimate-bracket.json");
+    /// Its two answers since, for the same sample list.
+    const ESTIMATE: &str = include_str!("../tests/fixtures/spellbook-estimate-bracket-v8.json");
+    const COMBOS: &str = include_str!("../tests/fixtures/spellbook-find-my-combos.json");
+
+    /// An answer as older checks stored it, with this tag and nothing found.
+    fn tagged(tag: &str) -> Answer {
+        serde_json::from_value(serde_json::json!({ "bracketTag": tag })).unwrap()
+    }
+
+    /// Spellbook's verdicts for Brackets 1 to 5 as letters: allowed, judgement call, not allowed.
+    fn verdicts(v: &str) -> serde_json::Value {
+        let word = |c| match c {
+            'A' => "allowed",
+            'J' => "judgement_call",
+            _ => "not_allowed",
+        };
+        v.chars().enumerate().map(|(i, c)| serde_json::json!({ "bracket": i + 1, "verdict": word(c) })).collect()
+    }
 
     fn dc(oracle_id: &str, name: &str, board: Board) -> DeckCard {
         DeckCard { oracle_id: oracle_id.into(), name: name.into(), qty: 1, board }
@@ -1028,10 +1317,109 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_real_spellbook_answer() {
+    fn reads_spellbooks_verdicts_and_combos() {
+        // Spellbook 8.1's answers for the sample list on 2026-12-31.
+        let page: ComboPage = serde_json::from_str(COMBOS).unwrap();
+        let answer = Verdicts { estimate: serde_json::from_str(ESTIMATE).unwrap(), combos: page.results.included };
+        // What is stored reads back as the same answer.
+        let stored = serde_json::to_string(&answer).unwrap();
+        let r = summarize(serde_json::from_str(&stored).unwrap(), &rohan_sample(), &Flags::default(), "2026-12-31T06:00:00.000Z");
+        assert_eq!(r, summarize(Answer::Verdicts(answer), &rohan_sample(), &Flags::default(), "2026-12-31T06:00:00.000Z"));
+        assert_eq!((r.bracket_tag.as_str(), r.bracket_label, r.bracket), ("3", "Clash", Some(3)));
+        assert_eq!(r.game_changers, vec!["Rhystic Study", "The One Ring"]);
+        assert!(r.mld.is_empty() && r.extra_turns.is_empty() && r.unrecognized.is_empty());
+        // Only the combo the list holds, not the ones a card short.
+        assert_eq!(r.combos.len(), 1);
+        let c = &r.combos[0];
+        assert_eq!(c.id, "847-4364");
+        assert_eq!(c.cards, vec!["Aurelia, the Warleader", "Gilraen, Dúnedain Protector"]);
+        assert!(!c.definitely_two_card && c.arguably_two_card);
+        assert!(c.results.iter().any(|x| x == "Infinite combat phases"));
+        assert_eq!((c.bracket_tag.as_ref(), c.mana_needed.as_ref()), (None, None));
+    }
+
+    #[test]
+    fn a_verdict_starts_at_the_lowest_bracket_allowed_or_the_judgement_call_under_it() {
+        let read = |v: &str, reasons: serde_json::Value| {
+            let answer = serde_json::from_value(serde_json::json!({ "estimate": { "verdicts": verdicts(v), "reasons": reasons }, "combos": [] })).unwrap();
+            let r = summarize(answer, &rohan_sample(), &Flags::default(), "2026-12-31T06:00:00.000Z");
+            (r.bracket_tag, r.bracket)
+        };
+        let none = serde_json::json!([]);
+        for (v, tag, bracket) in [
+            ("AAAAA", "E", Some(2)),
+            ("NNAAA", "3", Some(3)),
+            ("JJJAA", "3", Some(3)),
+            ("NNJAA", "3", Some(3)),
+            ("NNNAA", "4", Some(4)),
+            ("JJJJA", "4", Some(4)),
+            ("NNNNA", "5", Some(5)),
+            // No bracket allows it and no banned card says why: unknown, never "banned".
+            ("NNNNN", "unknown", None),
+        ] {
+            assert_eq!(read(v, none.clone()), (tag.to_string(), bracket), "{v}");
+        }
+        let banned = serde_json::json!([{ "rule": "banned_cards", "notAllowed": [1, 2, 3, 4, 5], "judgementCall": [], "cards": ["Mana Crypt"], "variants": [] }]);
+        assert_eq!(read("NNNNN", banned), ("B".to_string(), None));
+        // Verdict words Yama doesn't know.
+        assert_eq!(read("", none), ("unknown".to_string(), None));
+    }
+
+    #[test]
+    fn rules_become_flags_and_yamas_own_card_data_fills_what_they_leave_out() {
+        let combo = |id: &str| serde_json::json!({ "id": id, "uses": [{ "card": { "name": "Sol Ring" } }] });
+        let answer = serde_json::from_value(serde_json::json!({
+            "estimate": { "verdicts": verdicts("NNNNA"), "reasons": [
+                { "rule": "fast_mana_game_changers", "cards": ["Mox Opal"], "variants": [] },
+                { "rule": "mass_land_denial", "cards": ["armageddon"], "variants": ["1-2"] },
+                { "rule": "unlikely_mass_land_denial", "cards": ["Some Planeswalker"], "variants": [] },
+                { "rule": "two_card_combo", "cards": [], "variants": ["1-2"] },
+                { "rule": "three_card_combo_with_commander", "cards": [], "variants": ["3-4"] },
+                { "rule": "a_rule_from_the_future", "cards": ["Sol Ring"], "variants": ["5-6"] },
+            ] },
+            "combos": [combo("5-6"), combo("3-4"), combo("1-2")],
+        }))
+        .unwrap();
+        let deck = vec![dc("opal", "Mox Opal", Board::Main), dc("study", "Rhystic Study", Board::Main), dc("arma", "Armageddon // Back", Board::Main), dc("warp", "Time Warp", Board::Main)];
+        // One fast-mana Game Changer hides the others from Spellbook's reasons, and one
+        // extra-turn card trips no rule: the list's own flags say so.
+        let flags = Flags { game_changers: ["opal", "study"].map(String::from).into(), extra_turns: ["warp".to_string()].into() };
+        let r = summarize(answer, &deck, &flags, "2026-12-31T06:00:00.000Z");
+        assert_eq!(r.game_changers, ["Mox Opal", "Rhystic Study"]);
+        assert_eq!((r.mld, r.extra_turns), (vec!["Armageddon // Back".to_string()], vec!["Time Warp".to_string()]));
+        let shown: Vec<_> = r.combos.iter().map(|c| (c.id.as_str(), c.definitely_two_card, c.arguably_two_card, c.flags.join(", "))).collect();
+        assert_eq!(shown, [("1-2", true, true, "mass land denial".to_string()), ("3-4", false, true, String::new()), ("5-6", false, false, String::new())]);
+    }
+
+    #[tokio::test]
+    async fn yamas_card_data_knows_game_changers_and_extra_turn_cards() {
+        let pool = crate::db::test_pool().await;
+        for (id, kind, text, flag) in [
+            ("warp", "Sorcery", "Target player takes an extra turn after this one.", false),
+            ("stretch", "Sorcery", "Target player takes two extra turns after this one.", false),
+            ("ral", "Legendary Planeswalker — Ral", "−7: Flip five coins. Take an extra turn after this one for each coin that comes up heads.", false),
+            ("frolicker", "Creature — Elemental Otter", "Flying\nWhen this creature enters, if you cast it, target opponent takes an extra turn after this one.", false),
+            ("perch", "Instant", "Gift an extra turn (You may promise an opponent a gift as you cast this spell. If you do, they take an extra turn after this one.)", false),
+            ("emrakul", "Legendary Creature — Eldrazi", "You gain control of target opponent during that player's next turn. After that turn, that player takes an extra turn.", false),
+            ("nexus", "Legendary Artifact", "If a player would begin an extra turn, that player skips that turn instead.", false),
+            ("study", "Enchantment", "", true),
+            ("side", "Sorcery", "Take an extra turn after this one.", true),
+        ] {
+            sqlx::query("INSERT INTO cards (oracle_id, name, type_line, oracle_text, game_changer, updated_at) VALUES (?, ?, ?, ?, ?, '2026-12-31T00:00:00Z')")
+                .bind(id).bind(id).bind(kind).bind(text).bind(flag).execute(&pool).await.unwrap();
+        }
+        let mut deck: Vec<DeckCard> = ["warp", "stretch", "ral", "emrakul", "nexus", "study"].map(|id| dc(id, id, Board::Main)).into();
+        deck.push(dc("side", "side", Board::Side));
+        let flags = Flags::load(&mut pool.acquire().await.unwrap(), &deck).await.unwrap();
+        assert_eq!(flags.extra_turns, ["warp", "stretch"].map(String::from).into());
+        assert_eq!(flags.game_changers, ["study"].map(String::from).into());
+    }
+
+    #[test]
+    fn reads_an_answer_from_before_spellbooks_verdicts() {
         // Trimmed from Spellbook's answer for Riders of Rohan on 2026-10-19.
-        let est: Estimate = serde_json::from_str(FIXTURE).unwrap();
-        let r = summarize(est, &rohan_sample(), "2026-10-19T06:00:00.000Z");
+        let est: Answer = serde_json::from_str(FIXTURE).unwrap();
+        let r = summarize(est, &rohan_sample(), &Flags::default(), "2026-10-19T06:00:00.000Z");
         assert_eq!(r.bracket_tag, "R");
         assert_eq!((r.bracket_label, r.bracket), ("Ruthless", Some(4)));
         assert_eq!(r.game_changers, vec!["Rhystic Study", "The One Ring"]);
@@ -1069,8 +1457,8 @@ mod tests {
         other["combo"]["uses"].as_array_mut().unwrap().truncate(2);
         raw["combos"].as_array_mut().unwrap().insert(0, other);
 
-        let est: Estimate = serde_json::from_value(raw).unwrap();
-        let r = summarize(est, &rohan_sample(), "2026-10-19T06:00:00.000Z");
+        let est: Answer = serde_json::from_value(raw).unwrap();
+        let r = summarize(est, &rohan_sample(), &Flags::default(), "2026-10-19T06:00:00.000Z");
         assert_eq!(r.combos.len(), 2);
         assert_eq!((r.combos[0].id.as_str(), r.combos[0].definitely_two_card, r.combos[0].cards.len()), ("847-4364", true, 3));
         assert!(r.combos[0].arguably_two_card);
@@ -1086,14 +1474,13 @@ mod tests {
         let n = |t| bracket_of_tag(t).1;
         assert_eq!([n("E"), n("C"), n("O"), n("P"), n("S"), n("R"), n("B")], [Some(2), Some(2), Some(2), Some(3), Some(3), Some(4), None]);
         assert_eq!(bracket_of_tag("E"), ("Battlecruiser starting point", Some(2)));
-        let r = summarize(serde_json::from_value(serde_json::json!({"bracketTag": "E"})).unwrap(), &rohan_sample(), "2026-10-25T00:00:00.000Z");
+        let r = summarize(tagged("E"), &rohan_sample(), &Flags::default(), "2026-10-25T00:00:00.000Z");
         assert_eq!((r.bracket_tag.as_str(), r.bracket_label, r.bracket), ("E", "Battlecruiser starting point", Some(2)));
         // A tag Yama doesn't know isn't "banned": it keeps its own label, and the tag as sent.
         assert_eq!(bracket_of_tag("X"), ("Unknown tag", None));
-        assert!(is_known_tag("B") && !is_known_tag("X"));
         let mut raw: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
         raw["bracketTag"] = "X".into();
-        let r = summarize(serde_json::from_value(raw).unwrap(), &rohan_sample(), "2026-10-19T06:00:00.000Z");
+        let r = summarize(serde_json::from_value(raw).unwrap(), &rohan_sample(), &Flags::default(), "2026-10-19T06:00:00.000Z");
         assert_eq!((r.bracket_tag.as_str(), r.bracket_label, r.bracket), ("X", "Unknown tag", None));
     }
 
@@ -1233,7 +1620,7 @@ mod tests {
             versions.push(current_version(&pool, &deck).await);
         }
         for v in &versions[..PER_OWNER_HOUR as usize] {
-            store(&pool, v, &summarize(serde_json::from_value(serde_json::json!({"bracketTag": "C"})).unwrap(), &rohan_sample(), &stamp()), None).await.unwrap();
+            store(&pool, v, &summarize(tagged("C"), &rohan_sample(), &Flags::default(), &stamp()), None).await.unwrap();
         }
         // u1's 21st waits, even though it was queued before u2's deck (another list: the same one
         // would take u1's answer at once)...
@@ -1243,7 +1630,7 @@ mod tests {
         let theirs = current_version(&pool, &theirs).await;
         assert!(matches!(next_pending(&pool).await.unwrap(), Next::Due(v) if v == theirs));
         // ...and with nothing else due the worker looks again in a few minutes.
-        store(&pool, &theirs, &summarize(serde_json::from_value(serde_json::json!({"bracketTag": "C"})).unwrap(), &rohan_sample(), &stamp()), None).await.unwrap();
+        store(&pool, &theirs, &summarize(tagged("C"), &rohan_sample(), &Flags::default(), &stamp()), None).await.unwrap();
         assert!(matches!(next_pending(&pool).await.unwrap(), Next::Later(d) if d == OWNER_WAIT));
         // An hour on, it goes.
         sqlx::query("UPDATE deck_version_checks SET last_attempt_at = '2026-01-01T00:00:00.000Z'").execute(&pool).await.unwrap();
@@ -1274,22 +1661,34 @@ mod tests {
     pub(super) async fn fake_spellbook(status: u16) -> String {
         use axum::{Router, http::StatusCode, routing::post};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/estimate-bracket", listener.local_addr().unwrap());
-        let app = Router::new().route(
-            "/estimate-bracket",
-            post(move |headers: axum::http::HeaderMap, body: String| async move {
-                assert!(headers.get("user-agent").unwrap().to_str().unwrap().starts_with("Yama/"));
-                assert!(body.contains("98a2a642-a30a-43e7-b47f-4776c22d1cb0"));
-                let code = StatusCode::from_u16(status).unwrap();
-                if code == StatusCode::TOO_MANY_REQUESTS {
-                    return (code, [("retry-after", "120"), ("content-type", "text/plain")], String::new());
-                }
-                (code, [("retry-after", "0"), ("content-type", "application/json")], FIXTURE.to_string())
-            }),
-        );
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let answer = move |headers: axum::http::HeaderMap, body: String, ok: &'static str| {
+            assert!(headers.get("user-agent").unwrap().to_str().unwrap().starts_with("Yama/"));
+            assert!(body.contains("98a2a642-a30a-43e7-b47f-4776c22d1cb0"));
+            let code = StatusCode::from_u16(status).unwrap();
+            if code == StatusCode::TOO_MANY_REQUESTS {
+                return (code, [("retry-after", "120"), ("content-type", "text/plain")], String::new());
+            }
+            (code, [("retry-after", "0"), ("content-type", "application/json")], ok.to_string())
+        };
+        // The combos come in two pages: the sample's one, then none.
+        let page = move |axum::extract::RawQuery(q): axum::extract::RawQuery, headers: axum::http::HeaderMap, body: String| async move {
+            let first = q.unwrap().ends_with("offset=0");
+            answer(headers, body, if first { COMBOS_FIRST_PAGE.as_str() } else { r#"{"count":null,"next":null,"previous":null,"results":{"included":[]}}"# })
+        };
+        let app = Router::new()
+            .route("/estimate-bracket", post(move |headers: axum::http::HeaderMap, body: String| async move { answer(headers, body, ESTIMATE) }))
+            .route("/find-my-combos", post(page));
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         url
     }
+
+    /// [`COMBOS`] with another page after it.
+    static COMBOS_FIRST_PAGE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let mut page: serde_json::Value = serde_json::from_str(COMBOS).unwrap();
+        page["next"] = "https://backend.commanderspellbook.com/find-my-combos?limit=1000&offset=1000".into();
+        page.to_string()
+    });
 
     #[test]
     fn a_lists_hash_is_its_commander_and_main_cards_in_any_order() {
@@ -1340,7 +1739,7 @@ mod tests {
         let t = current_version(&pool, &theirs).await;
         let shown = view(&pool, Some(&t), true).await.unwrap();
         assert!(!shown.pending);
-        assert_eq!(shown.result.as_ref().unwrap().bracket, Some(4));
+        assert_eq!(shown.result.as_ref().unwrap().bracket, Some(3));
         let text = serde_json::to_string(&shown.result).unwrap();
         assert!(!text.contains("PRIVATE"), "another account's typed names leaked: {text}");
 
@@ -1359,7 +1758,7 @@ mod tests {
         assert!(!shown.pending && shown.error.is_none());
         let text = serde_json::to_string(&shown.result).unwrap();
         assert!(!text.contains("PRIVATE"), "{text}");
-        assert_eq!(shown.result.unwrap().bracket, Some(4));
+        assert_eq!(shown.result.unwrap().bracket, Some(3));
 
         // A "Check again" that lands between the worker reading a request and taking an answer
         // for it isn't overwritten: the row keeps waiting for a newer answer.
@@ -1403,6 +1802,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_deck_archived_between_a_checks_two_questions_is_not_sent_again() {
+        use axum::{Router, routing::post};
+        let pool = crate::db::test_pool().await;
+        let owner = user(&pool).await;
+        let deck = crate::decks::create_deck_with_cards(&pool, &owner, "Rohan", None, rohan_sample()).await.unwrap();
+        let v = current_version(&pool, &deck).await;
+        // The deck is archived while Spellbook answers the first question; the second isn't here
+        // to be asked, so asking it would show as an error.
+        let on_ask = pool.clone();
+        let app = Router::new().route(
+            "/estimate-bracket",
+            post(move || async move {
+                sqlx::query("UPDATE decks SET archived = 1").execute(&on_ask).await.unwrap();
+                ESTIMATE
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        run_one(&pool, &crate::routes::http_client(), &url, &v, None).await.unwrap();
+        let row: (i64, Option<String>, Option<String>) =
+            sqlx::query_as("SELECT attempts, error, checked_at FROM deck_version_checks WHERE version_id = ?").bind(&v).fetch_one(&pool).await.unwrap();
+        assert_eq!(row, (0, None, None), "neither a failure nor an answer");
+    }
+
+    #[tokio::test]
     async fn worker_stores_answers_and_honours_rate_limits() {
         let pool = crate::db::test_pool().await;
         let owner = user(&pool).await;
@@ -1424,11 +1849,12 @@ mod tests {
         let shown = view(&pool, Some(&v), true).await.unwrap();
         assert!(!shown.pending && shown.error.is_none());
         let r = shown.result.unwrap();
-        assert_eq!(r.bracket, Some(4));
+        assert_eq!(r.bracket, Some(3));
+        assert_eq!(r.combos.len(), 1);
         assert_eq!(r.combos[0].id, "847-4364");
         assert!(matches!(next_pending(&pool).await.unwrap(), Next::Idle));
         let est = estimates(&pool, std::slice::from_ref(&v)).await.unwrap();
-        assert_eq!(est[&v].label, "Ruthless");
+        assert_eq!(est[&v].label, "Clash");
 
         // "Check again" right after an answer is refused; the answer stays.
         assert!(matches!(request_again(&pool, &v).await, Err(AppError::Conflict(_))));

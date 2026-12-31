@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DeckCheck } from "../api";
-import { checkStatus, estimateExplanation, estimateValue, gameChangerFloor, pollAfter } from "./deckCheck";
+import { checkStatus, commanderAsPiece, estimateExplanation, estimateValue, gameChangerFloor, pollAfter } from "./deckCheck";
 
 
 const NOW = new Date("2026-10-19T15:00:00Z");
@@ -91,6 +91,25 @@ describe("estimate value", () => {
     expect(estimateValue("X", 1).value).toBe("Unknown");
     expect(estimateValue("R", 6).value).toBe("Unknown");
     expect(estimateValue("B", 4).value).toBe("Banned");
+  });
+});
+
+describe("estimate value from Spellbook's verdicts (since 30 Dec 2026)", () => {
+  it("reads 3, 4 and 5 without quoting a tag Spellbook no longer sends", () => {
+    expect(estimateValue("3", 3)).toMatchObject({ value: "3" });
+    expect(estimateValue("3", 3).sub("Clash")).toBe("From Commander Spellbook's signals");
+    expect(estimateValue("3", 4).sub("Clash")).toBe("From Commander Spellbook's signals and December 2026 rules");
+    expect(estimateValue("5", 5).value).toBe("5");
+    expect(estimateExplanation("4", 4)).toContain("starting suggestion");
+    expect(estimateValue("unknown", null).value).toBe("Unknown");
+    expect(estimateExplanation("unknown")).toContain("can't interpret");
+  });
+});
+
+describe("the commander as a combo piece", () => {
+  it("says what Spellbook did when the check was made", () => {
+    expect(commanderAsPiece("2026-12-29T10:00:00.000Z")).toContain("isn't counted as a combo piece");
+    expect(commanderAsPiece("2026-12-31T18:00:00.000Z")).toContain("counts as a combo piece");
   });
 });
 
