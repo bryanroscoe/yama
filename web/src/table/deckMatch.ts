@@ -26,20 +26,33 @@ const FEWEST_CARDS = 95;
 /** The share of a deck's cards, proxies included, that says it's built; for accounts that record copies. */
 const BUILT = 0.8;
 
-/** Whether the deck sat at this game: its own list, its name on a lent seat, or your seat's commander. */
-function satWith(deck: DeckSummary, s: GameRow["seats"][number], me?: string): boolean {
-  if (s.ai_kind) return false;
-  if (s.deck_version_id && s.deck_version_id === deck.current_version_id) return true;
-  if (s.deck_label && fold(s.deck_label) === fold(deck.name)) return true;
-  if (!me || s.user_id !== me) return false;
-  const { commander, partner } = splitPair(s);
-  return !!commander && deck.commanders.includes(commander) && (!partner || deck.commanders.includes(partner));
+const sameCards = (a: string[], b: string[]) => a.length === b.length && a.every((n) => b.includes(n));
+
+/**
+ * Which seat of a game held this deck of yours: its own version, its name on a seat you lent it to,
+ * or its commanders when no other deck of yours has them. A saved version on another account's
+ * seat, or a stock precon's, is a deck of theirs whatever it's called; the server keeps no version
+ * for a deck lent to an account. Two commanders are saved as the seat's label, so a lent pair is
+ * known by them; a lone commander on someone else's seat says too little.
+ */
+function seatOf(deck: DeckSummary, decks: DeckSummary[], g: GameRow, me?: string): GameRow["seats"][number] | undefined {
+  const alone = !decks.some((d) => d.id !== deck.id && !d.parent_id && sameCards(d.commanders, deck.commanders));
+  return g.seats.find((s) => {
+    if (s.ai_kind) return false;
+    if (s.deck_version_id && s.deck_version_id === deck.current_version_id) return true;
+    const mine = !!me && s.user_id === me;
+    if (!mine && (s.precon_id || (s.user_id && s.deck_version_id))) return false;
+    const { commander, partner } = splitPair(s);
+    const led = [commander, partner].filter((c): c is string => !!c);
+    if (s.deck_label && fold(s.deck_label) === fold(deck.name)) return true;
+    return alone && sameCards(led, deck.commanders) && (mine || led.length === 2);
+  });
 }
 
-/** The newest game a deck sat at. */
-function lastPlayed(deck: DeckSummary, games: GameRow[], me?: string): string | null {
+/** The newest finished game a deck sat at. */
+function lastPlayed(deck: DeckSummary, decks: DeckSummary[], games: GameRow[], me?: string): string | null {
   let last: string | null = null;
-  for (const g of games) if ((!last || g.started_at > last) && g.seats.some((s) => satWith(deck, s, me))) last = g.started_at;
+  for (const g of games) if (g.status === "finished" && (!last || g.started_at > last) && seatOf(deck, decks, g, me)) last = g.started_at;
   return last;
 }
 
@@ -54,7 +67,7 @@ export function matchDecks(decks: DeckSummary[] | undefined, games: GameRow[] | 
     if (records && copies(deck) < BUILT * deck.card_count) return [];
     const power = toDeckPower(deck.power);
     if (deck.parent_id || deck.format !== "commander" || deck.acquisition_status === "planned" || deck.card_count < FEWEST_CARDS || !deck.commanders.length || !power) return [];
-    return [{ deck, power, last: lastPlayed(deck, games ?? [], me) }];
+    return [{ deck, power, last: lastPlayed(deck, decks ?? [], games ?? [], me) }];
   });
 }
 
@@ -75,55 +88,54 @@ function draw(from: MatchDeck[], now: number, random: () => number): MatchDeck {
 }
 
 /**
- * A deck for each open seat, or null when there aren't enough. The seats that keep a deck set the
- * level when their power is known; otherwise the first deck drawn does. `avoid` names the decks
- * just shown, left out while there are others as close.
+ * A deck for each open seat (null for a seat that keeps its own, and for one left when your decks
+ * run out). The seats that keep a deck set the level when their power is known. Otherwise the
+ * first deck drawn does, and only one with company near its level is drawn while there is any, so
+ * a deck far above the rest never forces a lopsided game. `avoid` names the decks just shown, left
+ * out while there are others as close.
  */
-export function pickMatch(seats: MatchSeat[], decks: MatchDeck[], { avoid = [], now = Date.now(), random = Math.random }: { avoid?: string[]; now?: number; random?: () => number } = {}): (MatchDeck | null)[] | null {
+export function pickMatch(seats: MatchSeat[], decks: MatchDeck[], { avoid = [], now = Date.now(), random = Math.random }: { avoid?: string[]; now?: number; random?: () => number } = {}): (MatchDeck | null)[] {
   const taken = new Set(seats.flatMap((s) => (s?.deckId ? [s.deckId] : [])));
   const known = seats.flatMap((s) => (s?.power != null ? [s.power] : []));
   let level = known.length ? known.reduce((a, b) => a + b, 0) / known.length : null;
-  const out: (MatchDeck | null)[] = [];
-  for (const s of seats) {
-    if (s) {
-      out.push(null);
-      continue;
-    }
+  let left = seats.filter((s) => !s).length;
+  const near = (d: MatchDeck, to: number, reach: number) => Math.abs(d.power.power - to) <= reach + 1e-9;
+  return seats.map((s) => {
+    if (s) return null;
     const free = decks.filter((d) => !taken.has(d.deck.id));
     if (!free.length) return null;
     const fresh = free.filter((d) => !avoid.includes(d.deck.id));
+    /** How far a deck is from what it has to match: the level, or the company it would need. */
+    const others = Math.min(left, free.length) - 1;
+    const to = level;
+    const fits = (d: MatchDeck, reach: number, among: MatchDeck[]) => (to !== null ? near(d, to, reach) : among.filter((o) => o !== d && near(o, d.power.power, reach)).length >= others);
+    const gap = (d: MatchDeck) => (to !== null ? Math.abs(d.power.power - to) : (free.filter((o) => o !== d).map((o) => Math.abs(o.power.power - d.power.power)).sort((a, b) => a - b)[others - 1] ?? 0));
+    // Decks not shown just now first, then any, before looking further off.
     let pool: MatchDeck[] = [];
-    if (level === null) pool = fresh.length ? fresh : free;
-    else {
-      const to = level;
-      const gap = (d: MatchDeck) => Math.abs(d.power.power - to);
-      for (const reach of [CLOSE, FAR]) {
-        // Decks not shown just now first, then any, before looking further off.
-        pool = fresh.filter((d) => gap(d) <= reach + 1e-9);
-        if (!pool.length) pool = free.filter((d) => gap(d) <= reach + 1e-9);
-        if (pool.length) break;
-      }
-      if (!pool.length) {
-        const nearest = Math.min(...free.map(gap));
-        pool = free.filter((d) => gap(d) <= nearest + 1e-9);
-      }
+    for (const [reach, from] of [[CLOSE, fresh], [CLOSE, free], [FAR, fresh], [FAR, free]] as const) {
+      pool = from.filter((d) => fits(d, reach, from));
+      if (pool.length) break;
+    }
+    if (!pool.length) {
+      const nearest = Math.min(...free.map(gap));
+      pool = free.filter((d) => gap(d) <= nearest + 1e-9);
     }
     const d = draw(pool, now, random);
     taken.add(d.deck.id);
+    left--;
     level ??= d.power.power;
-    out.push(d);
-  }
-  return out;
+    return d;
+  });
 }
 
 /** The last finished game two of your decks both sat at, and which of them won it, if either did. */
-export function lastMet(a: DeckSummary, b: DeckSummary, games: GameRow[] | undefined, me?: string): { at: string; winner: string | null } | null {
+export function lastMet(a: DeckSummary, b: DeckSummary, decks: DeckSummary[], games: GameRow[] | undefined, me?: string): { at: string; winner: string | null } | null {
   let met: { at: string; winner: string | null } | null = null;
   for (const g of games ?? []) {
     if (g.status !== "finished" || (met && g.started_at <= met.at)) continue;
-    const sa = g.seats.find((s) => satWith(a, s, me));
-    const sb = g.seats.find((s) => s !== sa && satWith(b, s, me));
-    if (!sa || !sb) continue;
+    const sa = seatOf(a, decks, g, me);
+    const sb = seatOf(b, decks, g, me);
+    if (!sa || !sb || sa === sb) continue;
     met = { at: g.started_at, winner: g.winner_seat === sa.seat ? a.name : g.winner_seat === sb.seat ? b.name : null };
   }
   return met;

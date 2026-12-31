@@ -1675,8 +1675,7 @@ pub(super) const TOOLS: &[Tool] = &[
         description: staged!(
             "Change one of their Yama decks: add cards to the main deck and remove cards from it, one copy per name \
              (name a card twice for two copies). Applying saves a new version of the deck, with your note; the old \
-             version stays in its history. If the deck changes before they apply it, it won't apply. A list has 100 \
-             cards; when they took one out of the box and haven't picked what goes in, open_slots saves it short."
+             version stays in its history. If the deck changes before they apply it, it won't apply."
         ),
         schema: || {
             json!({

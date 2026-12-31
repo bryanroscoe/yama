@@ -40,15 +40,43 @@ describe("which decks can be picked", () => {
   });
 });
 
+describe("whose deck a seat held", () => {
+  const last = (decks: DeckSummary[], ...seats: Record<string, unknown>[]) => matchDecks(decks, [game("2026-12-28T00:00:00Z", seats)], "me").map((d) => !!d.last);
+
+  it("isn't yours because a friend's own deck, or their precon, has its name", () => {
+    expect(last([deck("a", 6)], { user_id: "friend", deck_label: "Deck a", deck_version_id: "theirs" })).toEqual([false]);
+    expect(last([deck("a", 6)], { user_id: "friend", deck_label: "Deck a", precon_id: "stock" })).toEqual([false]);
+    expect(last([deck("a", 6)], { user_id: "friend", deck_label: "Deck a" })).toEqual([true]);
+  });
+
+  it("isn't told by a commander two of your decks share", () => {
+    const pair = [deck("a", 6, { commanders: ["Same"] }), deck("b", 6, { commanders: ["Same"] })];
+    expect(last(pair, { user_id: "me", commander_name: "Same", deck_version_id: "older" })).toEqual([false, false]);
+    expect(last(pair, { user_id: "me", commander_name: "Same", deck_version_id: "v-b" })).toEqual([false, true]);
+  });
+
+  it("is a lent pair by its two commanders, which take the place of its name", () => {
+    const pair = [deck("a", 6, { commanders: ["Kraum", "Tymna"] })];
+    expect(last(pair, { user_id: "friend", commander_name: "Kraum", deck_label: "Kraum and Tymna" })).toEqual([true]);
+    expect(last(pair, { user_id: "friend", commander_name: "Kraum" })).toEqual([false]);
+  });
+
+  it("only counts finished games", () => {
+    const seats = [{ user_id: "me", deck_version_id: "v-a" }];
+    expect(matchDecks([deck("a", 6)], [game("2026-12-28T00:00:00Z", seats, { status: "active" })], "me")[0]!.last).toBeNull();
+  });
+});
+
 describe("picking a match", () => {
   const all = matchDecks([deck("a", 5), deck("b", 5.3), deck("c", 6.5), deck("d", 6.8), deck("e", 9)], [], "me");
-  const ids = (m: ReturnType<typeof pickMatch>) => m!.map((d) => d?.deck.id ?? null);
+  const ids = (m: ReturnType<typeof pickMatch>) => m.map((d) => d?.deck.id ?? null);
 
   it("gives two different decks close in power whatever is drawn", () => {
-    for (const first of [0, 0.3, 0.5, 0.7]) {
-      const [x, y] = pickMatch([null, null], all, { now: NOW, random: () => first })!;
+    // Including the outlier at 9: with nothing near it, it's never the one drawn first.
+    for (let i = 0; i < 100; i++) {
+      const [x, y] = pickMatch([null, null], all, { now: NOW, random: () => i / 100 });
       expect(x!.deck.id).not.toBe(y!.deck.id);
-      expect(Math.abs(x!.power.power - y!.power.power)).toBeLessThanOrEqual(0.7);
+      expect(Math.abs(x!.power.power - y!.power.power)).toBeLessThanOrEqual(0.4 + 1e-9);
     }
   });
 
@@ -62,15 +90,16 @@ describe("picking a match", () => {
     expect(ids(pickMatch([null, { power: 6.6 }], all, { avoid: ["c", "d"], now: NOW, random: () => 0 }))).toEqual(["c", null]);
   });
 
-  it("takes the nearest when nothing is close, and says so when there aren't enough", () => {
+  it("takes the nearest when nothing is close, and leaves a seat when your decks run out", () => {
     expect(ids(pickMatch([null, { power: 1 }], all, { now: NOW, random: () => 0.99 }))).toEqual(["a", null]);
-    expect(pickMatch([null, null], all.slice(0, 1))).toBeNull();
+    expect(ids(pickMatch([null, null], [all[0]!, all[4]!], { now: NOW, random: () => 0 }))).toEqual(["a", "e"]);
+    expect(ids(pickMatch([null, null], all.slice(0, 1)))).toEqual(["a", null]);
   });
 
   it("leans to the deck that hasn't been out", () => {
     const rested = matchDecks([deck("a", 6), deck("b", 6)], [game("2026-12-30T12:00:00Z", [{ user_id: "me", deck_version_id: "v-a" }])], "me");
     let a = 0;
-    for (let i = 0; i < 100; i++) if (pickMatch([null], rested, { now: NOW, random: () => i / 100 })![0]!.deck.id === "a") a++;
+    for (let i = 0; i < 100; i++) if (pickMatch([null], rested, { now: NOW, random: () => i / 100 })[0]!.deck.id === "a") a++;
     expect(a).toBeLessThanOrEqual(1);
   });
 });
@@ -79,8 +108,8 @@ it("says who won when two decks last met", () => {
   const [a, b] = [deck("a", 6), deck("b", 6)];
   const seats = [{ user_id: "me", deck_version_id: "v-a" }, { deck_label: "Deck b" }];
   const games = [game("2026-12-20T00:00:00Z", seats, { winner_seat: 0 }), game("2026-12-22T00:00:00Z", seats, { winner_seat: 1 }), game("2026-12-29T00:00:00Z", seats, { status: "active" })];
-  expect(lastMet(a, b, games, "me")).toEqual({ at: "2026-12-22T00:00:00Z", winner: "Deck b" });
-  expect(lastMet(a, deck("c", 6), games, "me")).toBeNull();
+  expect(lastMet(a, b, [a, b], games, "me")).toEqual({ at: "2026-12-22T00:00:00Z", winner: "Deck b" });
+  expect(lastMet(a, deck("c", 6), [a, b], games, "me")).toBeNull();
 });
 
 it("a lent deck keeps its name on the seat, and nothing of the deck before it stays", () => {

@@ -414,10 +414,22 @@ function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
     const reconciled = cmdr
       ? await Promise.all(seats.map((s) => reconcileRestoredSeat(s, decks.data, me.data?.id, deckCommanders)))
       : seats;
+    // A deck with two commanders whose cards haven't said yet whether they pair (Start pressed right
+    // after the deck was picked): ask now, or the game starts without the partner.
+    const paired = cmdr
+      ? await Promise.all(
+          reconciled.map(async (s) => {
+            const d = decks.data?.find((x) => x.id === s.deckId);
+            if (!d || d.commanders.length !== 2 || s.partnerName || s.commanderName !== d.commanders[0]) return s;
+            const c = await deckCommanders(d);
+            return c?.partnerName ? { ...s, ...c } : s;
+          }),
+        )
+      : reconciled;
     // Commanders typed but never picked from the list still get their cards' art and colors.
     // A deck's seat too, when its commander was picked from the deck's list and hasn't answered
     // yet (resolveDraft looks up only a name with no art or colors).
-    const ready = cmdr ? await Promise.all(reconciled.map((s) => resolveDraft(s as SeatDraft & CommanderDraft))) : reconciled;
+    const ready = cmdr ? await Promise.all(paired.map((s) => resolveDraft(s as SeatDraft & CommanderDraft))) : paired;
     const resolvedSeats = ready as SeatDraft[];
     const players: PlayerSetup[] = resolvedSeats.map((s, i) => ({
       seat: i,
@@ -524,12 +536,12 @@ function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
         <h2>{format === "commander" ? "Players and decks" : "Players"}</h2>
         <ActionBar>
           {/* Two decks of yours at least, or there's nothing to choose between. */}
-          {format === "commander" && seats.length > 1 && matchable.length > 1 && !games.isPending && <Button size="small" onClick={() => setPicking(true)}>Pick decks</Button>}
+          {format === "commander" && seats.length > 1 && matchable.length > 1 && !games.isLoading && <Button size="small" onClick={() => setPicking(true)}>Pick decks</Button>}
           {seats.length > 2 && <Button variant="quiet" size="small" onClick={shuffle}>Shuffle seats</Button>}
         </ActionBar>
       </div>
       {picking && (
-        <PickDecks seats={seats} powers={seats.map((s) => seatDeckPower(s, decks.data))} decks={matchable} games={games.data} me={me.data?.id} onUse={seatPicks} onClose={() => setPicking(false)} />
+        <PickDecks seats={seats} powers={seats.map((s) => seatDeckPower(s, decks.data))} decks={matchable} all={decks.data ?? []} games={games.data} me={me.data?.id} onUse={seatPicks} onClose={() => setPicking(false)} />
       )}
       {wide ? (
         <div className="ng-body">

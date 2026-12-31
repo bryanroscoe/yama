@@ -488,7 +488,11 @@ async fn a_deck_edit_can_leave_a_slot_open() {
     assert!(!err, "{text}");
     assert_eq!(current_cards(&pool, &deck_id).await.0, ["Forest", "Test Commander"]);
 
-    // Filling the slot is an ordinary edit.
+    // One open slot isn't room for two cards. Filling it is an ordinary edit.
+    for open in [false, true] {
+        let (err, text) = call(&app, &mcp, "edit_deck", json!({"deck": "Full Elves", "add": ["Arcane Signet", "Forest"], "open_slots": open})).await;
+        assert!(err && text.contains("101 cards"), "{text}");
+    }
     let (err, text) = call(&app, &mcp, "edit_deck", json!({"deck": "Full Elves", "add": ["Arcane Signet"]})).await;
     assert!(!err, "{text}");
 }

@@ -30,11 +30,14 @@ export function startsKept(s: SeatDraft, seats: number, me?: string): boolean {
  * Another match draws the rest again; clearing one that has no pick draws it a deck of yours.
  * Nothing is seated until Use these decks.
  */
-export function PickDecks({ seats, powers, decks, games, me, onUse, onClose }: {
+export function PickDecks({ seats, powers, decks, all, games, me, onUse, onClose }: {
   seats: SeatDraft[];
   /** Each seat's power as it stands, when known. */
   powers: (DeckPower | undefined)[];
   decks: MatchDeck[];
+  /** Every deck of yours: a game is one deck's only when its commanders are no other's. */
+  all: DeckSummary[];
+  /** Undefined when they couldn't be read: then nothing is said about when a deck was played. */
   games?: GameRow[];
   me?: string;
   onUse: (picks: (DeckSummary | null)[]) => void;
@@ -43,7 +46,8 @@ export function PickDecks({ seats, powers, decks, games, me, onUse, onClose }: {
   const deal = (lines: Line[], avoid: string[]): Line[] => {
     const plan: MatchSeat[] = lines.map((l, i) => (!l.keep ? null : l.pick ? { deckId: l.pick.deck.id, power: l.pick.power.power } : { deckId: seats[i]!.deckId, power: powers[i]?.power }));
     const drawn = pickMatch(plan, decks, { avoid });
-    return drawn ? lines.map((l, i) => (l.keep ? l : { pick: drawn[i]!, keep: false })) : lines;
+    // No deck left for a seat: it goes back to bringing its own.
+    return lines.map((l, i) => (l.keep ? l : { pick: drawn[i]!, keep: !drawn[i] }));
   };
   const [lines, setLines] = useState<Line[]>(() => {
     // Opening again after a game shouldn't offer the same decks.
@@ -63,8 +67,10 @@ export function PickDecks({ seats, powers, decks, games, me, onUse, onClose }: {
   });
   const levels = shown.flatMap((s) => (s.power ? [s.power.power] : []));
   const apart = levels.length > 1 ? Math.max(...levels) - Math.min(...levels) : 0;
-  const pair = lines.length === 2 && lines[0]!.pick && lines[1]!.pick ? lastMet(lines[0]!.pick.deck, lines[1]!.pick.deck, games, me) : null;
+  const pair = lines.length === 2 && lines[0]!.pick && lines[1]!.pick ? lastMet(lines[0]!.pick.deck, lines[1]!.pick.deck, all, games, me) : null;
   const open = lines.some((l) => !l.keep);
+  // Every deck of yours is at the table and a seat still has none: say why it can't be lent one.
+  const out = lines.some((l) => !l.pick) && lines.filter((l) => l.pick).length >= decks.length;
   const credits = shown.filter((s) => s.art).map((s) => s.artist);
   return (
     <Dialog title="Pick decks" onClose={onClose}>
@@ -72,7 +78,7 @@ export function PickDecks({ seats, powers, decks, games, me, onUse, onClose }: {
         <ul className="pick-decks-lines">
           {lines.map((l, i) => {
             const s = shown[i]!;
-            const last = l.pick && (l.pick.last ? `last played ${fmtDate(l.pick.last, { year: false })}` : l.pick.deck.games ? "not played lately" : "no games recorded");
+            const last = l.pick && games && (l.pick.last ? `last played ${fmtDate(l.pick.last, { year: false })}` : l.pick.deck.games ? "not played lately" : "no games recorded");
             return (
               <li key={seats[i]!.draftId ?? i}>
                 <ArtPanel className="seat-row-art" art={s.art} artist={s.artist} wash="left" empty={!s.deck} credit={false}>
@@ -88,8 +94,8 @@ export function PickDecks({ seats, powers, decks, games, me, onUse, onClose }: {
                   aria-label={s.deck ? `Keep ${s.deck} for ${s.who}` : `${s.who} brings their own deck`}
                   onChange={(e) => {
                     const keep = e.target.checked;
-                    setLines((all) => {
-                      const next = all.map((x, j) => (j === i ? { ...x, keep } : x));
+                    setLines((now) => {
+                      const next = now.map((x, j) => (j === i ? { ...x, keep } : x));
                       // A deck that was the seat's own gives way to one of yours at once; the rest stay.
                       return keep || l.pick ? next : deal(next.map((x, j) => (j === i ? x : { ...x, keep: true })), []).map((x, j) => (j === i ? x : next[j]!));
                     });
@@ -102,12 +108,13 @@ export function PickDecks({ seats, powers, decks, games, me, onUse, onClose }: {
           })}
         </ul>
         <p className="small dim pick-decks-note" role="status">
-          {levels.length < 2 ? "" : apart > FAR + 1e-9 ? `${apart.toFixed(1)} apart in power: nothing closer is free.` : `Within ${Math.max(apart, 0.1).toFixed(1)} of each other in power.`}
+          {levels.length < 2 ? "" : apart > FAR + 1e-9 ? `${apart.toFixed(1)} apart in power, so not an even match.` : `Within ${Math.max(apart, 0.1).toFixed(1)} of each other in power.`}
           {pair && ` These two last met ${fmtDate(pair.at, { year: false })}${pair.winner ? `, and ${pair.winner} won` : ""}.`}
+          {out && " No other deck of yours is ready to lend."}
         </p>
         <ActionBar>
           <Button variant="primary" onClick={() => onUse(lines.map((l) => l.pick?.deck ?? null))}>Use these decks</Button>
-          <Button disabled={!open} onClick={() => setLines((all) => deal(all, all.flatMap((l) => (l.pick && !l.keep ? [l.pick.deck.id] : []))))}>Another match</Button>
+          <Button disabled={!open} onClick={() => setLines((now) => deal(now, now.flatMap((l) => (l.pick && !l.keep ? [l.pick.deck.id] : []))))}>Another match</Button>
         </ActionBar>
         {credits.length > 0 && <p className="small dim pick-decks-note">{artCredits(credits)}</p>}
       </div>
