@@ -284,6 +284,10 @@ button.vector[aria-pressed="true"] {
   bottom: -4px;
   width: 2px;
   margin-left: -1px;
+}
+/* Quiet marks on a track. */
+.vector-track .mark,
+.job-bar .usual {
   background: #5b6168;
 }
 .vector-track .ref {
@@ -445,6 +449,79 @@ button.combo-pic:hover {
 }
 
 /* ── Curve and colors ── */
+/* What the cards do: each job's count on a bar whose lighter stretch is the usual range. */
+.job-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.job-row {
+  display: grid;
+  grid-template-columns: 8rem 2.5rem minmax(0, 1fr) 13rem;
+  gap: 4px 16px;
+  align-items: center;
+  min-height: 48px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+.job-row:first-child {
+  border-top: 0;
+}
+.job-count {
+  font-family: var(--display);
+  font-size: var(--t-lg);
+  line-height: 1;
+  text-align: right;
+}
+.job-bar {
+  position: relative;
+  height: 10px;
+  border-radius: var(--r-pill);
+  background: var(--raised);
+}
+.job-bar .usual {
+  position: absolute;
+  inset-block: 0;
+  border-radius: var(--r-pill);
+}
+.job-bar .have {
+  position: absolute;
+  top: -5px;
+  width: 4px;
+  height: 20px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: var(--text);
+}
+.job-said {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.job-cards {
+  grid-column: 1 / -1;
+  padding-bottom: 8px;
+}
+.job-cuts {
+  align-self: start;
+}
+@media (max-width: 599px) {
+  .job-row {
+    grid-template-columns: minmax(0, 1fr) 2.5rem;
+    padding: 12px 0;
+  }
+  .job-bar,
+  .job-said {
+    grid-column: 1 / -1;
+  }
+  .job-bar {
+    margin-block: 4px;
+  }
+}
+
 .stats-pair {
   display: flex;
   flex-wrap: wrap;

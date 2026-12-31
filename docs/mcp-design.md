@@ -115,7 +115,7 @@ Read (no review needed):
 |---|---|
 | `search_cards` | Search with Yama's grammar (Scryfall subset): name, cost, type, color identity, Commander legality, Game Changer, price with date, how many you own |
 | `get_cards` | One or several cards by name: Oracle text, legality, Game Changer, rulings, latest price per printing with date and source, copies you own and where |
-| `find_similar_cards` | Cards that do a card's job (with a deck: ones that could go in it), or cards that fit a deck: those with a free copy, then the rest, each with its closeness, rating, dated price and how many you own |
+| `find_similar_cards` | Cards that do a card's job (with a deck: ones that could go in it), or cards that fit a deck: those with a free copy, then the rest, each with its closeness, rating, dated price and how many you own. With a deck, also how many cards do each job beside the usual, and which could come out |
 | `get_overview`, `get_deck` | Your decks; one deck's list with its legality problems, bracket estimate and real results |
 | `check_deck_list` | Validate a proposed list without saving: 100 cards, singleton, color identity, legality, Game Changers |
 | `get_overview`, `get_plan` | Deck plans; one plan's stock, now and after lists, swaps with reasons, review answers, orders and prints |

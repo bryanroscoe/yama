@@ -506,6 +506,43 @@ export interface FitsAnswer extends SimilarAnswer {
   no_game_changers?: boolean;
 }
 
+/** What a deck does: its lands, or a job its other cards are counted by. */
+export type DeckJobName = "lands" | "ramp" | "draw" | "removal" | "wipes" | "protection";
+
+export interface DeckJob {
+  job: DeckJobName;
+  count: number;
+  /** A quarter of decks in its colors run fewer than `low`, a quarter more than `high`. */
+  low: number;
+  typical: number;
+  high: number;
+  /** The cards that do it. Lands aren't listed. */
+  cards: string[];
+}
+
+/** A card that could come out of a deck, and why. */
+export interface DeckCut extends Found {
+  why: { kind: "apart" } | { kind: "crowded"; job: DeckJobName; count: number; high: number } | { kind: "weaker" };
+  /** It has little in common with the rest of the deck. */
+  little: boolean;
+  /** How many of the deck's other cards compared are rated higher, of how many. */
+  rated_above: number;
+  of: number;
+}
+
+/** What a deck has of each job, and what could come out (`/api/decks/{id}/jobs`, server/src/similar/cuts.rs). */
+export interface DeckJobs {
+  cards: number;
+  /** Enough cards to hold to what whole decks run, and to cut from. */
+  whole: boolean;
+  jobs: DeckJob[];
+  usual_as_of: string;
+  /** Likeliest first. */
+  cuts: DeckCut[];
+  /** Cards left out because a combo the deck has uses them. */
+  in_combos: number;
+}
+
 export interface CollectionItem {
   id: string;
   scryfall_id: string;

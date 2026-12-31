@@ -41,7 +41,7 @@ describe("Edit the list", () => {
     expect(html).toContain(">Save changes</button>");
     expect(html).not.toContain("in the box");
     // The card search sits above the list, with nothing under it until something is typed.
-    expect(html).toContain(">Add cards</h2>");
+    expect(html).toContain(">Add or take out cards</h2>");
     expect(html).toContain('aria-label="Search cards to add"');
     expect(html).not.toContain("Couldn&#x27;t refresh");
   });

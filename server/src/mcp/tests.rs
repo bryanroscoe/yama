@@ -2576,6 +2576,8 @@ async fn similar_cards_are_found_for_a_card_and_for_a_deck() {
     assert!(!err && r["deck"] == "Elf Ball" && names(&r["yours"]) == ["Elvish Mystic"], "{r}");
     assert_eq!(r["yours"][0]["most_like"][0], "Llanowar Elves", "{r}");
     assert_eq!((r["bracket"].as_i64(), r["no_game_changers"].as_bool(), r["staples"].is_array()), (Some(2), Some(true), true), "{r}");
+    assert_eq!((r["jobs"][1]["job"].as_str(), r["jobs"][1]["count"].as_i64(), r["whole_deck"].as_bool()), (Some("ramp"), Some(1), Some(false)), "{r}");
+    assert_eq!(r["could_come_out"], json!([]), "too few cards to cut any: {r}");
     let (err, text) = call(&app, &mcp, "find_similar_cards", json!({"deck": "Elf Ball", "max_usd": 1})).await;
     let r: Value = serde_json::from_str(&text).unwrap();
     assert!(!err && names(&r["yours"]) == ["Elvish Mystic"] && names(&r["others"]).is_empty(), "no price to tell by: {r}");

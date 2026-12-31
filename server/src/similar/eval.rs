@@ -12,6 +12,9 @@
 //!   (step 1) and the plan (step 4, else 3). Those plans were made with Yama's rating in hand, so
 //!   they favor it; the guides had never heard of it.
 //!
+//! It also says how many of the first [`CUT_DEPTH`] cards Yama would take out ([`cuts`]) people really
+//! did: the guides' "## Recommended cuts", and what a plan drops from the stock list.
+//!
 //! Each deck counts the same, however many cards were added to it. Only cards it could be offered
 //! count: in its colors, not a land, not in it already, and out by the day the guide was written.
 //! A Game Changer the deck's bracket has no room for counts as added and never as found in "as
@@ -27,6 +30,8 @@ use std::fmt::Write as _;
 const DEPTHS: [usize; 3] = [10, 30, 100];
 /// A deck with fewer adds than this says too little.
 const FEWEST: usize = 4;
+/// How many of the cards that could come out are looked at: as many as the page offers.
+const CUT_DEPTH: usize = 10;
 /// What fitted a deck until 31 Dec 2026: its closest five cards there, a tenfold worth 40 points.
 const BEFORE: (usize, f64, f64) = (5, 40.0, 0.03);
 
@@ -34,6 +39,7 @@ const BEFORE: (usize, f64, f64) = (5, 40.0, 0.03);
 struct Case {
     deck: Vec<Held>,
     adds: HashSet<usize>,
+    cuts: HashSet<usize>,
     by: Option<NaiveDate>,
     /// The bracket the additions were for, when they say.
     bracket: Option<i64>,
@@ -52,6 +58,30 @@ pub struct Set {
     pub decks: usize,
     pub adds: usize,
     pub lines: Vec<Line>,
+}
+
+/// One order's cuts: the share of the first [`CUT_DEPTH`] that really came out, as percent.
+#[derive(Debug, Serialize)]
+pub struct CutLine {
+    pub order: &'static str,
+    pub cut: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CutSet {
+    pub name: &'static str,
+    pub decks: usize,
+    pub cuts: usize,
+    /// The share of all the cards that could come out that did: what picking any ten would find.
+    pub chance: f64,
+    pub lines: Vec<CutLine>,
+}
+
+/// Both measures.
+#[derive(Debug, Serialize)]
+pub struct Measured {
+    pub adds: Vec<Set>,
+    pub cuts: Vec<CutSet>,
 }
 
 /// Every card by its name and by each of its faces', lower case.
@@ -127,7 +157,8 @@ async fn guides(pool: &SqlitePool, index: &Index, dir: &std::path::Path) -> anyh
             .filter_map(|c| Some(Held { card: *index.at.get(&c.oracle_id?)?, leads: c.board == "commander" }))
             .collect();
         let released = released.as_deref().and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
-        out.push(Case { deck, adds: table_cards(&text, "Recommended adds").iter().filter_map(|n| find(&names, n)).collect(), by: last_day(section(&text, "Sources")).max(released), bracket: None });
+        let table = |heading: &str| -> HashSet<usize> { table_cards(&text, heading).iter().filter_map(|n| find(&names, n)).collect() };
+        out.push(Case { deck, adds: table("Recommended adds"), cuts: table("Recommended cuts"), by: last_day(section(&text, "Sources")).max(released), bracket: None });
     }
     Ok(out)
 }
@@ -151,7 +182,7 @@ async fn plans(pool: &SqlitePool, index: &Index, dir: &std::path::Path) -> anyho
             let (stock, plan, bracket) = (steps.get("1")?, steps.get("4").or(steps.get("3"))?, steps.contains_key("4").then_some(4));
             let lead = leads.get(&id).or_else(|| leads.iter().find(|(k, _)| plain(k) == plain(&id)).map(|(_, v)| v));
             let deck = stock.iter().filter_map(|n| find(&names, n)).map(|card| Held { card, leads: lead.is_some_and(|l| l.contains(&card)) }).collect();
-            Some(Case { deck, adds: plan.difference(stock).filter_map(|n| find(&names, n)).collect(), by: None, bracket })
+            Some(Case { deck, adds: plan.difference(stock).filter_map(|n| find(&names, n)).collect(), cuts: stock.difference(plan).filter_map(|n| find(&names, n)).collect(), by: None, bracket })
         })
         .collect())
 }
@@ -192,7 +223,7 @@ fn orders(index: &Index, case: &Case, allowed: &dyn Fn(usize) -> bool) -> Vec<(&
     vec![("EDHREC rank", by(&|c| -(index.cards[c].edhrec_rank.unwrap_or(i64::MAX) as f64))), ("rating", rating), ("closest five cards (before 31 Dec 2026)", closest), ("what fits", fits.clone()), ("two that fit to one strong anywhere", both.clone()), ("what fits, as offered", offered(&fits)), ("two to one, as offered", offered(&both))]
 }
 
-fn measure(index: &Index, name: &'static str, cases: Vec<Case>) -> Set {
+fn measure(index: &Index, name: &'static str, cases: &[Case]) -> Set {
     let mut set = Set { name, decks: 0, adds: 0, lines: Vec::new() };
     for case in cases {
         let inside: HashSet<usize> = case.deck.iter().map(|h| h.card).collect();
@@ -208,7 +239,7 @@ fn measure(index: &Index, name: &'static str, cases: Vec<Case>) -> Set {
         }
         set.decks += 1;
         set.adds += adds.len();
-        for (i, (order, cards)) in orders(index, &case, &allowed).into_iter().enumerate() {
+        for (i, (order, cards)) in orders(index, case, &allowed).into_iter().enumerate() {
             if set.lines.len() == i {
                 set.lines.push(Line { order, found: [0.0; DEPTHS.len()] });
             }
@@ -223,22 +254,55 @@ fn measure(index: &Index, name: &'static str, cases: Vec<Case>) -> Set {
     set
 }
 
+fn measure_cuts(index: &Index, name: &'static str, cases: &[Case]) -> CutSet {
+    let mut set = CutSet { name, decks: 0, cuts: 0, chance: 0.0, lines: Vec::new() };
+    for case in cases {
+        let ranked = index.cuts(&case.deck);
+        let cut = |c: &usize| case.cuts.contains(c);
+        let really = ranked.iter().filter(|r| cut(&r.card)).count();
+        if really < FEWEST {
+            continue;
+        }
+        set.decks += 1;
+        set.cuts += really;
+        set.chance += 100.0 * really as f64 / ranked.len() as f64;
+        let mut by_rating: Vec<usize> = ranked.iter().map(|r| r.card).collect();
+        by_rating.sort_by(|a, b| index.cards[*a].points.total_cmp(&index.cards[*b].points).then(a.cmp(b)));
+        let orders = [("lowest rating", by_rating), ("what could come out", ranked.iter().map(|r| r.card).collect())];
+        for (i, (order, cards)) in orders.into_iter().enumerate() {
+            if set.lines.len() == i {
+                set.lines.push(CutLine { order, cut: 0.0 });
+            }
+            let first = &cards[..cards.len().min(CUT_DEPTH)];
+            set.lines[i].cut += 100.0 * first.iter().filter(|c| cut(c)).count() as f64 / first.len() as f64;
+        }
+    }
+    let decks = set.decks.max(1) as f64;
+    set.chance /= decks;
+    set.lines.iter_mut().for_each(|l| l.cut /= decks);
+    set
+}
+
 pub async fn cli(pool: &SqlitePool, args: &[String]) -> anyhow::Result<()> {
     let flag = |name: &str| args.iter().position(|a| a == name).map(|i| args.get(i + 1).with_context(|| format!("{name} takes a folder"))).transpose();
     let (from_guides, from_lists) = (flag("--guides")?, flag("--lists")?);
     anyhow::ensure!(from_guides.is_some() || from_lists.is_some(), "usage: yama-server deck-fits-eval [--guides DIR] [--lists DIR] [--json]");
     let index = Index::load(pool, String::new()).await?;
-    let mut sets = Vec::new();
+    let mut sets = Measured { adds: Vec::new(), cuts: Vec::new() };
+    let mut add = |name: &'static str, cases: Vec<Case>| {
+        sets.adds.push(measure(&index, name, &cases));
+        sets.cuts.push(measure_cuts(&index, name, &cases));
+    };
     if let Some(dir) = from_guides {
-        sets.push(measure(&index, "published upgrade guides", guides(pool, &index, dir.as_ref()).await?));
+        add("published upgrade guides", guides(pool, &index, dir.as_ref()).await?);
     }
     if let Some(dir) = from_lists {
-        sets.push(measure(&index, "Bryan's plans", plans(pool, &index, dir.as_ref()).await?));
+        add("Bryan's plans", plans(pool, &index, dir.as_ref()).await?);
     }
     if args.iter().any(|a| a == "--json") {
         println!("{}", serde_json::to_string_pretty(&sets)?);
     } else {
-        print!("{}", text(&sets));
+        print!("{}{}", text(&sets.adds), cuts_text(&sets.cuts));
     }
     Ok(())
 }
@@ -251,6 +315,18 @@ fn text(sets: &[Set]) -> String {
             let _ = writeln!(s, "  {:<42} {}", l.order, l.found.map(|f| format!("{f:5.1}%")).join("  "));
         }
         s.push('\n');
+    }
+    s
+}
+
+fn cuts_text(sets: &[CutSet]) -> String {
+    let mut s = String::new();
+    for set in sets {
+        let _ = writeln!(s, "{}: {} decks, {} cards cut. Share of the first {CUT_DEPTH} offered that were:", set.name, set.decks, set.cuts);
+        for l in &set.lines {
+            let _ = writeln!(s, "  {:<42} {:5.1}%", l.order, l.cut);
+        }
+        let _ = writeln!(s, "  {:<42} {:5.1}%\n", "any of them, by chance", set.chance);
     }
     s
 }
@@ -302,10 +378,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("yama-fits-eval-{}", crate::util::new_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let rows: String = (0..6).map(|i| format!("| New Elf {i} | why |\n")).collect();
-        std::fs::write(dir.join("ElfTime_TST.md"), format!("## Recommended adds\n| Card | Why |\n|---|---|\n{rows}\n## Sources\n- 2021-05\n")).unwrap();
+        std::fs::write(dir.join("ElfTime_TST.md"), format!("## Recommended adds\n| Card | Why |\n|---|---|\n{rows}\n## Recommended cuts\n| Card | Why |\n|---|---|\n| Stock Elf 0; Stock Elf 1 | slow |\n| Stock Elf 2; Stock Elf 3 | slow |\n\n## Sources\n- 2021-05\n")).unwrap();
         std::fs::write(dir.join("NoSuch_TST.md"), "").unwrap();
         let index = Index::load(pool, String::new()).await.unwrap();
-        let set = measure(&index, "guides", guides(pool, &index, &dir).await.unwrap());
+        let cases = guides(pool, &index, &dir).await.unwrap();
+        let set = measure(&index, "guides", &cases);
+        // Four of its six cards came out, and they're all looked at.
+        let cuts = measure_cuts(&index, "guides", &cases);
+        assert_eq!((cuts.decks, cuts.cuts, cuts.chance.round(), cuts.lines[1].cut.round()), (1, 4, 67.0, 67.0), "{}", cuts_text(&[cuts]));
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!((set.decks, set.adds), (1, 5));
         let found = |order: &str| set.lines.iter().find(|l| l.order == order).unwrap().found[0];

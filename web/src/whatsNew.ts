@@ -15,6 +15,17 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-31-what-could-come-out",
+    date: "2026-12-31",
+    title: "See what your deck has, and what could come out",
+    items: [
+      "A deck's Stats tab counts its lands, ramp, card draw, removal, board wipes and protection beside what decks of its colors usually run. Press one to see its cards.",
+      "When you edit a list, To take out shows up to ten cards that could come out, each with a reason. Cards in the deck's combos are left alone.",
+      "We checked it against published upgrade guides: about 6 of the first 10 were cards the guide cut. Picking any 10 would find 3 or 4.",
+    ],
+    link: { to: "/decks", label: "Your decks" },
+  },
+  {
     id: "2026-12-31-cards-that-fit",
     date: "2026-12-31",
     title: "Better card suggestions for your deck",

@@ -65,7 +65,7 @@ afterEach(() => {
 describe("Add cards", () => {
   it("shows nothing but the search until something is typed", () => {
     act(() => root.render(<QueryClientProvider client={client}><AddCards text={LIST} identity="UG" onChange={() => {}} /></QueryClientProvider>));
-    expect(host.querySelector("h2")!.textContent).toBe("Add cards");
+    expect(host.querySelector("h2")!.textContent).toBe("Add or take out cards");
     expect(host.querySelector("ul")).toBeNull();
     expect(host.textContent).toContain("Only cards in the commander's colors (Simic)");
   });
@@ -102,7 +102,7 @@ describe("Add cards", () => {
   it("asks again what fits each time it opens, so a saved change to the deck counts", async () => {
     const answer = (name: string) => ({ yours: [], staples: [], bracket: 2, no_game_changers: true, others: [hit({ name, color_identity: "G", like: ["Growth Spiral"] } as Partial<Hit>)] });
     let now = answer("Exploration");
-    const asked = vi.fn(async () => new Response(JSON.stringify(now), { headers: { "Content-Type": "application/json" } }));
+    const asked = vi.fn(async (_url: string) => new Response(JSON.stringify(now), { headers: { "Content-Type": "application/json" } }));
     vi.stubGlobal("fetch", asked);
     const open = async () => {
       act(() => root.render(<QueryClientProvider client={client}><AddCards deckId="d1" text={LIST} identity="UG" onChange={() => {}} /></QueryClientProvider>));
@@ -113,7 +113,7 @@ describe("Add cards", () => {
     act(() => root.render(null));
     now = answer("Azusa");
     await open();
-    expect(asked).toHaveBeenCalledTimes(2);
+    expect(asked.mock.calls.filter(([url]) => url.includes("/fits"))).toHaveLength(2);
     expect(host.querySelector("li b")!.textContent).toBe("Azusa");
   });
 
@@ -129,7 +129,7 @@ describe("Add cards", () => {
       price("Up to $5").click();
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(asked.mock.calls.map(([url]) => String(url).split("/fits")[1])).toEqual(["", "?max_usd=5"]);
+    expect(asked.mock.calls.map(([url]) => url.split("/fits")[1]).filter((q) => q !== undefined)).toEqual(["", "?max_usd=5"]);
     // Nothing that cheap: it says so, and the prices stay to choose another.
     expect(host.textContent).toContain("Nothing at that price.");
     expect(price("Up to $5").getAttribute("aria-pressed")).toBe("true");
@@ -163,6 +163,30 @@ describe("Add cards", () => {
     expect(row("Exploration").textContent).toContain("Like Growth Spiral.");
     act(() => host.querySelector<HTMLButtonElement>(".help-heading button")!.click());
     expect(document.body.textContent).not.toContain("Bracket undefined");
+  });
+
+  it("offers the deck's own cards that could come out, and takes one out of the list", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    client.setQueryData(["search", "fits", "d1", null], { yours: [], staples: [], others: [hit({ name: "Exploration", color_identity: "G", like: ["Growth Spiral"] } as Partial<Hit>)] });
+    const cut = (name: string) => ({ ...hit({ name }), free: 0, usd: null, price_date: null, little: true, why: { kind: "weaker" }, rated_above: 5, of: 6 });
+    client.setQueryData(["deck-jobs", "d1", null], { cards: 100, whole: true, jobs: [], usual_as_of: "2026-12-30", in_combos: 2, cuts: ["Sol Ring", "A", "B", "C", "D"].map(cut) });
+    const onChange = vi.fn();
+    act(() => root.render(<QueryClientProvider client={client}><AddCards deckId="d1" text={LIST} identity="UG" onChange={onChange} /></QueryClientProvider>));
+    expect(host.textContent).toContain("Cards that fit this deck");
+    expect(row("Sol Ring")).toBeUndefined();
+    act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === "To take out")!.click());
+    expect(host.textContent).not.toContain("Cards that fit this deck");
+    expect(host.querySelectorAll("li")).toHaveLength(4);
+    expect(row("Sol Ring").textContent).toContain("5 of the other 6 cards compared are rated higher.");
+    press("Sol Ring", "Remove");
+    expect(onChange).toHaveBeenCalledWith("Commander\n1 Omo, Queen of Vesuva\n\nDeck\n2 Forest");
+  });
+
+  it("opens on the cards that could come out from the Stats tab's link", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    client.setQueryData(["deck-jobs", "d1", null], { cards: 100, whole: true, jobs: [], usual_as_of: "2026-12-30", in_combos: 0, cuts: [{ ...hit({ name: "Sol Ring" }), little: true, why: { kind: "apart" }, rated_above: 5, of: 6 }] });
+    act(() => root.render(<QueryClientProvider client={client}><AddCards startOnCuts deckId="d1" text={LIST} identity="UG" onChange={() => {}} /></QueryClientProvider>));
+    expect(host.querySelector("h3")!.textContent).toBe("Cards that could come out");
   });
 
   it("warns when the commander chosen since the last save rules out a card that fits the deck", () => {

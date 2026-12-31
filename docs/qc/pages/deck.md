@@ -24,7 +24,7 @@ files:
   - web/src/components/statsText.ts
   - web/src/components/deckCheck.ts
   - web/src/components/deckChoices.ts
-looked: 2026-12-31 4a4cdf02f7ce Stats tab's bracket panel with a new and an old check, laptop and phone, made-up account; the combo list was off there
+looked: 2026-12-31 f6e0ba307d78 Stats tab's What the cards do, laptop and phone, made-up account; its own Works line tried, the page's others not
 worked: never
 ---
 
@@ -37,6 +37,7 @@ One deck: Cards, Stats, Plan and History under its art. The page people open mos
 - Every item in More opens and closes without changing the deck.
 - Share changes who can see it, and the copied link opens signed out.
 - Export copies and downloads each format.
+- Stats, What the cards do: a job opens its cards and closes again, a card opens its sheet, and See what could come out opens Edit the list on them.
 - Declare a bracket; Why explains the suggestion.
 - An old version opens, compares with today's, and can be brought back.
 

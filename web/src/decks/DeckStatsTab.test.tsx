@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
-import type { DeckCheck, DeckEntry, DeckView } from "../api";
+import type { DeckCheck, DeckCut, DeckEntry, DeckJobs, DeckView } from "../api";
 import { analysis, analysisView } from "./analysisFixture";
 import { confidenceText, DeckStatsTab, PowerDial } from "./DeckStatsTab";
 
@@ -45,10 +45,20 @@ const check: DeckCheck = {
   },
 } as DeckCheck;
 
+const jobs: DeckJobs = {
+  cards: 100, whole: true, usual_as_of: "2026-12-30", in_combos: 0,
+  jobs: [
+    { job: "lands", count: 31, low: 35, typical: 36, high: 37, cards: [] },
+    { job: "ramp", count: 10, low: 8, typical: 12, high: 16, cards: ["Sol Ring"] },
+  ],
+  cuts: [{ name: "Sun Titan" } as DeckCut],
+};
+
 function render(view = analysisView(5.4)) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, enabled: false } } });
   client.setQueryData(["deck-analysis", "deck", "v2"], view);
   client.setQueryData(["deck-check", "deck", "v2"], check);
+  client.setQueryData(["deck-jobs", "deck", "v2"], jobs);
   const html = renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter>
@@ -91,6 +101,15 @@ describe("DeckStatsTab", () => {
     expect(few).toContain("that takes 100 games. A rate from this few can be far off.");
     v.commander = null;
     expect(render(v)).not.toContain("Commander&#x27;s record");
+  });
+
+  it("counts what the cards do beside decks of its colors, credits the ranges, and leads to the cuts", () => {
+    const html = render();
+    expect(html).toContain("What the cards do");
+    expect(html).toContain("4 fewer than usual");
+    expect(html).toContain("35 to 37");
+    expect(html).toContain("Usual ranges: Playgroup.gg, Dec 30, 2026");
+    expect(html).toContain('href="/decks/deck/edit#cuts"');
   });
 
   it("draws the five scores as bars with the stock, Bracket 4 and cEDH marks, and Compare with", () => {

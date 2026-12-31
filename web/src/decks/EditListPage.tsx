@@ -25,6 +25,7 @@ import { ask } from "../components/confirm";
 import { ACCEPT, replaceQuestion, useListImport } from "./useListImport";
 import { AddCards } from "./AddCards";
 import { identityOf } from "./cardFit";
+import { CUTS_HASH } from "./deckJobs";
 import { sameReading, tidyText } from "./listReading";
 import "./import.css";
 import "../plan/plans.css";
@@ -37,10 +38,10 @@ export function EditListPage() {
   const { id } = useParams();
   const location = useLocation();
   // Another deck (or a new navigation to this one) starts a fresh editor.
-  return <EditList key={`${id}:${location.key}`} id={id!} />;
+  return <EditList key={`${id}:${location.key}`} id={id!} startOnCuts={location.hash === CUTS_HASH} />;
 }
 
-function EditList({ id }: { id: string }) {
+function EditList({ id, startOnCuts }: { id: string; startOnCuts: boolean }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const deck = useQuery({ queryKey: ["deck", id], queryFn: ({ signal }) => api<DeckView>(`/api/decks/${encodeURIComponent(id)}`, { signal }) });
@@ -283,7 +284,7 @@ function EditList({ id }: { id: string }) {
           </section>
 
           {/* A press edits the text below, as typing would; the list is read again a moment later. */}
-          <AddCards deckId={id} text={list.text} onChange={edit} identity={identity} disabled={!searchEdits || list.sourceLoading || save.isPending} note={searchNote} />
+          <AddCards deckId={id} startOnCuts={startOnCuts} text={list.text} onChange={edit} identity={identity} disabled={!searchEdits || list.sourceLoading || save.isPending} note={searchNote} />
 
           <div className="edit-list-box">
             <label className={`import-drop${list.dragging ? " dragging" : ""}`} {...list.dropProps}>
