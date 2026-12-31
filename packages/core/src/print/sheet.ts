@@ -2,6 +2,8 @@
 // bleed is clipped to the bleed asked for, the backs mirrored behind their fronts, then the cut
 // guides and registration marks on top.
 import {
+  backCutLayout,
+  backMarkProblem,
   backFaceBeside,
   cellOf,
   clipLines,
@@ -99,6 +101,7 @@ export const frontFaceName = (card: Pick<PrintCard, "name" | "backName">): strin
 export type SplitBackPairing = boolean | ReadonlySet<string>;
 
 export interface SheetOptions {
+  cutFromBack?: boolean;
   /** One-time backs-only override: print the opposite face behind split double-faced slots without re-paginating. */
   pairSplitBacks?: SplitBackPairing;
   /** Where the PDF came from, for each sheet's settings line. */
@@ -692,6 +695,18 @@ function clearOps(g: Grid, s: PrintSettings): PdfOp[] {
   return c.zones.map((z) => ({ op: "fillAround" as const, area: toPdf(g, z), keep: c.keep.map((k) => ({ ...toPdf(g, k), r: pt(k.r) })), color: white }));
 }
 
+// The PDF turns this whole layer with the pictures. Leave the scan side free of
+// margin ticks and fixed paper labels, which could otherwise cross a shifted mark.
+function backRegistrationOps(g: Grid, s: PrintSettings): PdfOp[] {
+  const move = <T extends { x: number; y: number }>(r: T) => ({
+    ...r, x: r.x + pt(s.backOffsetX), y: r.y - pt(s.backOffsetY),
+  });
+  return [
+    ...clearOps(g, s).map((op) => op.op === "fillAround" ? { ...op, area: move(op.area), keep: op.keep.map(move) } : op),
+    ...markOps(g, s).map((op) => op.op === "rect" ? move(op) : op),
+  ];
+}
+
 /** The note on a page whose opposite side follows (feedNote): how to turn it, turned by hand with an arrow either side pointing at the end that goes in first. */
 export function noteOps(g: Grid, s: PrintSettings, text: string, side: "front" | "back" = "front"): PdfOp[] {
   const n = feedNote(g, s, text, side);
@@ -830,6 +845,11 @@ export function sheetPages(
   const chosen = pages ? pages.filter((i) => i >= 0 && i < all.length).map((i) => all[i]!) : all;
   // Turned over by hand, a landscape layout prints on portrait pages, as the paper goes in.
   const size = { width: pt(g.pageW), height: pt(g.pageH), ...(turnedToPortrait(g, s) ? { portrait: true } : {}) };
+  const backCut = mode === "duplex" && opts?.cutFromBack ? backCutLayout(s, []).settings : null;
+  if (backCut) {
+    const issue = backMarkProblem(s);
+    if (issue) throw new Error(issue);
+  }
   const out: PdfPage[] = [];
   const numbers = pages ? pages.filter((i) => i >= 0 && i < all.length) : all.map((_, i) => i);
   chosen.forEach((placed, n) => {
@@ -842,9 +862,9 @@ export function sheetPages(
         ...size,
         ops: [
           ...cardOps(g, s, placed, "front", (pl) => pictureAt(p, pl, "front", opts), prepared),
-          ...clearOps(g, s),
+          ...(backCut ? [] : clearOps(g, s)),
           ...guideOps(g, s, slots, "front", frontAvoid),
-          ...markOps(g, s),
+          ...(backCut ? [] : markOps(g, s)),
           ...chrome.label,
           ...chrome.note,
         ],
@@ -858,9 +878,9 @@ export function sheetPages(
         ...size,
         ops: [
           ...cardOps(g, s, placed, "back", (pl) => pictureAt(p, pl, "back", opts), prepared),
-          ...guideOps(g, s, slots, "back", backAvoid),
-          ...chrome.label,
-          ...chrome.note,
+          ...(backCut
+            ? backRegistrationOps(g, backCut)
+            : [...guideOps(g, s, slots, "back", backAvoid), ...chrome.label, ...chrome.note]),
         ],
         ...(s.backRotate ? { rotate: s.backRotate } : {}),
       });
@@ -1059,7 +1079,7 @@ export function cutTestScales(s: PrintSettings, slots?: number[]): CutTestScale[
  * photographed on the mat, where the cut crosses each scale gives the Cut offset (Landed right /
  * Landed down), and readCutTest tells a shift it can cancel from a turn or stretch it can't.
  */
-export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, about?: SheetAbout): PdfPage[] {
+export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, about?: SheetAbout, cutFromBack = false): PdfPage[] {
   const g = grid(s);
   if (g.problem || !g.perPage) return [];
   const { trims } = sheetTrims(s, slots);
@@ -1170,11 +1190,13 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
     return null;
   };
   const instructions: Para[] = [
-    { text: "CUT TEST SHEET", color: red },
+    { text: cutFromBack ? "BACK CUT TEST SHEET" : "CUT TEST SHEET", color: red },
     { text: "Print at 100% (Scale to Fit off) on plain paper. Before cutting, photograph it or read the lettered edge gauges: the gap from the paper's edge to each blue line, 4 mm if the print sits right.", color: black },
     { text: "Cut it with this project's cut file (.studio3 or .dxf) and, before unloading the mat, photograph or read every scale by its card's number: where the cut crosses it (red is 0, lines 0.5 mm apart; R and D plus, L and U minus).", color: black },
     {
-      text: "Type them under Cutter -> Read the cut test sheet, which adds them to the saved Cut offset and tells a shift it fixes from a turn or stretch it can't. Setting Cut offset by hand? ADD this remaining reading to it, then download the cut file again.",
+      text: cutFromBack
+        ? "Use the matching back cut file. Skip the front reader. Facing the marks, add only a consistent remaining shift by hand under Cutter, Cut offset (Landed right and Landed down). Download the back cut file again."
+        : "Type them under Cutter -> Read the cut test sheet, which adds them to the saved Cut offset and tells a shift it fixes from a turn or stretch it can't. Setting Cut offset by hand? ADD this remaining reading to it, then download the cut file again.",
       color: black,
     },
   ];
@@ -1188,10 +1210,10 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
   ops.push(...markOps(g, s));
   const gridOffset = sheetOffsetsWords({ ...s, cutShiftX: 0, cutShiftY: 0 }, "front");
   const cutSummary = s.cutShiftX || s.cutShiftY ? `saved cut offset: landed right ${signed2(s.cutShiftX)} mm, down ${signed2(s.cutShiftY)} mm (add remaining shift)` : null;
-  const mustParts = ["Cut test sheet", cutSummary, gridOffset].filter(Boolean).join(", ");
+  const mustParts = [cutFromBack ? "Back cut test sheet" : "Cut test sheet", cutSummary, gridOffset].filter(Boolean).join(", ");
   const compactGrid = gridOffset ? sheetOffsetsCompact({ ...s, cutShiftX: 0, cutShiftY: 0 }, "front") : "";
   const compactCut = s.cutShiftX || s.cutShiftY ? `Cut landed R${signed2(s.cutShiftX)} D${signed2(s.cutShiftY)} mm` : null;
-  const compactMust = ["Cut test", compactCut, compactGrid].filter(Boolean).join(", ");
+  const compactMust = [cutFromBack ? "Back cut test" : "Cut test", compactCut, compactGrid].filter(Boolean).join(", ");
   const labelText = [mustParts, made].filter(Boolean).join(", ");
   const compactLabelText = [compactMust, made].filter(Boolean).join(", ");
   const labelled = { ...s, pageLabels: true };

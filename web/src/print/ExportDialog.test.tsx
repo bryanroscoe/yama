@@ -889,3 +889,25 @@ describe("ExportDialog selective card reprints", () => {
     expect(previewText).not.toContain("PAGE 4:");
   });
 });
+
+it("opts into matching back marks and Studio slots for one manual duplex export", async () => {
+  const project = makeProject(2);
+  project.settings = scmSettings({ ...project.settings, page: "a4", pageW: 210, pageH: 297, flip: "hand-same", cutMat: "electrostatic" });
+  await show(project);
+  const toggle = () => [...document.querySelectorAll("label")].find(l => l.textContent?.includes("Cut from the back"))?.querySelector("input");
+  expect(toggle()).toBeUndefined();
+  await act(async () => findButton("Fronts and backs")!.click());
+  expect(toggle()?.checked).toBe(false);
+  await act(async () => toggle()!.click());
+  expect(document.body.textContent).toContain("backs up");
+  expect(document.body.textContent).not.toContain("Square (■) end");
+  expect(document.body.textContent).not.toContain("fronts up");
+  await act(async () => findButton("Make the PDF")!.click());
+  expect(mocks.buildPdf.mock.calls[0]![2]).toMatchObject({ cutFromBack: true });
+  await act(async () => findButton("Studio file (.studio3, Electrostatic)")!.click());
+  expect(mocks.cutTemplateStudio3File.mock.calls[0]![2]).toEqual([4, 5]);
+  expect(mocks.saveFile.mock.calls[1]![1]).toContain("back cut");
+  await act(async () => findButton("Fronts")!.click());
+  await act(async () => findButton("Fronts and backs")!.click());
+  expect(toggle()?.checked).toBe(false);
+});

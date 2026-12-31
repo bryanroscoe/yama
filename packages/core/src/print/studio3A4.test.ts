@@ -1,6 +1,11 @@
 // A4 Studio files against the sheets Yama prints for the same settings (29 Dec 2026).
 import { describe, expect, it } from "vitest";
 import {
+  backCutLayout,
+  backMarkProblem,
+  backCell,
+  sheetPages,
+  trimOf,
   calibrationPages,
   CARD_SIZES,
   CUT_MATS,
@@ -333,4 +338,46 @@ describe("A4 Studio files", () => {
     expect(f.shapes).toHaveLength(2);
     sheetTrims(s, [1, 6]).trims.forEach((t, i) => near(box(f.shapes[i]!.mm), t, 0.001));
   });
+});
+
+it("registers a partial A4 back with the artwork, applying cutter error in mat coordinates once", () => {
+  const s: PrintSettings = {
+    ...LAYOUTS["8 Magic cards, landscape"]!, cutMat: "electrostatic", flip: "hand-same",
+    offsetX: 0.3, offsetY: 0.4, backRotate: 0.35, backOffsetX: 0.6, backOffsetY: -0.8,
+    cutShiftX: -0.2, cutShiftY: 0.1, skip: [1], scmClearCorners: false,
+  };
+  const ref = { src: "upload" as const, key: "art" };
+  const project = { v: 1 as const, settings: s, name: "Test", cards: [{ id: "a", name: "A", count: 2, front: ref }], back: ref };
+  const prepare = () => ({ key: "art", extent: { l: 0, r: 0, t: 0, b: 0 } });
+  const usual = sheetPages(project, "duplex", prepare);
+  const [front, back] = sheetPages(project, "duplex", prepare, undefined, undefined, { cutFromBack: true });
+  expect(printed(usual[1]!).marks).toHaveLength(0);
+  expect(printed(front!).marks).toHaveLength(0);
+  expect(back!.portrait).toBe(true);
+  expect(back!.rotate).toBe(s.backRotate);
+  expect(back!.ops.some(o => o.op === "fillAround")).toBe(true);
+  const marks = printed(back!).marks;
+  expect(marks).toHaveLength(5);
+  printed(usual[0]!).marks.forEach((m, i) => near(marks[i]!, { ...m, x: m.x + s.backOffsetX, y: m.y + s.backOffsetY }, 0.001));
+  const { settings, slots } = backCutLayout(s, [0, 2]);
+  expect(slots).toEqual([4, 6]);
+  expect(settings.skip).toEqual([5]);
+  const proof = cutTestPages(settings, slots, undefined, undefined, true)[0]!;
+  const instructions = proof.ops.flatMap(o => o.op === "text" ? [o.text] : []).join(" ");
+  expect(instructions).toContain("BACK CUT TEST SHEET");
+  expect(instructions).toContain("Skip the front reader");
+  expect(instructions).not.toContain("Read the cut test sheet");
+  const f = readBack(file(settings, slots));
+  expect(f.shapes).toHaveLength(2);
+  const images = back!.ops.filter(o => o.op === "image");
+  expect(images).toEqual(usual[1]!.ops.filter(o => o.op === "image"));
+  expect(images).toHaveLength(2);
+  [0, 2].forEach((slot, i) => {
+    const t = trimOf(backCell(grid(s), s, slot), s);
+    const expected = { ...t, x: t.x - s.backOffsetX - s.cutShiftX, y: t.y - s.backOffsetY - s.cutShiftY };
+    near(box(f.shapes[i]!.mm), expected, 0.001);
+    near(box(f.shapes[i]!.inch), expected, 0.001);
+    near(box(f.job.ends.slice(16 * i, 16 * i + 16)), expected, 0.11);
+  });
+  expect(backMarkProblem({ ...s, backOffsetX: -9 })).toMatch(/paper edge/);
 });

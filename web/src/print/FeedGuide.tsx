@@ -92,10 +92,10 @@ function FlipDiagram({
   );
 }
 
-export function FeedGuide({ settings: s, noteText }: { settings: PrintSettings; noteText?: string }) {
+export function FeedGuide({ settings: s, noteText, cutFromBack }: { settings: PrintSettings; noteText?: string; cutFromBack?: boolean }) {
   const g = grid(s);
   if (g.problem) return null;
-  const guide = feedGuide(g, s, noteText);
+  const guide = feedGuide(g, s, noteText, cutFromBack);
   const printsArrows = turnedByHand(s) && !!feedNote(g, s, noteText);
   return (
     <div className="pp-feed-guide">

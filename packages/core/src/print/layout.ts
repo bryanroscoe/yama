@@ -135,6 +135,38 @@ export const cellOf = (g: Grid, s: PrintSettings, slot: number, side: "front" | 
 /** A cell's card, without its bleed. */
 export const trimOf = (cell: Rect, s: PrintSettings): Rect => ({ x: cell.x + s.bleed, y: cell.y + s.bleed, w: s.cardW, h: s.cardH });
 
+/**
+ * Studio's view looking at the back. Reflect the positions, never the marks or the
+ * cutter's measured error. The marks travel with the print alignment, so neither
+ * printer translation nor rotation belongs in Studio coordinates.
+ */
+export function backCutLayout(s: PrintSettings, slots: number[]) {
+  const g = grid(s);
+  const mirror = (i: number) => g.mirrorColumns
+    ? i + g.cols - 1 - 2 * (i % g.cols)
+    : i + (g.rows - 1 - 2 * Math.floor(i / g.cols)) * g.cols;
+  const settings = {
+    ...s,
+    offsetX: g.mirrorColumns ? -s.offsetX : s.offsetX,
+    offsetY: g.mirrorColumns ? s.offsetY : -s.offsetY,
+    skip: s.skip.map(mirror),
+    scmClearCorners: true,
+  };
+  return { settings, slots: slots.map(mirror) };
+}
+
+/** Keep the entire corrected mark inside a 3 mm printer margin. */
+export function backMarkProblem(s: PrintSettings): string | null {
+  const g = grid(s);
+  const centre = { x: g.pageW / 2, y: g.pageH / 2 };
+  for (const m of registrationMarks(g, s).marks) {
+    const r = turnedBox({ ...m, x: m.x + s.backOffsetX, y: m.y + s.backOffsetY }, centre, s.backRotate);
+    if (r.x < MARGIN || r.y < MARGIN || r.x + r.w > g.pageW - MARGIN || r.y + r.h > g.pageH - MARGIN)
+      return "Back alignment moves a registration mark too close to the paper edge. Check alignment or cut from the front.";
+  }
+  return null;
+}
+
 /** Nominal card trim boxes (mm from page top left) for one sheet's active slots. */
 export function sheetTrims(s: PrintSettings, slots?: number[]): { pageW: number; pageH: number; trims: Rect[] } {
   const g = grid(s);
@@ -603,11 +635,11 @@ export interface FeedGuide {
 }
 
 /** Exact physical flip and feed instructions matching the PDF this layout produces. */
-export function feedGuide(g: Grid, s: PrintSettings, noteText?: string): FeedGuide {
+export function feedGuide(g: Grid, s: PrintSettings, noteText?: string, cutFromBack = false): FeedGuide {
   const portraitPdf = turnedToPortrait(g, s);
   const portraitLayout = g.pageW <= g.pageH;
   const landscapePdf = !portraitPdf && !portraitLayout;
-  const hasDot = s.registration === "silhouette" || (s.registration === "scm" && s.scmMarks === 3 && "layout" in scmFor(s));
+  const hasDot = !cutFromBack && (s.registration === "silhouette" || (s.registration === "scm" && s.scmMarks === 3 && "layout" in scmFor(s)));
   const dotCorner: FeedGuide["dotCorner"] = !hasDot ? null : portraitPdf ? "bottom-left" : "top-left";
   const flipAxis: FeedGuide["flipAxis"] = sameEndFirst(s) ? "long" : "short";
   if (turnedByHand(s)) {
