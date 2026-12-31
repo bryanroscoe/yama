@@ -284,7 +284,7 @@ function EditList({ id, startOnCuts }: { id: string; startOnCuts: boolean }) {
           </section>
 
           {/* A press edits the text below, as typing would; the list is read again a moment later. */}
-          <AddCards deckId={id} startOnCuts={startOnCuts} text={list.text} onChange={edit} identity={identity} disabled={!searchEdits || list.sourceLoading || save.isPending} note={searchNote} />
+          <AddCards deckId={id} versionId={d?.version_id} startOnCuts={startOnCuts} text={list.text} onChange={edit} identity={identity} disabled={!searchEdits || list.sourceLoading || save.isPending} note={searchNote} />
 
           <div className="edit-list-box">
             <label className={`import-drop${list.dragging ? " dragging" : ""}`} {...list.dropProps}>

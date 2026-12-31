@@ -25,7 +25,7 @@ const LITTLE: f64 = 0.1;
 const OFFERED: usize = 10;
 /// The usual counts are of whole decks: a list with fewer cards isn't held to them, and nothing has
 /// to come out of it.
-const WHOLE: i64 = 95;
+pub(super) const WHOLE: i64 = 95;
 
 /// The jobs counted by tag, in the order of [`USUAL`] after lands.
 pub const JOBS: [&str; 5] = ["ramp", "draw", "removal", "wipes", "protection"];
@@ -137,8 +137,11 @@ pub struct Answer {
     pub usual_as_of: &'static str,
     /// The likeliest first.
     pub cuts: Vec<Cut>,
-    /// Cards left out of `cuts` because a combo the deck has uses them, by its last check.
+    /// Cards left out of `cuts` because a combo the deck has uses them.
     pub in_combos: usize,
+    /// Whether the deck's combos could be looked for: by Yama's weekly copy of Commander
+    /// Spellbook's, or the deck's own check. With neither, `cuts` may name a piece of one.
+    pub combos_known: bool,
 }
 
 /// A card of the deck as the order has it.
@@ -176,15 +179,23 @@ impl Index {
     }
 }
 
-/// Its lands, and how many of its other cards do each job.
-fn jobs(index: &Index, inside: &[Held], identity: u8, lands: i64) -> Vec<Job> {
+/// Its lands, and how many of its other cards do each job: every copy of one counts, as the usual
+/// counts have it, and it is named once.
+fn jobs(index: &Index, played: &[&DeckCard], identity: u8, lands: i64) -> Vec<Job> {
     let usual = USUAL[usize::from(identity & 31)];
-    let nonland = index.nonland(inside);
+    let mut copies: HashMap<usize, i64> = HashMap::new();
+    for c in played {
+        if let Some(&at) = index.at.get(&c.oracle_id) {
+            *copies.entry(at).or_default() += c.qty;
+        }
+    }
     let mut out = vec![("lands", lands, Vec::new())];
     out.extend(JOBS.iter().enumerate().map(|(i, job)| {
-        let mut cards: Vec<String> = nonland.iter().map(|(c, _)| &index.cards[*c]).filter(|c| c.jobs & (1 << i) != 0).map(|c| c.name.clone()).collect();
+        // A land does none of them (`jobs_of`).
+        let does = || copies.iter().filter(|(c, _)| index.cards[**c].jobs & (1 << i) != 0);
+        let mut cards: Vec<String> = does().map(|(c, _)| index.cards[*c].name.clone()).collect();
         cards.sort();
-        (*job, cards.len() as i64, cards)
+        (*job, does().map(|(_, qty)| qty).sum(), cards)
     }));
     out.into_iter().zip(usual).map(|((job, count, cards), (low, typical, high))| Job { job, count, low, typical, high, cards }).collect()
 }
@@ -208,26 +219,29 @@ pub async fn read(st: &AppState, owner: &str, deck_id: &str) -> AppResult<Answer
         .collect();
     let lands: i64 = played.iter().filter(|c| lands.contains(&c.oracle_id)).map(|c| c.qty).sum();
     let inside = within.inside(&index);
-    let jobs = jobs(&index, &inside, within.identity, lands);
-    let mut out = Answer { cards, whole, jobs, usual_as_of: USUAL_AS_OF, cuts: vec![], in_combos: 0 };
+    let jobs = jobs(&index, &played, within.identity, lands);
+    let mut out = Answer { cards, whole, jobs, usual_as_of: USUAL_AS_OF, cuts: vec![], in_combos: 0, combos_known: false };
     if !whole {
         return Ok(out);
     }
     let front = |name: &str| name.split(" // ").next().unwrap_or(name).trim().to_lowercase();
-    let pieces: HashSet<String> = crate::deck_checks::results(&st.pool, std::slice::from_ref(&within.version))
-        .await?
-        .into_values()
-        .flat_map(|r| r.combos)
-        .flat_map(|c| c.cards)
-        .map(|n| front(&n))
-        .collect();
+    // The weekly copy knows a list nobody has checked yet. The check also has combos the copy
+    // leaves out: those that need the commander, or a card of a kind.
+    let copied = crate::combos::pieces(&st.pool, &of).await?;
+    let checked = crate::deck_checks::results(&st.pool, std::slice::from_ref(&within.version)).await?.remove(&within.version);
+    out.combos_known = checked.is_some() || crate::combos::imported(&st.pool).await?;
+    let named: HashSet<String> = checked.into_iter().flat_map(|r| r.combos).flat_map(|c| c.cards).map(|n| front(&n)).collect();
+    let piece = |c: &Entry| copied.contains(&c.oracle_id) || named.contains(&front(&c.name));
     let (ranked, about) = {
         let (index, inside) = (index.clone(), inside.clone());
         tokio::task::spawn_blocking(move || (index.cuts(&inside), index.traits.read(&index.nonland(&inside)))).await.map_err(anyhow::Error::from)?
     };
     let compared = ranked.len();
-    let all: Vec<f64> = ranked.iter().map(|r| index.cards[r.card].points).collect();
-    let (kept, free_to_go): (Vec<Ranked>, Vec<Ranked>) = ranked.into_iter().partition(|r| pieces.contains(&front(&index.cards[r.card].name)));
+    // Ratings as they are shown: the order's points go past 100, and two cards that read the same
+    // aren't one above the other.
+    let shown = |c: usize| index.cards[c].rating.round();
+    let all: Vec<f64> = ranked.iter().map(|r| shown(r.card)).collect();
+    let (kept, free_to_go): (Vec<Ranked>, Vec<Ranked>) = ranked.into_iter().partition(|r| piece(&index.cards[r.card]));
     out.in_combos = kept.len();
     let offered: Vec<Ranked> = free_to_go.into_iter().take(OFFERED).collect();
     let picks: Vec<Pick> = offered.iter().map(|r| Pick { card: r.card, shares: if r.share < LITTLE { vec![] } else { index.traits.shared(&about, r.card, REASONS) }, ..Pick::default() }).collect();
@@ -244,7 +258,7 @@ pub async fn read(st: &AppState, owner: &str, deck_id: &str) -> AppResult<Answer
             Some(j) => Why::Crowded { job: j.job, count: j.count, high: j.high },
             None => Why::Weaker,
         };
-        out.cuts.push(Cut { found, why, little, rated_above: all.iter().filter(|p| **p > card.points).count(), of: compared.saturating_sub(1) });
+        out.cuts.push(Cut { found, why, little, rated_above: all.iter().filter(|p| **p > shown(r.card)).count(), of: compared.saturating_sub(1) });
     }
     Ok(out)
 }

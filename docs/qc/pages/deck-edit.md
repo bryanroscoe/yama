@@ -9,8 +9,8 @@ files:
   - web/src/decks/AddCards.tsx
   - web/src/components/SearchPicker.tsx
   - web/src/components/search-picker.css
-looked: 2026-12-31 0322aa741320 local copy with card data only and a made-up account, laptop and phone
-worked: 2026-12-31 0322aa741320 local copy with card data only and a made-up account, laptop and phone
+looked: 2026-12-31 89f73c2cd37d local copy with card data only and a made-up account, laptop and phone
+worked: 2026-12-31 89f73c2cd37d local copy with card data only and a made-up account, laptop and phone
 ---
 
 The list as text, with a card search beside it that adds or removes in one press.

@@ -5,12 +5,13 @@ import { api, type DeckCut, type DeckJob, type DeckJobName, type DeckJobs } from
 /** The hash that opens Edit the list on the cards that could come out: the Stats tab links to it. */
 export const CUTS_HASH = "#cuts";
 
-/** By the deck's saved list. `versionId` is that list's, so a save asks again. */
-export function useDeckJobs(deckId: string | undefined, versionId: string | null = null) {
+/** By the deck's saved list. `versionId` is that list's, so a save asks again
+ *  and the last list's answer isn't shown for this one. Undefined while the deck itself loads. */
+export function useDeckJobs(deckId: string | undefined, versionId: string | null | undefined) {
   return useQuery({
     queryKey: ["deck-jobs", deckId, versionId],
     queryFn: ({ signal }) => api<DeckJobs>(`/api/decks/${encodeURIComponent(deckId!)}/jobs`, { signal }),
-    enabled: !!deckId,
+    enabled: !!deckId && versionId !== undefined,
     staleTime: 0,
     retry: false,
   });

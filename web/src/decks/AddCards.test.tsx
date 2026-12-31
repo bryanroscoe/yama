@@ -169,9 +169,9 @@ describe("Add cards", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
     client.setQueryData(["search", "fits", "d1", null], { yours: [], staples: [], others: [hit({ name: "Exploration", color_identity: "G", like: ["Growth Spiral"] } as Partial<Hit>)] });
     const cut = (name: string) => ({ ...hit({ name }), free: 0, usd: null, price_date: null, little: true, why: { kind: "weaker" }, rated_above: 5, of: 6 });
-    client.setQueryData(["deck-jobs", "d1", null], { cards: 100, whole: true, jobs: [], usual_as_of: "2026-12-30", in_combos: 2, cuts: ["Sol Ring", "A", "B", "C", "D"].map(cut) });
+    client.setQueryData(["deck-jobs", "d1", "v1"], { combos_known: true, cards: 100, whole: true, jobs: [], usual_as_of: "2026-12-30", in_combos: 2, cuts: ["Sol Ring", "A", "B", "C", "D"].map(cut) });
     const onChange = vi.fn();
-    act(() => root.render(<QueryClientProvider client={client}><AddCards deckId="d1" text={LIST} identity="UG" onChange={onChange} /></QueryClientProvider>));
+    act(() => root.render(<QueryClientProvider client={client}><AddCards deckId="d1" versionId="v1" text={LIST} identity="UG" onChange={onChange} /></QueryClientProvider>));
     expect(host.textContent).toContain("Cards that fit this deck");
     expect(row("Sol Ring")).toBeUndefined();
     act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === "To take out")!.click());
@@ -182,11 +182,25 @@ describe("Add cards", () => {
     expect(onChange).toHaveBeenCalledWith("Commander\n1 Omo, Queen of Vesuva\n\nDeck\n2 Forest");
   });
 
-  it("opens on the cards that could come out from the Stats tab's link", () => {
+  it("opens on the cards that could come out from the Stats tab's link", async () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
-    client.setQueryData(["deck-jobs", "d1", null], { cards: 100, whole: true, jobs: [], usual_as_of: "2026-12-30", in_combos: 0, cuts: [{ ...hit({ name: "Sol Ring" }), little: true, why: { kind: "apart" }, rated_above: 5, of: 6 }] });
-    act(() => root.render(<QueryClientProvider client={client}><AddCards startOnCuts deckId="d1" text={LIST} identity="UG" onChange={() => {}} /></QueryClientProvider>));
+    client.setQueryData(["deck-jobs", "d1", "v1"], { combos_known: true, cards: 100, whole: true, jobs: [], usual_as_of: "2026-12-30", in_combos: 0, cuts: [{ ...hit({ name: "Sol Ring" }), little: true, why: { kind: "apart" }, rated_above: 5, of: 6 }] });
+    act(() => root.render(<QueryClientProvider client={client}><AddCards startOnCuts versionId="v1" deckId="d1" text={LIST} identity="UG" onChange={() => {}} /></QueryClientProvider>));
     expect(host.querySelector("h3")!.textContent).toBe("Cards that could come out");
+    expect(host.textContent).not.toContain("hasn't looked for combos");
+    // Before anything could say what combos it has, the list says so.
+    await act(async () => {
+      client.setQueryData(["deck-jobs", "d1", "v1"], (kept: object) => ({ ...kept, combos_known: false }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(host.textContent).toContain("Yama hasn't looked for combos in this deck yet");
+  });
+
+  it("never shows the last list's cuts for the one just saved", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    client.setQueryData(["deck-jobs", "d1", "v1"], { cards: 100, whole: true, jobs: [], usual_as_of: "2026-12-30", in_combos: 0, combos_known: true, cuts: [{ ...hit({ name: "Sol Ring" }), little: true, why: { kind: "apart" }, rated_above: 5, of: 6 }] });
+    act(() => root.render(<QueryClientProvider client={client}><AddCards startOnCuts versionId="v2" deckId="d1" text={LIST} identity="UG" onChange={() => {}} /></QueryClientProvider>));
+    expect(host.textContent).not.toContain("Cards that could come out");
   });
 
   it("warns when the commander chosen since the last save rules out a card that fits the deck", () => {

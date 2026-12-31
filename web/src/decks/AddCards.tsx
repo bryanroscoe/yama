@@ -51,9 +51,11 @@ function reason({ shares, like }: Pick<Found, "shares" | "like">): string {
 
 const isNetworkError = (e: unknown) => e instanceof TypeError || !navigator.onLine;
 
-export function AddCards({ deckId, text, onChange, identity, disabled = false, note, startOnCuts = false }: {
+export function AddCards({ deckId, versionId, text, onChange, identity, disabled = false, note, startOnCuts = false }: {
   /** The saved deck: until something is typed, cards that would go in it are offered. */
   deckId?: string;
+  /** Its saved list's version, once the deck has loaded. */
+  versionId?: string | null;
   /** The list as it stands in the box. */
   text: string;
   /** The list with a card added or removed. */
@@ -111,7 +113,7 @@ export function AddCards({ deckId, text, onChange, identity, disabled = false, n
   const keep = (cards: Found[] = []) => (waiting && most !== null ? cards.filter((c) => c.free > 0 || (c.cheapest_usd != null && c.cheapest_usd <= most)) : cards);
   const offered = suggested.data && { ...suggested.data, yours: keep(suggested.data.yours), others: keep(suggested.data.others), staples: keep(suggested.data.staples) };
   // The other half of a swap: which of the deck's own cards could come out.
-  const jobs = useDeckJobs(deckId);
+  const jobs = useDeckJobs(deckId, versionId);
   const cuts = jobs.data?.cuts ?? [];
   const [way, setWay] = useState<"in" | "out">(startOnCuts ? "out" : "in");
   const out = way === "out" && cuts.length > 0;
@@ -253,7 +255,7 @@ export function AddCards({ deckId, text, onChange, identity, disabled = false, n
       {!query && cuts.length > 0 && (
         <Segmented label="Which cards to show" value={way} options={[["in", "To add"], ["out", "To take out"]]} onChange={setWay} />
       )}
-      {!query && out && <Cuts cuts={cuts} inCombos={jobs.data?.in_combos ?? 0} row={(c) => row(c, false, cutReason(c))} />}
+      {!query && out && <Cuts cuts={cuts} inCombos={jobs.data?.in_combos ?? 0} combosKnown={jobs.data?.combos_known ?? false} row={(c) => row(c, false, cutReason(c))} />}
       {!query && !out && offered && (most !== null || offered.yours.length + offered.others.length > 0) && (
         <>
           <div className="help-heading">
@@ -304,7 +306,7 @@ function Fits({ data: { yours, others, staples = [] }, waiting, row }: { data: F
 }
 
 /** The deck's own cards that could come out: the likeliest few, then the rest. */
-function Cuts({ cuts, inCombos, row }: { cuts: DeckCut[]; inCombos: number; row: (c: DeckCut) => ReactNode }) {
+function Cuts({ cuts, inCombos, combosKnown, row }: { cuts: DeckCut[]; inCombos: number; combosKnown: boolean; row: (c: DeckCut) => ReactNode }) {
   const [all, setAll] = useState(false);
   return (
     <>
@@ -313,10 +315,11 @@ function Cuts({ cuts, inCombos, row }: { cuts: DeckCut[]; inCombos: number; row:
         <HelpPopover label="how these are picked">
           <p>Yama weighs each card's rating with how much it shares with the rest of the deck, and lists the lowest first. It goes by the saved list.</p>
           <p>Checked against 24 published precon upgrade guides, about 6 of the first 10 were cards the guide cut. Picking any 10 would find 3 or 4.</p>
-          <p>Your commander and lands are never here{inCombos > 0 ? `, and neither ${inCombos === 1 ? "is the 1 card" : `are the ${inCombos} cards`} in combos Commander Spellbook found in this deck` : ""}.</p>
+          <p>Your commander and lands are never here{inCombos > 0 ? `, and neither ${inCombos === 1 ? "is the 1 card" : `are the ${inCombos} cards`} in this deck's combos, by Commander Spellbook` : ""}.</p>
           <p>What a card shares comes from its types, keywords and Scryfall's role tags, which can miss something your deck is doing. It's a place to start looking: keep what you want to play.</p>
         </HelpPopover>
       </div>
+      {!combosKnown && <p className="small dim edit-list-add-note">Yama hasn't looked for combos in this deck yet, so one of these could be part of one.</p>}
       <ul className="edit-list-hits" aria-label="Cards that could come out">
         {(all ? cuts : cuts.slice(0, FITS_SHOWN)).map(row)}
       </ul>

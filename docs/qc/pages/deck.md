@@ -24,7 +24,7 @@ files:
   - web/src/components/statsText.ts
   - web/src/components/deckCheck.ts
   - web/src/components/deckChoices.ts
-looked: 2026-12-31 f6e0ba307d78 Stats tab's What the cards do, laptop and phone, made-up account; its own Works line tried, the page's others not
+looked: 2026-12-31 bb2b235f8512 Stats tab's What the cards do, laptop and phone, made-up account; its own Works line tried, the page's others not
 worked: never
 ---
 

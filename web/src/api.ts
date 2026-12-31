@@ -541,6 +541,8 @@ export interface DeckJobs {
   cuts: DeckCut[];
   /** Cards left out because a combo the deck has uses them. */
   in_combos: number;
+  /** False when nothing could say what combos the deck has: `cuts` may then name a piece of one. */
+  combos_known: boolean;
 }
 
 export interface CollectionItem {

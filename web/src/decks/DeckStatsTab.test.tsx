@@ -46,7 +46,7 @@ const check: DeckCheck = {
 } as DeckCheck;
 
 const jobs: DeckJobs = {
-  cards: 100, whole: true, usual_as_of: "2026-12-30", in_combos: 0,
+  cards: 100, whole: true, usual_as_of: "2026-12-30", in_combos: 0, combos_known: true,
   jobs: [
     { job: "lands", count: 31, low: 35, typical: 36, high: 37, cards: [] },
     { job: "ramp", count: 10, low: 8, typical: 12, high: 16, cards: ["Sol Ring"] },

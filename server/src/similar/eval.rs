@@ -40,6 +40,8 @@ struct Case {
     deck: Vec<Held>,
     adds: HashSet<usize>,
     cuts: HashSet<usize>,
+    /// The deck's cards in combos it has, which are never offered to come out.
+    pieces: HashSet<usize>,
     by: Option<NaiveDate>,
     /// The bracket the additions were for, when they say.
     bracket: Option<i64>,
@@ -130,12 +132,18 @@ fn last_day(text: &str) -> Option<NaiveDate> {
 #[derive(Deserialize)]
 struct StockCard {
     oracle_id: Option<String>,
+    qty: i64,
     board: String,
 }
 
 /// Letters only, so "Peace Offering" is "PeaceOffering".
 fn plain(name: &str) -> String {
     name.chars().filter(char::is_ascii_alphabetic).collect::<String>().to_lowercase()
+}
+
+async fn pieces(pool: &SqlitePool, index: &Index, deck: &[Held]) -> anyhow::Result<HashSet<usize>> {
+    let ids: Vec<&str> = deck.iter().map(|h| index.cards[h.card].oracle_id.as_str()).collect();
+    Ok(crate::combos::pieces(pool, &ids).await?.iter().filter_map(|id| index.at.get(id).copied()).collect())
 }
 
 async fn guides(pool: &SqlitePool, index: &Index, dir: &std::path::Path) -> anyhow::Result<Vec<Case>> {
@@ -152,13 +160,19 @@ async fn guides(pool: &SqlitePool, index: &Index, dir: &std::path::Path) -> anyh
             continue;
         };
         let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-        let deck: Vec<Held> = serde_json::from_str::<Vec<StockCard>>(cards)?
+        let cards: Vec<StockCard> = serde_json::from_str(cards)?;
+        if cards.iter().map(|c| c.qty).sum::<i64>() < cuts::WHOLE {
+            eprintln!("{}: not a whole deck", path.display());
+            continue;
+        }
+        let deck: Vec<Held> = cards
             .into_iter()
             .filter_map(|c| Some(Held { card: *index.at.get(&c.oracle_id?)?, leads: c.board == "commander" }))
             .collect();
         let released = released.as_deref().and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
         let table = |heading: &str| -> HashSet<usize> { table_cards(&text, heading).iter().filter_map(|n| find(&names, n)).collect() };
-        out.push(Case { deck, adds: table("Recommended adds"), cuts: table("Recommended cuts"), by: last_day(section(&text, "Sources")).max(released), bracket: None });
+        let pieces = pieces(pool, index, &deck).await?;
+        out.push(Case { deck, adds: table("Recommended adds"), cuts: table("Recommended cuts"), pieces, by: last_day(section(&text, "Sources")).max(released), bracket: None });
     }
     Ok(out)
 }
@@ -175,16 +189,21 @@ async fn plans(pool: &SqlitePool, index: &Index, dir: &std::path::Path) -> anyho
             Some((id, cards.into_iter().filter(|c| c.board == "commander").filter_map(|c| index.at.get(&c.oracle_id?).copied()).collect()))
         })
         .collect();
-    Ok(plan_lists(dir)?
+    // Step 1 is a whole precon, so each is a deck something could come out of.
+    let mut out: Vec<Case> = plan_lists(dir)?
         .into_iter()
         .filter_map(|(id, steps)| {
             // Step 4 is the plan for Bracket 4.
             let (stock, plan, bracket) = (steps.get("1")?, steps.get("4").or(steps.get("3"))?, steps.contains_key("4").then_some(4));
             let lead = leads.get(&id).or_else(|| leads.iter().find(|(k, _)| plain(k) == plain(&id)).map(|(_, v)| v));
             let deck = stock.iter().filter_map(|n| find(&names, n)).map(|card| Held { card, leads: lead.is_some_and(|l| l.contains(&card)) }).collect();
-            Some(Case { deck, adds: plan.difference(stock).filter_map(|n| find(&names, n)).collect(), cuts: stock.difference(plan).filter_map(|n| find(&names, n)).collect(), by: None, bracket })
+            Some(Case { deck, adds: plan.difference(stock).filter_map(|n| find(&names, n)).collect(), cuts: stock.difference(plan).filter_map(|n| find(&names, n)).collect(), pieces: HashSet::new(), by: None, bracket })
         })
-        .collect())
+        .collect();
+    for case in &mut out {
+        case.pieces = pieces(pool, index, &case.deck).await?;
+    }
+    Ok(out)
 }
 
 /// Every order measured, best card first, over the cards the deck could be offered.
@@ -207,20 +226,22 @@ fn orders(index: &Index, case: &Case, allowed: &dyn Fn(usize) -> bool) -> Vec<(&
     let offered = |order: &[usize]| -> Vec<usize> { order.iter().copied().filter(|c| !index.cards[*c].game_changer || room.takes(&index.cards[*c].name)).collect() };
     // Two of what fits for one that is strong anywhere: what a reader of both lists would see,
     // though they are shown apart.
-    let mut both = Vec::with_capacity(fits.len());
-    let mut seen = HashSet::new();
-    let (mut f, mut r) = (fits.iter(), rating.iter());
-    while both.len() < could.len() {
-        let next = if both.len() % 3 == 2 { &mut r } else { &mut f };
-        match next.find(|c| !seen.contains(*c)) {
-            Some(c) => {
-                seen.insert(*c);
-                both.push(*c);
-            }
-            None => break,
+    let two_to_one = |fits: &[usize], rating: &[usize]| -> Vec<usize> {
+        let mut both = Vec::with_capacity(fits.len());
+        let mut seen = HashSet::new();
+        let (mut f, mut r) = (fits.iter(), rating.iter());
+        while both.len() < fits.len() {
+            let next = if both.len() % 3 == 2 { &mut r } else { &mut f };
+            let Some(c) = next.find(|c| !seen.contains(*c)) else { break };
+            seen.insert(*c);
+            both.push(*c);
         }
-    }
-    vec![("EDHREC rank", by(&|c| -(index.cards[c].edhrec_rank.unwrap_or(i64::MAX) as f64))), ("rating", rating), ("closest five cards (before 31 Dec 2026)", closest), ("what fits", fits.clone()), ("two that fit to one strong anywhere", both.clone()), ("what fits, as offered", offered(&fits)), ("two to one, as offered", offered(&both))]
+        both
+    };
+    let (fits_offered, rating_offered) = (offered(&fits), offered(&rating));
+    let both = two_to_one(&fits, &rating);
+    let both_offered = two_to_one(&fits_offered, &rating_offered);
+    vec![("EDHREC rank", by(&|c| -(index.cards[c].edhrec_rank.unwrap_or(i64::MAX) as f64))), ("rating", rating), ("closest five cards (before 31 Dec 2026)", closest), ("what fits", fits), ("two that fit to one strong anywhere", both), ("what fits, as offered", fits_offered), ("two to one, as offered", both_offered)]
 }
 
 fn measure(index: &Index, name: &'static str, cases: &[Case]) -> Set {
@@ -257,7 +278,8 @@ fn measure(index: &Index, name: &'static str, cases: &[Case]) -> Set {
 fn measure_cuts(index: &Index, name: &'static str, cases: &[Case]) -> CutSet {
     let mut set = CutSet { name, decks: 0, cuts: 0, chance: 0.0, lines: Vec::new() };
     for case in cases {
-        let ranked = index.cuts(&case.deck);
+        // As offered: a combo piece stays, so it is neither a hit nor among those it could have picked.
+        let ranked: Vec<cuts::Ranked> = index.cuts(&case.deck).into_iter().filter(|r| !case.pieces.contains(&r.card)).collect();
         let cut = |c: &usize| case.cuts.contains(c);
         let really = ranked.iter().filter(|r| cut(&r.card)).count();
         if really < FEWEST {
@@ -368,6 +390,7 @@ mod tests {
             card(&format!("bear{i}"), &format!("Bear {i}"), "Creature — Bear", "2020-01-01", 70.0).await;
         }
         let cards: Vec<serde_json::Value> = std::iter::once(serde_json::json!({"name": "Lead", "oracle_id": "lead", "qty": 1, "board": "commander"}))
+            .chain([serde_json::json!({"name": "Forest", "oracle_id": "no-place-in-the-index", "qty": 93, "board": "main"})])
             .chain((0..6).map(|i| serde_json::json!({"name": format!("Stock Elf {i}"), "oracle_id": format!("in{i}"), "qty": 1, "board": "main"})))
             .collect();
         let bears: Vec<serde_json::Value> = (0..7).map(|i| serde_json::json!({"name": format!("Bear {i}"), "oracle_id": format!("bear{i}"), "qty": 1, "board": "main"})).collect();

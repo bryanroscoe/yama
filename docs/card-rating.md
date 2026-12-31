@@ -273,7 +273,7 @@ the same:
 | What fits (now) | 9.2%, 17.8%, 33.5% | 8.8%, 17.4%, 32.5% |
 | Two that fit to one strong anywhere | 7.5%, 15.3%, 31.4% | 12.8%, 28.8%, 51.3% |
 | What fits, as offered | 9.6%, 17.3%, 33.2% | 7.8%, 16.4%, 31.0% |
-| Two to one, as offered | 8.6%, 15.6%, 32.7% | 11.4%, 25.2%, 47.5% |
+| Two to one, as offered | 7.4%, 14.9%, 32.4% | 11.5%, 24.8%, 47.9% |
 
 **As offered** leaves out the Game Changers a deck's bracket has no room for, as the page does, and
 still counts the ones that were added as missed: a guide's deck by its own Game Changers, a plan's as
@@ -312,18 +312,20 @@ without that card, and
 
 - points = rating + 20 × log10(score ÷ the score a tenth of the deck's cards beat + 0.03),
 
-lowest first, ten at most. A card of a combo the deck's last Commander Spellbook check found stays,
-and so does one with no rating to go by. Each says one reason: it shares little with the deck and does
+lowest first, ten at most. A card of a combo the deck has stays: one in Yama's weekly copy of
+Commander Spellbook's combos, which needs no check of the deck, or one its last check found. So does
+a card with no rating to go by. Each says one reason: it shares little with the deck and does
 none of those jobs, nor finds or counters anything; the deck has more of its job than usual; or how
 many of the deck's other cards are rated higher.
 
 **Measured** (31 Dec 2026, the same command and files as above): of the first ten offered, the share
-people really cut, against what any ten would find.
+people really cut, against what any ten would find. Pieces of combos a deck had are left out of both,
+as they are on the page.
 
-| Order | Guides (24 decks, 502 cuts) | Bryan's plans (20 decks, 572 cuts) |
+| Order | Guides (24 decks, 492 cuts) | Bryan's plans (20 decks, 565 cuts) |
 |---|---|---|
-| By chance | 34.3% | 47.0% |
-| Lowest rating | 55.8% | 69.0% |
+| By chance | 34.1% | 47.2% |
+| Lowest rating | 54.6% | 69.0% |
 | What could come out | 60.8% | 76.5% |
 
 - The weight of 20 was the best of 10, 20, 35 and 50 on these same decks, so expect a little less.

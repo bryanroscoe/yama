@@ -324,6 +324,12 @@ async fn a_deck_reads_its_jobs_and_what_could_come_out() {
     sqlx::query("UPDATE deck_versions SET cards = json_insert(cards, '$[#]', json(?)) WHERE deck_id = ?").bind(forests.to_string()).bind(&deck).execute(&pool).await.unwrap();
     let r = ask(&deck).await;
     assert_eq!((r["cards"].as_i64(), r["whole"].as_bool(), count(&r, "lands")), (Some(100), Some(true), 92), "{r}");
+    // Every copy of a card counts, and it is named once.
+    let copies = |qty: i64| sqlx::query("UPDATE deck_versions SET cards = (SELECT json_group_array(CASE WHEN json_extract(value, '$.oracle_id') = 'draw' THEN json_set(value, '$.qty', ?) ELSE json(value) END) FROM json_each(cards)) WHERE deck_id = ?").bind(qty).bind(deck.clone()).execute(&pool);
+    copies(4).await.unwrap();
+    let four = ask(&deck).await;
+    assert_eq!((count(&four, "draw"), four["jobs"][2]["cards"].as_array().unwrap().len()), (4, 1), "{four}");
+    copies(1).await.unwrap();
     // The worst rated of its cards first, and never the commander or a land.
     let cuts = ids(&r["cuts"]);
     assert_eq!((cuts[0], cuts.len()), ("pest", 7), "{r}");
@@ -344,6 +350,32 @@ async fn a_deck_reads_its_jobs_and_what_could_come_out() {
     .unwrap();
     let r = ask(&deck).await;
     assert_eq!((ids(&r["cuts"]).contains(&"pest"), ids(&r["cuts"]).len(), r["in_combos"].as_i64()), (false, 5, Some(2)), "{r}");
+
+    // With no check yet, Yama's copy of Spellbook's combos keeps them, and says it could look.
+    sqlx::query("DELETE FROM deck_version_checks").execute(&pool).await.unwrap();
+    let r = ask(&deck).await;
+    assert_eq!((r["in_combos"].as_i64(), r["combos_known"].as_bool()), (Some(0), Some(false)), "{r}");
+    for sql in [
+        "INSERT INTO spellbook_cards (n, oracle_id) VALUES (1, 'pest'), (2, 'draw'), (3, 'hydra')",
+        "INSERT INTO spellbook_combos (n, id, cards, popularity, run) VALUES (1, '1-2', 2, 5, 'r'), (2, '2-3', 2, 9, 'r')",
+        "INSERT INTO spellbook_combo_cards (card, combo) VALUES (1, 1), (2, 1), (2, 2), (3, 2)",
+        "INSERT INTO import_runs (id, kind, started_at, finished_at) VALUES ('r', 'spellbook_variants', 'now', 'now')",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    let r = ask(&deck).await;
+    assert_eq!((r["in_combos"].as_i64(), r["combos_known"].as_bool()), (Some(2), Some(true)), "{r}");
+    assert!(!ids(&r["cuts"]).contains(&"pest") && !ids(&r["cuts"]).contains(&"draw"), "{r}");
+
+    // Two cards that show the same rating: neither is said to be rated higher.
+    sqlx::query("UPDATE card_ratings SET rating = 80.2 WHERE oracle_id IN ('beast', 'gift')").execute(&pool).await.unwrap();
+    sqlx::query("UPDATE card_ratings SET rating = 80.4, computed_at = '2026-12-29T00:00:00Z' WHERE oracle_id IN ('llanowar', 'mystic', 'hierarch')").execute(&pool).await.unwrap();
+    let st = crate::testutil::state().await;
+    let index = Index::load(&pool, String::new()).await.unwrap();
+    *st.similar.kept.write().unwrap() = Some(Arc::new(index));
+    let kept = AppState { pool: pool.clone(), ..st };
+    let r = cuts::read(&kept, &me, &deck).await.unwrap();
+    assert!(r.cuts.iter().all(|c| c.rated_above == 0), "{:?}", r.cuts.iter().map(|c| c.rated_above).collect::<Vec<_>>());
 
     // Nobody else's deck.
     let (status, _) = send(&app, Method::GET, &format!("/api/decks/{deck}/jobs"), Some(&other), None).await;
