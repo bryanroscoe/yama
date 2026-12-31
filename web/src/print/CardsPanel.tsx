@@ -12,12 +12,14 @@ import {
   paginate,
   parseMpcXml,
   reprintCounts,
+  reprintPartWords,
   reprintProject,
   setCardCount,
   setCardReprintPart,
   setCardReprints,
   stepCardReprint,
   toggleCardReprint,
+  twoCardsPerDfc,
   type ImageRef,
   type PrintCard,
   type PrintProject,
@@ -33,6 +35,7 @@ import { addLines, fillPictures, linesFor, linesFromText, newLineId } from "./fi
 import { putUpload, sourceLine, uploadDpi } from "./images";
 import { PrintImage } from "./PrintImage";
 import { QualityLine, QualityPill, StampPill } from "./Quality";
+import { reprintPartOptions } from "./reprintParts";
 import { ZoomButton, ZoomDialog } from "./Zoom";
 
 type Change = (f: (p: PrintProject) => PrintProject, group?: string | null) => void;
@@ -312,7 +315,8 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
   const back: ImageRef | null = card.back ?? null;
   const dfcBacks = project.settings.dfcBacks;
   const rs = cardReprintState(card, dfcBacks);
-  const showPartChoice = rs.checked && !!card.backName && (dfcBacks === "both" || dfcBacks === "beside");
+  const showPartChoice = rs.checked && !!card.backName && twoCardsPerDfc(dfcBacks);
+  const partWords = reprintPartWords(dfcBacks);
   const showReprintCount = rs.checked && rs.part !== "mixed" && (card.count > 1 || rs.copies > 1);
   const showMixedSummary = rs.checked && rs.part === "mixed";
   const [look, setLook] = useState<"front" | "back" | null>(null);
@@ -360,7 +364,9 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
               ? "prints as 2nd card"
               : project.settings.dfcBacks === "both"
                 ? "1 deck front + 1 two-sided"
-                : "prints on back"}
+                : project.settings.dfcBacks === "pair"
+                  ? "2 two-sided: deck + deck box"
+                  : "prints on back"}
             )
           </span>
         )}
@@ -421,31 +427,14 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
           )}
           {showMixedSummary && (
             <span className="dim">
-              Reprint: {rs.firstCount} {dfcBacks === "both" ? "deck front" : "front"}, {rs.secondCount} {dfcBacks === "both" ? "two-sided" : "back"}
+              Reprint: {rs.firstCount} {partWords.first}, {rs.secondCount} {partWords.second}
             </span>
           )}
-          {showPartChoice && dfcBacks === "both" && (
+          {showPartChoice && (
             <Segmented<ReprintPart | "both">
-              label={`Which copy of ${card.name} to reprint`}
+              label={`Which ${dfcBacks === "beside" ? "face" : "copy"} of ${card.name} to reprint`}
               value={rs.part && rs.part !== "mixed" ? rs.part : undefined}
-              options={[
-                { value: "both", label: "Both", title: "Reprint both the deck-front copy and the two-sided clear-sleeve copy" },
-                { value: "front", label: "Deck front", title: "Reprint only the regular-backed front copy for the sleeved deck" },
-                { value: "two_sided", label: "Two-sided", title: "Reprint only the two-sided copy for a clear sleeve" },
-              ]}
-              onChange={(v) => edit((c) => setCardReprintPart(c, v, dfcBacks), `reprint-part-${card.id}`)}
-              compact
-            />
-          )}
-          {showPartChoice && dfcBacks === "beside" && (
-            <Segmented<ReprintPart | "both">
-              label={`Which face of ${card.name} to reprint`}
-              value={rs.part && rs.part !== "mixed" ? rs.part : undefined}
-              options={[
-                { value: "both", label: "Both", title: "Reprint both the front and back face cards" },
-                { value: "front", label: "Front", title: "Reprint only the front face card" },
-                { value: "back", label: "Back", title: "Reprint only the back face card" },
-              ]}
+              options={reprintPartOptions(dfcBacks)}
               onChange={(v) => edit((c) => setCardReprintPart(c, v, dfcBacks), `reprint-part-${card.id}`)}
               compact
             />

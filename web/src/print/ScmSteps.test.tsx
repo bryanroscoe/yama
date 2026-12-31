@@ -134,7 +134,7 @@ describe("cutting with Silhouette Card Maker", () => {
     const set = vi.fn();
     const tagged = () => [...host.querySelectorAll(".segment-tag")].map((t) => t.closest("button")!.textContent);
     await show(<LayoutPanel settings={letter({ flip: "hand" })} set={set} initialTab="backs" />);
-    expect(tagged()).toEqual(["By hand, same end first Recommended", "Front in deck + two-sided (2 cards) Recommended"]);
+    expect(tagged()).toEqual(["By hand, same end first Recommended", "Two-sided for deck and deck box (2 cards) Recommended"]);
     const pressed = [...host.querySelectorAll("button")].find((b) => b.textContent === "By hand, other end first")!;
     expect(pressed.getAttribute("aria-pressed")).toBe("true");
     const tab = async (name: string) => act(async () => [...host.querySelectorAll<HTMLButtonElement>(".pp-layout-tabs button")].find((b) => b.textContent === name)!.click());

@@ -80,9 +80,9 @@ export function imageKey(ref: ImageRef): string {
   return `upload:${ref.key}`;
 }
 
-/** Stable key for one placed copy on a sheet (unique across copies, faces and sleeve copies). */
-export const placedKey = (pl: Pick<Placed, "card" | "copy" | "face" | "sleeveCopy">): string =>
-  `${pl.card.id}:${pl.copy}:${pl.face}${pl.sleeveCopy ? ":sleeve" : ""}`;
+/** Stable key for one placed copy on a sheet (unique across copies, faces, sleeve copies and deck-box copies). */
+export const placedKey = (pl: Pick<Placed, "card" | "copy" | "face" | "sleeveCopy" | "boxCopy">): string =>
+  `${pl.card.id}:${pl.copy}:${pl.face}${pl.sleeveCopy ? ":sleeve" : pl.boxCopy ? ":box" : ""}`;
 
 /** A card's front face name: the front half of "A // B" on a double-faced card, else its full name. */
 export const frontFaceName = (card: Pick<PrintCard, "name" | "backName">): string =>

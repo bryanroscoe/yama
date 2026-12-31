@@ -484,6 +484,7 @@ describe("printPlan", () => {
     expect(both.next.count).toBe(18);
     expect(both.next.dfcCount).toBe(1);
     expect(both.next.printedCount).toBe(19);
+    expect(printPlan(b18, { answers: new Map(), today: "2026-10-19", dfcMode: "pair" }).next).toEqual(both.next);
     expect(both.next.tier.size).toBe(36);
     expect(both.next.tier.free).toBe(17);
     expect(both.next.estimate).toBe(5.7);

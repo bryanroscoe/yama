@@ -114,7 +114,7 @@ const LAYOUT_TABS: [LayoutTab, string][] = [
 export const RECOMMENDED = {
   bleedFill: "edge",
   flip: "hand-same",
-  dfcBacks: "both",
+  dfcBacks: "pair",
   scmMarks: 3,
   dpi: 1200,
   upscale: "ai",
@@ -1447,8 +1447,8 @@ export function LayoutPanel({
                   </p>
                   <p>A landscape layout prints on portrait pages when you turn it by hand, as the paper feeds.</p>
                   <p>
-                    Double-faced cards: Front in deck + two-sided gives you a regular-backed copy for the sleeved deck and a two-sided one to keep outside the deck in a clear sleeve. Choose
-                    Two-sided only to flip one card inside an opaque sleeve, or Separate faces for two single-sided cards.
+                    Double-faced cards: Two-sided for deck and deck box prints the same two-sided card twice, one to play in the deck and one to keep in the deck box. Choose Two-sided
+                    only for a single card, Front in deck + two-sided if the deck's copy should have the regular card back, or Separate faces for two single-sided cards.
                   </p>
                 </>
               }
@@ -1503,22 +1503,25 @@ export function LayoutPanel({
               className="is-list"
               value={s.dfcBacks}
               options={marked("dfcBacks", [
-                ["both", "Front in deck + two-sided (2 cards)"],
+                ["pair", "Two-sided for deck and deck box (2 cards)"],
                 ["behind", "Two-sided only (1 card)"],
+                ["both", "Front in deck + two-sided (2 cards)"],
                 ["beside", "Separate faces (2 cards)"],
               ])}
               onChange={field("dfcBacks")}
             />
             <p className="small dim">
-              {s.dfcBacks === "both"
-                ? hasCommonBack
-                  ? "2 cards: 1 front copy with the regular card back for your sleeved deck, plus 1 two-sided copy to keep outside the deck in a clear sleeve."
-                  : "2 cards: 1 front copy (back blank until you choose a card back) for your sleeved deck, plus 1 two-sided copy to keep outside the deck in a clear sleeve."
-                : s.dfcBacks === "behind"
-                  ? "1 two-sided card (back face behind its front). Flip it inside an opaque sleeve when it transforms."
-                  : hasCommonBack
-                    ? "Each double-faced card splits into two separate front cards (with the regular card back)."
-                    : "Each double-faced card splits into two separate front cards (backs stay blank unless you choose a card back)."}
+              {s.dfcBacks === "pair"
+                ? "2 cards, both two-sided: 1 goes in the deck, 1 stays in the deck box."
+                : s.dfcBacks === "both"
+                  ? hasCommonBack
+                    ? "2 cards: 1 front copy with the regular card back for your sleeved deck, plus 1 two-sided copy to keep outside the deck in a clear sleeve."
+                    : "2 cards: 1 front copy (back blank until you choose a card back) for your sleeved deck, plus 1 two-sided copy to keep outside the deck in a clear sleeve."
+                  : s.dfcBacks === "behind"
+                    ? "1 two-sided card (back face behind its front). Flip it inside an opaque sleeve when it transforms."
+                    : hasCommonBack
+                      ? "Each double-faced card splits into two separate front cards (with the regular card back)."
+                      : "Each double-faced card splits into two separate front cards (backs stay blank unless you choose a card back)."}
             </p>
             <CheckRow
               checked={s.dfcOwnSheet}

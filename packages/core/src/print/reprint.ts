@@ -9,13 +9,28 @@ export interface ReprintSource {
   cardId: string;
 }
 
+type DfcBacks = PrintSettings["dfcBacks"];
+
+/** Whether each double-faced copy prints as two cards, so a reprint can be of either one. */
+export const twoCardsPerDfc = (dfcBacks: DfcBacks): boolean => dfcBacks !== "behind";
+
+/** The part name of the second of a double-faced copy's two cards (the first is always `front`). */
+const secondPartOf = (dfcBacks: DfcBacks): ReprintPart => (dfcBacks === "beside" ? "back" : "two_sided");
+
+/** What a double-faced copy's two printed cards are called. */
+export function reprintPartWords(dfcBacks: DfcBacks): { first: string; second: string } {
+  if (dfcBacks === "pair") return { first: "deck", second: "deck box" };
+  return dfcBacks === "both" ? { first: "deck front", second: "two-sided" } : { first: "front", second: "back" };
+}
+
 /** The canonical slot key for one placed card on a full-project sheet. */
 export function placedReprintKey(
-  pl: Pick<Placed, "card" | "copy" | "face" | "sleeveCopy">,
+  pl: Pick<Placed, "card" | "copy" | "face" | "sleeveCopy" | "boxCopy">,
   s: Pick<PrintSettings, "dfcBacks">,
 ): string {
   if (!pl.card.backName) return String(pl.copy);
   if (s.dfcBacks === "both") return `${pl.copy}:${pl.sleeveCopy ? "front" : "two_sided"}`;
+  if (s.dfcBacks === "pair") return `${pl.copy}:${pl.boxCopy ? "two_sided" : "front"}`;
   if (s.dfcBacks === "beside") return `${pl.copy}:${pl.face === "back" ? "back" : "front"}`;
   return `${pl.copy}:two_sided`;
 }
@@ -41,7 +56,8 @@ export function normalizedReprintKeys(
     }
     if (dfcBacks === "behind") {
       out.push(`${parsed.copy}:two_sided`);
-    } else if (dfcBacks === "both") {
+    } else if (dfcBacks !== "beside") {
+      // "both" and "pair"
       if (parsed.part === "front") out.push(`${parsed.copy}:front`);
       else if (parsed.part === "two_sided" || parsed.part === "back") out.push(`${parsed.copy}:two_sided`);
       else out.push(`${parsed.copy}:front`, `${parsed.copy}:two_sided`);
@@ -60,13 +76,13 @@ export interface CardReprintState {
   checked: boolean;
   /** Actual printed sheet slots this line will occupy on the reprint sheets. */
   slots: number;
-  /** Number of logical copies marked (unique copy indices; equals `slots` except in `"both"` / `"beside"`). */
+  /** Number of logical copies marked (unique copy indices; equals `slots` only when each copy is one card). */
   copies: number;
   /** Sleeve / front-face count (or total copies for single-faced / `"behind"`). */
   firstCount: number;
-  /** Two-sided / back-face count in `"both"` / `"beside"` mode. */
+  /** Two-sided / deck-box / back-face count when a double-faced copy is two cards. */
   secondCount: number;
-  /** For DFCs in `"both"` / `"beside"` mode: `"both"`, a single part, `"mixed"` (asymmetric slots), or null. */
+  /** For DFCs printed as two cards: `"both"`, a single part, `"mixed"` (asymmetric slots), or null. */
   part: ReprintPart | "both" | "mixed" | null;
 }
 
@@ -79,7 +95,7 @@ export function cardReprintState(
   if (!card.backName || dfcBacks === "behind") {
     return { checked: true, slots: keys.length, copies: keys.length, firstCount: keys.length, secondCount: 0, part: null };
   }
-  const secondPart: ReprintPart = dfcBacks === "both" ? "two_sided" : "back";
+  const secondPart = secondPartOf(dfcBacks);
   const firstCopies: number[] = [];
   const secondCopies: number[] = [];
   const allCopies = new Set<number>();
@@ -170,19 +186,18 @@ export function setCardCount(card: PrintCard, nextCount: number, dfcBacks: Print
 export function toggleCardReprint(card: PrintCard, checked: boolean, dfcBacks: PrintSettings["dfcBacks"]): PrintCard {
   if (!checked) return setCardReprints(card, []);
   if (!card.backName) return setCardReprints(card, ["0"]);
-  if (dfcBacks === "both") return setCardReprints(card, ["0:front", "0:two_sided"]);
-  if (dfcBacks === "beside") return setCardReprints(card, ["0:front", "0:back"]);
+  if (twoCardsPerDfc(dfcBacks)) return setCardReprints(card, ["0:front", `0:${secondPartOf(dfcBacks)}`]);
   return setCardReprints(card, ["0:two_sided"]);
 }
 
-/** Change which DFC part(s) are marked on a checked card line (`Both`, `Sleeve`/`Front`, `Two-sided`/`Back`). */
+/** Change which DFC part(s) are marked on a checked card line (both, the first card or the second). */
 export function setCardReprintPart(
   card: PrintCard,
   wanted: ReprintPart | "both",
   dfcBacks: PrintSettings["dfcBacks"],
 ): PrintCard {
-  if (!card.backName || (dfcBacks !== "both" && dfcBacks !== "beside")) return card;
-  const secondPart: ReprintPart = dfcBacks === "both" ? "two_sided" : "back";
+  if (!card.backName || !twoCardsPerDfc(dfcBacks)) return card;
+  const secondPart = secondPartOf(dfcBacks);
   const current = normalizedReprintKeys(card, dfcBacks);
   const copySet = new Set<number>();
   for (const k of current) {
@@ -232,7 +247,7 @@ export function stepCardReprint(card: PrintCard, delta: 1 | -1, dfcBacks: PrintS
   } else if (dfcBacks === "behind") {
     added.push(`${addCopy}:two_sided`);
   } else {
-    const secondPart: ReprintPart = dfcBacks === "both" ? "two_sided" : "back";
+    const secondPart = secondPartOf(dfcBacks);
     if (st.part === "front") added.push(`${addCopy}:front`);
     else if (st.part === secondPart) added.push(`${addCopy}:${secondPart}`);
     else added.push(`${addCopy}:front`, `${addCopy}:${secondPart}`);
@@ -247,7 +262,7 @@ export function clearReprints(cards: PrintCard[]): PrintCard[] {
 
 /** Whether a specific placed slot on the full project's sheets is currently marked for reprint. */
 export function isPlacedReprint(
-  pl: Pick<Placed, "card" | "copy" | "face" | "sleeveCopy">,
+  pl: Pick<Placed, "card" | "copy" | "face" | "sleeveCopy" | "boxCopy">,
   s: Pick<PrintSettings, "dfcBacks">,
 ): boolean {
   const keys = normalizedReprintKeys(pl.card, s.dfcBacks);
@@ -262,7 +277,7 @@ export function isSheetMarkedReprint(placed: Placed[], s: Pick<PrintSettings, "d
 /** Toggle a single placed slot on a full-project sheet when picking cards to reprint visually. */
 export function togglePlacedReprint(
   card: PrintCard,
-  pl: Pick<Placed, "copy" | "face" | "sleeveCopy">,
+  pl: Pick<Placed, "copy" | "face" | "sleeveCopy" | "boxCopy">,
   s: Pick<PrintSettings, "dfcBacks">,
 ): PrintCard {
   const keys = new Set(normalizedReprintKeys(card, s.dfcBacks));
@@ -329,6 +344,16 @@ export function buildReprint(project: PrintProject): { project: PrintProject; so
       sources.set(derived.id, { cardId: c.id });
       continue;
     }
+    if (s.dfcBacks === "pair") {
+      // Normalized to `dfcBacks: "behind"` below: the deck's and the deck box's copies are the same
+      // two-sided card, so they reprint as one line of that many (two past a line's most copies).
+      for (let left = st.slots, id = c.id; left > 0; left -= MAX_COPIES, id = uniqueId(c.id)) {
+        const twoSided = { ...stripReprint(c, Math.min(MAX_COPIES, left)), id };
+        cards.push(twoSided);
+        sources.set(twoSided.id, { cardId: c.id });
+      }
+      continue;
+    }
     if (s.dfcBacks === "both") {
       // Normalized to `dfcBacks: "behind"` below: sleeve copies become regular-backed cards
       // (no `backName`/`back`), and two-sided copies stay DFCs (back face printed behind front).
@@ -384,7 +409,7 @@ export function buildReprint(project: PrintProject): { project: PrintProject; so
     emitBeside(backOnlyCount, "back");
   }
 
-  const settings: PrintSettings = { ...s, dfcBacks: s.dfcBacks === "both" ? "behind" : s.dfcBacks, dfcOwnSheet: false };
+  const settings: PrintSettings = { ...s, dfcBacks: s.dfcBacks === "beside" ? "beside" : "behind", dfcOwnSheet: false };
   return {
     project: {
       v: 1,

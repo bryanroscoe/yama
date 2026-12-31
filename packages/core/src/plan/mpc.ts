@@ -17,12 +17,15 @@ export const MPC_DEFAULT_STOCK: MpcStock = "(S30) Standard Smooth";
 
 /**
  * How double-faced cards are included in a MakePlayingCards order:
- * - `"both"` (default in UI): 1 front copy with the common card back for the sleeved deck + 1 two-sided copy for a clear sleeve outside the deck.
+ * - `"pair"` (default in UI): 2 two-sided cards, one for the deck and one for the deck box.
+ * - `"both"`: 1 front copy with the common card back for the sleeved deck + 1 two-sided copy for a clear sleeve outside the deck.
  * - `"behind"`: 1 two-sided card (back face behind its front).
  */
-export const MPC_DFC_MODES = ["both", "behind"] as const;
+export const MPC_DFC_MODES = ["pair", "behind", "both"] as const;
 export type MpcDfcMode = (typeof MPC_DFC_MODES)[number];
-export const MPC_DEFAULT_DFC_MODE: MpcDfcMode = "both";
+/** Physical cards printed for one double-faced card. */
+export const mpcCardsPerDfc = (mode: MpcDfcMode): number => (mode === "behind" ? 1 : 2);
+export const MPC_DEFAULT_DFC_MODE: MpcDfcMode = "pair";
 
 /** One image MPC Autofill indexes: a Google Drive file id and what its index says about it. */
 export interface MpcImage {
@@ -100,18 +103,20 @@ export interface MpcBuild {
 }
 
 /**
- * Expand `cards` according to `dfcMode`. In `"both"` mode, each double-faced card emits a
+ * Expand `cards` according to `dfcMode`. In `"pair"` mode, each double-faced card is two of the same
+ * two-sided card, in a dedicated group at the end. In `"both"` mode, each double-faced card emits a
  * regular-backed front copy in the deck's regular-backed group plus a true two-sided copy in a
  * dedicated group at the end (matching `dfcOwnSheet` ordering for easy sorting).
  */
 export function expandMpcCards(cards: readonly MpcCard[], dfcMode: MpcDfcMode): MpcCard[] {
-  if (dfcMode !== "both") return [...cards];
+  if (dfcMode === "behind") return [...cards];
   const regular: MpcCard[] = [];
   const twoSided: MpcCard[] = [];
   for (const c of cards) {
     if (c.back) {
-      regular.push({ card: c.card, back: null });
-      twoSided.push({ card: c.card, back: c.back });
+      if (dfcMode === "both") regular.push({ card: c.card, back: null });
+      else twoSided.push(c);
+      twoSided.push(c);
     } else {
       regular.push(c);
     }
@@ -120,7 +125,7 @@ export function expandMpcCards(cards: readonly MpcCard[], dfcMode: MpcDfcMode): 
 }
 
 /**
- * The order for `cards`, one slot each in the order given (expanded when `opts.dfcMode === "both"`).
+ * The order for `cards`, one slot each in the order given (expanded as `opts.dfcMode` says).
  * `pick` names the image for a card name on a face (a back face can share its front's name, as on a
  * reversible card). A card without one is reported as missing, and there's no order until every card
  * has an image: a project with a blank slot would print blank.

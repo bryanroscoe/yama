@@ -204,7 +204,7 @@ export function GetCards() {
                 <b>
                   {cardsWord(prints.next.count)}
                   {prints.next.printedCount > prints.next.count
-                    ? ` (${prints.next.printedCount} printed — ${prints.next.dfcCount} double-faced as front in deck + two-sided)`
+                    ? ` (${prints.next.printedCount} printed — ${prints.next.dfcCount} double-faced ${mpcDfcMode === "pair" ? "twice, for the deck and the deck box" : "as front in deck + two-sided"})`
                     : ""}
                 </b>
                 <span className="small dim">{[...byDeckPrints].map(([n, c]) => `${n} ${c}`).join(", ") || "Nothing for the next order yet."}</span>

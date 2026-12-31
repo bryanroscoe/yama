@@ -490,7 +490,7 @@ said instead of a switch that changed nothing.
 
 Since 27 Dec 2026 the layout says what to pick (Bryan: "On all these things I have a bunch of
 options. We should probably have 'recommended' somewhere, right?"): "Recommended" sits on the choice
-that suits nearly everyone (same end first by hand, front in deck + two-sided, 3 corners, 1200 dpi,
+that suits nearly everyone (same end first by hand, double-faced cards two-sided for deck and deck box, 3 corners, 1200 dpi,
 AI upscaling, best quality, MPC Autofill first, stretched edges), and the "?" of the Sheet, Backs,
 Cutter and Quality tabs opens with the recommended way, the settings that depend on how you cut
 included. Marking changes no setting.
@@ -524,16 +524,17 @@ included. Marking changes no setting.
   end first (22 Dec 2026: both sides measured from one paper edge),
   with the backs' own offset and turn (backs printed upside down on the sheet where the turn
   mirrors rows, so they read upright on the cut card); a
-  double-faced card printing **Front in deck + two-sided (2 cards)** by default (`dfcBacks: "both"`,
-  default since 18 Dec 2026 — one regular-backed front copy to stay in a sleeved deck plus one true
-  two-sided copy to keep outside the deck in a clear sleeve), with **Two-sided only (1 card)**
-  (`"behind"`) and **Separate faces (2 cards)** (`"beside"`, with a split-faces banner and one-click
+  double-faced card printing **Two-sided for deck and deck box (2 cards)** by default
+  (`dfcBacks: "pair"`, default since 31 Dec 2026: the same two-sided card twice, one for the deck and
+  one for the deck box), with **Two-sided only (1 card)** (`"behind"`), **Front in deck + two-sided
+  (2 cards)** (`"both"`, the default from 18 to 31 Dec 2026: a regular-backed front copy for the sleeved
+  deck plus a two-sided one for a clear sleeve) and **Separate faces (2 cards)** (`"beside"`, with a split-faces banner and one-click
   switch in the builder) still selectable; **Put double-faced cards on their own sheets**
-  (`dfcOwnSheet`, default on since 18 Dec 2026 — keeps front-only deck copies on the regular deck
-  sheets and starts two-sided clear-sleeve copies on fresh final sheet(s) with sheet-level badges,
+  (`dfcOwnSheet`, default on since 18 Dec 2026 — keeps regular-backed cards on the regular deck
+  sheets and starts two-sided cards on fresh final sheet(s) with sheet-level badges,
   one-click jump/move controls, printed `(two-sided)` sheet labels, and quick regular/two-sided sheet
-  range picks in the print dialog; Plan → MakePlayingCards offers the same front-in-deck + two-sided
-  clear-sleeve default alongside two-sided only);
+  range picks in the print dialog; Plan → MakePlayingCards offers the same default, two-sided
+  only, and front in deck + two-sided);
   resolution 300,
   600, 800 or 1200 dpi (1200 by default); pictures below it upscaled with AI (Real-ESRGAN, for those
   under 600 dpi), Lanczos, bicubic or not at all; a holo stamp still on a picture is printed, painted out, or
@@ -784,7 +785,7 @@ included. Marking changes no setting.
   we're printing them … We need a way to just print, check, and print some of them easily. For
   example I have about 8 to 10 cards I need to reprint due to issues with cutting, etc."), any card
   line in a project can be checked for reprint right in the Cards panel (with per-card reprint copy
-  counts for multi-copy lines and `Both` / `Sleeve` / `Two-sided` or `Both` / `Front` / `Back` part
+  counts for multi-copy lines and `Both` / `Deck` / `Deck box`, `Both` / `Deck front` / `Two-sided` or `Both` / `Front` / `Back` part
   choices for double-faced cards), directly on the sheet preview via **Pick to reprint** (including
   **Mark whole sheet**), or inline inside the **Print** dialog under **Selected cards**. Reprint
   marks save privately on the project (persisting across Fronts → Backs passes and devices, never

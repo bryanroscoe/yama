@@ -817,6 +817,7 @@ fn a_sheets_slots_are_worked_out_as_the_page_does() {
     assert_eq!(sheet(&json!({"page": "letter", "landscape": true, "bleed": 0, "dfcBacks": "beside"})), Sheet { cols: 4, rows: 2, slots: 8, dfc_backs: DfcBacks::Beside, dfc_own_sheet: false });
     assert_eq!(sheet(&json!({"page": "letter", "landscape": true, "bleed": 0, "dfcBacks": "both"})), Sheet { cols: 4, rows: 2, slots: 8, dfc_backs: DfcBacks::Both, dfc_own_sheet: false });
     assert_eq!(sheet(&json!({"page": "letter", "landscape": true, "bleed": 0, "dfcBacks": "both", "dfcOwnSheet": true})), Sheet { cols: 4, rows: 2, slots: 8, dfc_backs: DfcBacks::Both, dfc_own_sheet: true });
+    assert_eq!(sheet(&json!({"page": "letter", "landscape": true, "bleed": 0, "dfcBacks": "pair", "dfcOwnSheet": true})), Sheet { cols: 4, rows: 2, slots: 8, dfc_backs: DfcBacks::Pair, dfc_own_sheet: true });
     assert_eq!(sheet(&json!({"columns": 2, "rows": 5, "dfcBacks": "behind", "dfcOwnSheet": true})), Sheet { cols: 2, rows: 5, slots: 10, dfc_backs: DfcBacks::Behind, dfc_own_sheet: true });
     assert_eq!(sheet(&json!({"columns": 4.0, "rows": 2.0, "dfcBacks": "behind"})), Sheet { cols: 4, rows: 2, slots: 8, dfc_backs: DfcBacks::Behind, dfc_own_sheet: false }, "4.0 is a whole number, as in JavaScript");
     assert_eq!(sheet(&json!({"page": "custom", "pageW": 100, "pageH": 100, "dfcBacks": "nonsense"})), Sheet { cols: 1, rows: 1, slots: 1, dfc_backs: DfcBacks::Behind, dfc_own_sheet: false });
@@ -1010,6 +1011,11 @@ async fn keeps_reprint_marks_privately_and_counts_them_in_list() {
 
     // Project list summarizes exact mode-aware reprint slots across dfcBacks modes:
     // "both": 2 Sol Ring + 1 sleeve + 1 two-sided = 4.
+    let (_, listed) = testutil::send(&app, Method::GET, "/api/print/projects", Some(&token), None).await;
+    assert_eq!(listed["projects"][0]["reprints"], json!(4));
+
+    // "pair" counts the deck's and the deck box's copies the same way.
+    sqlx::query("UPDATE print_projects SET doc = json_set(doc, '$.settings.dfcBacks', 'pair') WHERE id = ?").bind(PID).execute(&pool).await.unwrap();
     let (_, listed) = testutil::send(&app, Method::GET, "/api/print/projects", Some(&token), None).await;
     assert_eq!(listed["projects"][0]["reprints"], json!(4));
 

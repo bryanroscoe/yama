@@ -419,6 +419,8 @@ pub fn clean_doc(v: &Value) -> AppResult<(Value, i64)> {
 pub enum DfcBacks {
     Behind,
     Both,
+    /// Two two-sided cards a copy: one for the deck, one for the deck box.
+    Pair,
     Beside,
 }
 
@@ -433,6 +435,13 @@ pub struct Sheet {
     pub slots: i64,
     pub dfc_backs: DfcBacks,
     pub dfc_own_sheet: bool,
+}
+
+impl DfcBacks {
+    /// The cards printed for one copy of a double-faced card.
+    pub fn cards(self) -> i64 {
+        if self == DfcBacks::Behind { 1 } else { 2 }
+    }
 }
 
 /// The page's margin each side, in mm (layout.ts `MARGIN`).
@@ -467,10 +476,11 @@ pub fn sheet(settings: &Value) -> Sheet {
     skipped.dedup();
     // Existing saved projects/profiles that omitted `dfcBacks` or `dfcOwnSheet` keep the legacy
     // fallbacks (`Behind`, `false`) so saved layouts never shift. New projects/profiles explicitly
-    // initialize `dfcBacks: "both"` and `dfcOwnSheet: true` on creation.
+    // initialize `dfcBacks: "pair"` and `dfcOwnSheet: true` on creation.
     let dfc_backs = match s.get("dfcBacks").and_then(Value::as_str) {
         Some("beside") => DfcBacks::Beside,
         Some("both") => DfcBacks::Both,
+        Some("pair") => DfcBacks::Pair,
         _ => DfcBacks::Behind,
     };
     let dfc_own_sheet = s.get("dfcOwnSheet") == Some(&Value::Bool(true));
@@ -551,7 +561,7 @@ pub async fn list(pool: &SqlitePool, owner: &str) -> AppResult<Vec<Value>> {
                         CASE
                             WHEN json_type(c.value, '$.reprints') IS NOT 'array' THEN 0
                             WHEN json_type(c.value, '$.backName') IS NOT 'text' THEN json_array_length(c.value, '$.reprints')
-                            WHEN json_extract(p.doc, '$.settings.dfcBacks') = 'both' THEN (
+                            WHEN json_extract(p.doc, '$.settings.dfcBacks') IN ('both', 'pair') THEN (
                                 SELECT COUNT(DISTINCT CASE WHEN instr(r.value, ':') > 0 THEN substr(r.value, 1, instr(r.value, ':') - 1) ELSE r.value END)
                                 FROM json_each(c.value, '$.reprints') r
                                 WHERE instr(r.value, ':') = 0 OR r.value LIKE '%:front'

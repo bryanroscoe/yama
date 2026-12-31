@@ -124,7 +124,11 @@ export type UploadRef = Extract<ImageRef, { src: "upload" }>;
 export type YamaRef = Extract<ImageRef, { src: "yama" }>;
 export type CustomRef = Extract<ImageRef, { src: "custom" }>;
 
-/** Optional part of a double-faced card to reprint in `"both"` (Sleeve + two-sided) or `"beside"` (Split faces) mode. */
+/**
+ * Which of a double-faced card's two printed cards to reprint. `"both"`: the deck front (`front`) or
+ * the two-sided copy (`two_sided`). `"pair"`: the deck's copy (`front`) or the deck box's
+ * (`two_sided`); both are two-sided. `"beside"`: the front or the back face.
+ */
 export const REPRINT_PARTS = ["front", "back", "two_sided"] as const;
 export type ReprintPart = (typeof REPRINT_PARTS)[number];
 
@@ -312,12 +316,13 @@ export interface PrintSettings {
   cutPasses: number | null;
   /**
    * How double-faced cards print:
-   * - `"both"` (default): two cards per copy — one normal-backed front copy to keep sleeved in the
+   * - `"pair"` (default): two cards per copy, both two-sided — one for the deck, one for the deck box.
+   * - `"both"`: two cards per copy — one normal-backed front copy to keep sleeved in the
    *   deck plus one true two-sided copy (front + back face) to keep outside the deck in a clear sleeve.
    * - `"behind"`: one two-sided card (back face behind its front).
    * - `"beside"`: two separate regular-backed cards (front face and back face side by side).
    */
-  dfcBacks: "beside" | "behind" | "both";
+  dfcBacks: "beside" | "behind" | "both" | "pair";
   /**
    * Put double-faced cards on their own fresh sheet(s) at the end (default `true`; in `"both"` mode,
    * the normal-backed deck-front copies stay with the regular sheets while the true two-sided
@@ -446,7 +451,7 @@ export const DEFAULT_SETTINGS: PrintSettings = {
   cutForce: null,
   cutSpeed: null,
   cutPasses: null,
-  dfcBacks: "both",
+  dfcBacks: "pair",
   dfcOwnSheet: true,
   dpi: 1200,
   upscale: "ai",
@@ -549,8 +554,8 @@ export function cleanSettings(v: unknown): PrintSettings {
   const registration = oneOf(o.registration, ["none", "silhouette", "scm"] as const, d.registration);
   // Existing saved projects and profiles that omitted `dfcBacks` or `dfcOwnSheet` keep the
   // historical fallbacks ("behind", false) so saved layouts and reprint counts never shift on load.
-  // New projects (`newProject`) and new MCP projects/profiles explicitly write `"both"` and `true`.
-  const dfcBacks = oneOf(o.dfcBacks, ["beside", "behind", "both"] as const, "behind");
+  // New projects (`newProject`) and new MCP projects/profiles explicitly write `"pair"` and `true`.
+  const dfcBacks = oneOf(o.dfcBacks, ["beside", "behind", "both", "pair"] as const, "behind");
   const dfcOwnSheet = o.dfcOwnSheet === true;
   return {
     page,
@@ -600,7 +605,7 @@ export function cleanSettings(v: unknown): PrintSettings {
     cutForce: optNum(o.cutForce, 1, 50),
     cutSpeed: optNum(o.cutSpeed, 1, 30),
     cutPasses: optNum(o.cutPasses, 1, 10),
-    // New projects default to `"both"` + `dfcOwnSheet: true` via DEFAULT_SETTINGS; saved settings
+    // New projects default to `"pair"` + `dfcOwnSheet: true` via DEFAULT_SETTINGS; saved settings
     // that omitted either field keep the legacy `"behind"` / `false` fallback above.
     dfcBacks,
     dfcOwnSheet,

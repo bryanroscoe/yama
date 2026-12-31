@@ -87,6 +87,21 @@ describe("MakePlayingCards order", () => {
     expect(order!.backs[0]!.id).toBe(ID("delver"));
   });
 
+  it("prints each double-faced card twice, both two-sided, in pair mode", () => {
+    const cards = [
+      { card: "Delver of Secrets", back: "Insectile Aberration" },
+      { card: "Sol Ring", back: null },
+    ];
+    const { order, problem } = mpcOrder(cards, (c) => picks[c] ?? null, { ...opts, dfcMode: "pair" });
+    expect(problem).toBeNull();
+    expect(order!.quantity).toBe(3);
+    expect(order!.fronts.map((f) => [f.id, f.slots])).toEqual([
+      [ID("sol"), [0]],
+      [ID("delver"), [1, 2]],
+    ]);
+    expect(order!.backs.map((b) => [b.id, b.slots])).toEqual([[ID("insect"), [1, 2]]]);
+  });
+
   it("expands double-faced cards into front-in-deck + two-sided clear-sleeve copies in both mode", () => {
     const cards = [
       { card: "Sol Ring", back: null },

@@ -108,14 +108,15 @@ describe("the grid", () => {
     expect(grid(settings({ offsetX: 4 })).problem).toBeNull();
     expect(grid(settings({ backOffsetY: -10 })).problem).toBeNull();
     expect(grid(settings({ backOffsetY: -10 })).backProblem).toMatch(/backs run off/);
-    // Brand-new projects default to Front in deck + two-sided ("both") on their own sheets;
+    // Brand-new projects default to two two-sided cards ("pair") on their own sheets;
     // legacy saved settings omitting dfcBacks or dfcOwnSheet keep the historical ("behind", false) fallback.
-    expect(newProject("Fresh").settings).toMatchObject({ dfcBacks: "both", dfcOwnSheet: true });
+    expect(newProject("Fresh").settings).toMatchObject({ dfcBacks: "pair", dfcOwnSheet: true });
     expect(cleanProject({ settings: { page: "a4" } }).settings).toMatchObject({ dfcBacks: "behind", dfcOwnSheet: false });
     expect(cleanProject({}).settings).toMatchObject({ dfcBacks: "behind", dfcOwnSheet: false });
     expect(cleanProject({ settings: { dfcBacks: "beside" } }).settings).toMatchObject({ dfcBacks: "beside", dfcOwnSheet: false });
     expect(cleanProject({ settings: { dfcBacks: "behind" } }).settings).toMatchObject({ dfcBacks: "behind", dfcOwnSheet: false });
     expect(cleanProject({ settings: { dfcBacks: "both" } }).settings).toMatchObject({ dfcBacks: "both", dfcOwnSheet: false });
+    expect(cleanProject({ settings: { dfcBacks: "pair" } }).settings).toMatchObject({ dfcBacks: "pair", dfcOwnSheet: false });
     expect(cleanProject({ settings: { dfcBacks: "both", dfcOwnSheet: true } }).settings).toMatchObject({ dfcBacks: "both", dfcOwnSheet: true });
     // A profile's id (32 letters and digits) survives, so the print log names the profile used.
     expect(cleanProject({ settings: { profileId: "0123456789abcdef0123456789abcdef" } }).settings.profileId).toBe("0123456789abcdef0123456789abcdef");
@@ -152,6 +153,7 @@ describe("sheet slots", () => {
     expect(slots({ page: "letter", landscape: true, bleed: 0, dfcBacks: "beside" })).toEqual([4, 2, 8, "beside", false]);
     expect(slots({ page: "letter", landscape: true, bleed: 0, dfcBacks: "both" })).toEqual([4, 2, 8, "both", false]);
     expect(slots({ page: "letter", landscape: true, bleed: 0, dfcBacks: "both", dfcOwnSheet: true })).toEqual([4, 2, 8, "both", true]);
+    expect(slots({ page: "letter", landscape: true, bleed: 0, dfcBacks: "pair", dfcOwnSheet: true })).toEqual([4, 2, 8, "pair", true]);
     expect(slots({ columns: 2, rows: 5, dfcBacks: "behind", dfcOwnSheet: true })).toEqual([2, 5, 10, "behind", true]);
     expect(slots({ page: "custom", pageW: 100, pageH: 100, dfcBacks: "nonsense" })).toEqual([1, 1, 1, "behind", false]);
   });
@@ -357,6 +359,17 @@ describe("the PDF", () => {
     const sheet2BackLabel = renderedOwn[3]!.ops.find((o) => o.op === "text" && o.text.includes("sheet 2 of 2"));
     expect(sheet2FrontLabel && sheet2FrontLabel.op === "text" && sheet2FrontLabel.text).toContain("fronts (two-sided)");
     expect(sheet2BackLabel && sheet2BackLabel.op === "text" && sheet2BackLabel.text).toContain("backs (two-sided)");
+
+    // `pair`: each copy is two of the same two-sided card, side by side, each with its own key.
+    const pairInline: PrintProject = { ...bothInline, settings: { ...bothInline.settings, dfcBacks: "pair" } };
+    const pairPlaced = paginate(pairInline.cards, pairInline.settings)[0]!;
+    expect(pairPlaced.map((pl) => (pictureAt(pairInline, pl, "back") as { id: string }).id[0])).toEqual(["c", "c", "m", "m"]);
+    expect(pairPlaced.map((pl) => isTwoSidedDfc(pl, pairInline.settings))).toEqual([false, false, true, true]);
+    expect(new Set(pairPlaced.map(placedKey)).size).toBe(4);
+    // On their own sheet, the regular sheet has none of them.
+    const pairOwn: PrintProject = { ...pairInline, settings: { ...pairInline.settings, dfcOwnSheet: true } };
+    expect(paginate(pairOwn.cards, pairOwn.settings).map((pg) => pg.map((pl) => pl.card.id))).toEqual([[ring.id, ring.id], ["pw1", "pw1"]]);
+    expect(missingFaces({ ...pairOwn, cards: [ring, { ...pathway, back: null }] }, "backs")).toEqual(["Murkwater Pathway"]);
 
     // `behind` WITH dfcOwnSheet: single-faced on Sheet 1, two-sided DFCs on Sheet 2.
     const behindOwnPages = paginate([ring, pathway], { ...p.settings, dfcBacks: "behind", dfcOwnSheet: true });

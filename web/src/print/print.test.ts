@@ -210,7 +210,7 @@ describe("a MakePlayingCards order from a project", () => {
     return p;
   };
 
-  it("is the cards in print order, each picture once (defaulting DFCs to deck front + two-sided)", () => {
+  it("is the cards in print order, each picture once (defaulting DFCs to two two-sided cards)", () => {
     const { order, problem } = mpcOrderOf(base(), "(S30) Standard Smooth", false);
     expect(problem).toBeNull();
     expect(order!.quantity).toBe(4);
@@ -218,7 +218,7 @@ describe("a MakePlayingCards order from a project", () => {
       ["s".repeat(25), [0, 1]],
       ["d".repeat(25), [2, 3]],
     ]);
-    expect(order!.backs).toEqual([expect.objectContaining({ id: "i".repeat(25), slots: [3] })]);
+    expect(order!.backs).toEqual([expect.objectContaining({ id: "i".repeat(25), slots: [2, 3] })]);
     expect(order!.cardback).toBe("b".repeat(25));
 
     const behind = { ...base(), settings: { ...base().settings, dfcBacks: "behind" as const, dfcOwnSheet: false } };
