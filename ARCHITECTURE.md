@@ -5483,6 +5483,9 @@ box there's no reason for one to be single-sided."
   `save_print_profile` takes `double_faced` to change a saved profile. The MakePlayingCards choice is
   kept in the browser as `dfcMode` now: the older `dfc` was written along with any other choice, so its
   `"both"` says nothing about what someone picked.
+- **Importing an `order.xml`** into a project that prints pairs reads two of the order's cards as one
+  copy. A project has no way to hold half a pair, so an odd card gets its pair, and the import says how
+  many more print than the order had.
 
 ### Suggestions read what a deck is about (31 December 2026)
 

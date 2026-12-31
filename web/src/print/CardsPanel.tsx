@@ -193,6 +193,7 @@ function AddCards({ project, change }: { project: PrintProject; change: Change }
               // double-faced card's back face when the card has one), and the order's card back
               // on every other card even when this project's card back is another.
               const ownBack = !!order.cardback && !!project.back && !(project.back.src === "mpc" && project.back.id === order.cardback);
+              let odd = 0;
               const merged = lines.map((l, i) => {
                 const r = found[i];
                 const base: PrintCard = r && r.oracleId ? { ...r, id: l.id, count: l.count, front: l.front } : { ...l };
@@ -204,7 +205,11 @@ function AddCards({ project, change }: { project: PrintProject; change: Change }
                     base.backName = r.backName;
                     // An order lists every card printed. When this project prints two of each
                     // double-faced copy, two of the order's cards are one copy here.
-                    if (project.settings.dfcBacks === "pair") base.count = Math.ceil(l.count / 2);
+                    // An odd one gets its pair rather than being left out, and the note says so.
+                    if (project.settings.dfcBacks === "pair") {
+                      base.count = Math.ceil(l.count / 2);
+                      odd += l.count % 2;
+                    }
                   }
                 } else if (ownBack) {
                   base.back = { src: "mpc", id: order.cardback! };
@@ -217,7 +222,8 @@ function AddCards({ project, change }: { project: PrintProject; change: Change }
                 const { added: _, ...next } = addLines(p, merged);
                 return !next.back && order.cardback ? { ...next, back: { src: "mpc", id: order.cardback } } : next;
               });
-              return addedWords(copiesOf(merged), added);
+              const said = addedWords(copiesOf(merged), added);
+              return odd ? `${said} This project prints double-faced cards in pairs, so ${odd} more ${odd === 1 ? "prints" : "print"} than the order had.` : said;
             });
           }}
         />

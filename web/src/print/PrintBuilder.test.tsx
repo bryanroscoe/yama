@@ -600,11 +600,14 @@ describe("the print builder", () => {
     expect(host.textContent).toContain("All 2 cards print their back faces on the back");
   });
 
-  it("imports an order of paired double-faced cards as the same number of cards", async () => {
-    const delver = { id: "d", name: "Delver of Secrets // Insectile Aberration", count: 2, backName: "Insectile Aberration", front: { src: "mpc" as const, id: SOL }, back: { src: "mpc" as const, id: "9".repeat(33) } };
-    const paired = { v: 1 as const, name: "Order", cards: [delver], back: { src: "mpc" as const, id: BACK }, settings: { ...DEFAULT_SETTINGS } };
+  it.each([
+    ["paired", "pair" as const, 2, 4, 4],
+    ["an odd number of", "behind" as const, 3, 3, 4],
+  ])("imports an order of %s double-faced cards in pairs", async (_, dfcBacks, count, ordered, printed) => {
+    const delver = { id: "d", name: "Delver of Secrets // Insectile Aberration", count, backName: "Insectile Aberration", front: { src: "mpc" as const, id: SOL }, back: { src: "mpc" as const, id: "9".repeat(33) } };
+    const paired = { v: 1 as const, name: "Order", cards: [delver], back: { src: "mpc" as const, id: BACK }, settings: { ...DEFAULT_SETTINGS, dfcBacks } };
     const { order } = mpcOrderOf(paired, "(S30) Standard Smooth", false);
-    expect(order!.quantity).toBe(4);
+    expect(order!.quantity).toBe(ordered);
     const base = mock.api.getMockImplementation()!;
     mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { version?: number } }) => {
       if (path === "/api/print/projects/p1" && !init?.method) return { ...project, doc: { ...doc, cards: [], settings: { page: "letter", dfcBacks: "pair" } } };
@@ -616,8 +619,10 @@ describe("the print builder", () => {
     const input = host.querySelector<HTMLInputElement>('input[aria-label="MPC Autofill order.xml"]')!;
     Object.defineProperty(input, "files", { value: [new File([mpcXml(order!)], "order.xml", { type: "text/xml" })] });
     await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
-    await settled(() => expect(host.textContent).toContain("2 two-sided: deck + deck box"));
-    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(4);
+    await settled(() => expect(host.textContent).toContain("two-sided: deck + deck box"));
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(printed);
+    // A card beyond the order's own is said, never added in silence.
+    expect(host.textContent!.includes("so 1 more prints than the order had")).toBe(printed > ordered);
   });
 
   it("checks cards to reprint in the list and on the sheet, previews repacked reprint sheets, saves, and clears", async () => {
