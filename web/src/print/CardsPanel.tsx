@@ -12,12 +12,14 @@ import {
   paginate,
   parseMpcXml,
   reprintCounts,
+  reprintPartWords,
   reprintProject,
   setCardCount,
   setCardReprintPart,
   setCardReprints,
   stepCardReprint,
   toggleCardReprint,
+  twoCardsPerDfc,
   type ImageRef,
   type PrintCard,
   type PrintProject,
@@ -33,6 +35,7 @@ import { addLines, fillPictures, linesFor, linesFromText, newLineId } from "./fi
 import { putUpload, sourceLine, uploadDpi } from "./images";
 import { PrintImage } from "./PrintImage";
 import { QualityLine, QualityPill, StampPill } from "./Quality";
+import { reprintPartOptions } from "./reprintParts";
 import { ZoomButton, ZoomDialog } from "./Zoom";
 
 type Change = (f: (p: PrintProject) => PrintProject, group?: string | null) => void;
@@ -190,6 +193,7 @@ function AddCards({ project, change }: { project: PrintProject; change: Change }
               // double-faced card's back face when the card has one), and the order's card back
               // on every other card even when this project's card back is another.
               const ownBack = !!order.cardback && !!project.back && !(project.back.src === "mpc" && project.back.id === order.cardback);
+              let odd = 0;
               const merged = lines.map((l, i) => {
                 const r = found[i];
                 const base: PrintCard = r && r.oracleId ? { ...r, id: l.id, count: l.count, front: l.front } : { ...l };
@@ -197,7 +201,16 @@ function AddCards({ project, change }: { project: PrintProject; change: Change }
                 delete base.back;
                 if (l.back) {
                   base.back = l.back;
-                  if (r?.backName) base.backName = r.backName;
+                  if (r?.backName) {
+                    base.backName = r.backName;
+                    // An order lists every card printed. When this project prints two of each
+                    // double-faced copy, two of the order's cards are one copy here.
+                    // An odd one gets its pair rather than being left out, and the note says so.
+                    if (project.settings.dfcBacks === "pair") {
+                      base.count = Math.ceil(l.count / 2);
+                      odd += l.count % 2;
+                    }
+                  }
                 } else if (ownBack) {
                   base.back = { src: "mpc", id: order.cardback! };
                 }
@@ -209,7 +222,8 @@ function AddCards({ project, change }: { project: PrintProject; change: Change }
                 const { added: _, ...next } = addLines(p, merged);
                 return !next.back && order.cardback ? { ...next, back: { src: "mpc", id: order.cardback } } : next;
               });
-              return addedWords(copiesOf(merged), added);
+              const said = addedWords(copiesOf(merged), added);
+              return odd ? `${said} This project prints double-faced cards in pairs, so ${odd} more ${odd === 1 ? "prints" : "print"} than the order had.` : said;
             });
           }}
         />
@@ -312,7 +326,8 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
   const back: ImageRef | null = card.back ?? null;
   const dfcBacks = project.settings.dfcBacks;
   const rs = cardReprintState(card, dfcBacks);
-  const showPartChoice = rs.checked && !!card.backName && (dfcBacks === "both" || dfcBacks === "beside");
+  const showPartChoice = rs.checked && !!card.backName && twoCardsPerDfc(dfcBacks);
+  const partWords = reprintPartWords(dfcBacks);
   const showReprintCount = rs.checked && rs.part !== "mixed" && (card.count > 1 || rs.copies > 1);
   const showMixedSummary = rs.checked && rs.part === "mixed";
   const [look, setLook] = useState<"front" | "back" | null>(null);
@@ -360,7 +375,9 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
               ? "prints as 2nd card"
               : project.settings.dfcBacks === "both"
                 ? "1 deck front + 1 two-sided"
-                : "prints on back"}
+                : project.settings.dfcBacks === "pair"
+                  ? "2 two-sided: deck + deck box"
+                  : "prints on back"}
             )
           </span>
         )}
@@ -421,31 +438,14 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
           )}
           {showMixedSummary && (
             <span className="dim">
-              Reprint: {rs.firstCount} {dfcBacks === "both" ? "deck front" : "front"}, {rs.secondCount} {dfcBacks === "both" ? "two-sided" : "back"}
+              Reprint: {rs.firstCount} {partWords.first}, {rs.secondCount} {partWords.second}
             </span>
           )}
-          {showPartChoice && dfcBacks === "both" && (
+          {showPartChoice && (
             <Segmented<ReprintPart | "both">
-              label={`Which copy of ${card.name} to reprint`}
+              label={`Which ${dfcBacks === "beside" ? "face" : "copy"} of ${card.name} to reprint`}
               value={rs.part && rs.part !== "mixed" ? rs.part : undefined}
-              options={[
-                { value: "both", label: "Both", title: "Reprint both the deck-front copy and the two-sided clear-sleeve copy" },
-                { value: "front", label: "Deck front", title: "Reprint only the regular-backed front copy for the sleeved deck" },
-                { value: "two_sided", label: "Two-sided", title: "Reprint only the two-sided copy for a clear sleeve" },
-              ]}
-              onChange={(v) => edit((c) => setCardReprintPart(c, v, dfcBacks), `reprint-part-${card.id}`)}
-              compact
-            />
-          )}
-          {showPartChoice && dfcBacks === "beside" && (
-            <Segmented<ReprintPart | "both">
-              label={`Which face of ${card.name} to reprint`}
-              value={rs.part && rs.part !== "mixed" ? rs.part : undefined}
-              options={[
-                { value: "both", label: "Both", title: "Reprint both the front and back face cards" },
-                { value: "front", label: "Front", title: "Reprint only the front face card" },
-                { value: "back", label: "Back", title: "Reprint only the back face card" },
-              ]}
+              options={reprintPartOptions(dfcBacks)}
               onChange={(v) => edit((c) => setCardReprintPart(c, v, dfcBacks), `reprint-part-${card.id}`)}
               compact
             />

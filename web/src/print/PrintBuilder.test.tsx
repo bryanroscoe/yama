@@ -10,6 +10,8 @@ vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()),
 // Holo stamps are looked at on MPC Autofill's image service: here every picture has none.
 vi.mock("./stamps", () => ({ checkStamp: vi.fn(async () => false), knownStamp: () => undefined, useStamp: () => undefined }));
 import { cleanSettings, DEFAULT_SETTINGS } from "@yama/core/print";
+import { mpcXml } from "@yama/core/plan";
+import { mpcOrderOf } from "./ExportDialog";
 import { PrintBuilder } from "./PrintBuilder";
 import { PrintProjects } from "./PrintProjects";
 import { SharedPrint } from "./SharedPrint";
@@ -316,7 +318,7 @@ describe("the print builder", () => {
       const put = mock.api.mock.calls.find(([p, i]) => p === "/api/print/defaults" && i?.method === "PUT")!;
       expect(put[1].json.settings.cardBack).toBe("magic");
       // The profile this makes keeps double-faced cards as new projects have them.
-      expect(cleanSettings(put[1].json.settings)).toMatchObject({ dfcBacks: "both", dfcOwnSheet: true });
+      expect(cleanSettings(put[1].json.settings)).toMatchObject({ dfcBacks: "pair", dfcOwnSheet: true });
       await act(async () => vi.advanceTimersByTimeAsync(1500));
       await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")).toBe(true));
       const saved = mock.api.mock.calls.find(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")!;
@@ -580,13 +582,47 @@ describe("the print builder", () => {
     // Switch Layout → Backs to Front in deck + two-sided (2 cards): CardsPanel updates and Sheet 1 gets the deck-front copy too.
     const layoutBacks = [...host.querySelectorAll<HTMLButtonElement>(".pp-layout-tabs button")].find((b) => b.textContent === "Backs")!;
     await act(async () => layoutBacks.click());
-    await act(async () => button("Front in deck + two-sided (2 cards) Recommended").click());
+    await act(async () => button("Front in deck + two-sided (2 cards)").click());
     expect(host.textContent).toContain("Back face: Murkwater Pathway (1 deck front + 1 two-sided)");
     // Sheet 2 still has the 1 true two-sided copy; Sheet 1 now has 3 slots (2 Sol Ring + 1 deck-front copy).
     expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(1);
     await act(async () => button("Previous").click());
     expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(3);
     expect(host.textContent).toContain("includes 1 deck-front copy");
+
+    // The usual way: both cards two-sided, so both are on the double-faced sheet and Sheet 1 has none.
+    await act(async () => button("Two-sided for deck and deck box (2 cards) Recommended").click());
+    expect(host.textContent).toContain("Back face: Murkwater Pathway (2 two-sided: deck + deck box)");
+    expect(host.textContent).toContain("1 goes in the deck, 1 stays in the deck box");
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(2);
+    await act(async () => button("Two-sided sheet (2)").click());
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(2);
+    expect(host.textContent).toContain("All 2 cards print their back faces on the back");
+  });
+
+  it.each([
+    ["paired", "pair" as const, 2, 4, 4],
+    ["an odd number of", "behind" as const, 3, 3, 4],
+  ])("imports an order of %s double-faced cards in pairs", async (_, dfcBacks, count, ordered, printed) => {
+    const delver = { id: "d", name: "Delver of Secrets // Insectile Aberration", count, backName: "Insectile Aberration", front: { src: "mpc" as const, id: SOL }, back: { src: "mpc" as const, id: "9".repeat(33) } };
+    const paired = { v: 1 as const, name: "Order", cards: [delver], back: { src: "mpc" as const, id: BACK }, settings: { ...DEFAULT_SETTINGS, dfcBacks } };
+    const { order } = mpcOrderOf(paired, "(S30) Standard Smooth", false);
+    expect(order!.quantity).toBe(ordered);
+    const base = mock.api.getMockImplementation()!;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { version?: number } }) => {
+      if (path === "/api/print/projects/p1" && !init?.method) return { ...project, doc: { ...doc, cards: [], settings: { page: "letter", dfcBacks: "pair" } } };
+      if (path === "/api/print/resolve") return { cards: [{ name: "Delver of Secrets", found: true, card: delver.name, oracle_id: "o1", back_name: delver.backName }] };
+      return base(path, init);
+    });
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="MPC Autofill order.xml"]')!;
+    Object.defineProperty(input, "files", { value: [new File([mpcXml(order!)], "order.xml", { type: "text/xml" })] });
+    await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+    await settled(() => expect(host.textContent).toContain("two-sided: deck + deck box"));
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(printed);
+    // A card beyond the order's own is said, never added in silence.
+    expect(host.textContent!.includes("so 1 more prints than the order had")).toBe(printed > ordered);
   });
 
   it("checks cards to reprint in the list and on the sheet, previews repacked reprint sheets, saves, and clears", async () => {

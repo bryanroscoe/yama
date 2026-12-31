@@ -239,6 +239,8 @@ export interface Placed {
   face: "front" | "back";
   /** True for the normal-backed sleeve copy emitted alongside the two-sided copy when `dfcBacks === "both"`. */
   sleeveCopy?: boolean;
+  /** True for the deck box's copy, printed after the deck's identical one when `dfcBacks === "pair"`. */
+  boxCopy?: boolean;
 }
 
 /** Whether a card's back face prints beside its front, in a slot of its own. */
@@ -271,28 +273,29 @@ export function paginate(cards: PrintCard[], s: PrintSettings, g: Grid = grid(s)
   if (!slots.length) return [];
   const pages: Placed[][] = [];
   let at = 0;
-  const place = (card: PrintCard, copy: number, face: Placed["face"], sleeveCopy?: boolean) => {
+  const place = (card: PrintCard, copy: number, face: Placed["face"], which?: "sleeveCopy" | "boxCopy") => {
     if (at % slots.length === 0) pages.push([]);
-    const entry: Placed = sleeveCopy
-      ? { card, copy, slot: slots[at % slots.length]!, face, sleeveCopy: true }
-      : { card, copy, slot: slots[at % slots.length]!, face };
+    const entry: Placed = { card, copy, slot: slots[at % slots.length]!, face };
+    if (which) entry[which] = true;
     pages[pages.length - 1]!.push(entry);
     at++;
   };
   const startNewSheet = () => {
     if (at % slots.length !== 0) at += slots.length - (at % slots.length);
   };
+  /** A copy with its own back behind it, twice for "pair", or its two faces side by side for "beside". */
+  const placeFaces = (card: PrintCard, copy: number) => {
+    const beside = backFaceBeside(card, s);
+    if (!beside || card.besideFace !== "back") place(card, copy, "front");
+    if (beside && card.besideFace !== "front") place(card, copy, "back");
+    if (card.backName && s.dfcBacks === "pair") place(card, copy, "front", "boxCopy");
+  };
   const ordered = sorted(cards, s.sort);
   if (!s.dfcOwnSheet) {
     for (const card of ordered) {
       for (let copy = 0; copy < card.count; copy++) {
-        if (card.backName && s.dfcBacks === "both") {
-          place(card, copy, "front", true);
-          place(card, copy, "front");
-        } else {
-          if (!card.besideFace || card.besideFace === "front" || !backFaceBeside(card, s)) place(card, copy, "front");
-          if (backFaceBeside(card, s) && (!card.besideFace || card.besideFace === "back")) place(card, copy, "back");
-        }
+        if (card.backName && s.dfcBacks === "both") place(card, copy, "front", "sleeveCopy");
+        placeFaces(card, copy);
       }
     }
     return pages;
@@ -305,16 +308,13 @@ export function paginate(cards: PrintCard[], s: PrintSettings, g: Grid = grid(s)
   for (const card of ordered) {
     if (card.backName && s.dfcBacks !== "both") continue;
     for (let copy = 0; copy < card.count; copy++) {
-      place(card, copy, "front", !!card.backName);
+      place(card, copy, "front", card.backName ? "sleeveCopy" : undefined);
     }
   }
   if (dfcCards.length) {
     if (at > 0) startNewSheet();
     for (const card of dfcCards) {
-      for (let copy = 0; copy < card.count; copy++) {
-        if (!card.besideFace || card.besideFace === "front" || !backFaceBeside(card, s)) place(card, copy, "front");
-        if (backFaceBeside(card, s) && (!card.besideFace || card.besideFace === "back")) place(card, copy, "back");
-      }
+      for (let copy = 0; copy < card.count; copy++) placeFaces(card, copy);
     }
   }
   return pages;

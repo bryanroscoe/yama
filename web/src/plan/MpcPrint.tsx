@@ -4,6 +4,7 @@ import {
   MPC_DEFAULT_STOCK,
   MPC_DFC_MODES,
   MPC_STOCKS,
+  mpcCardsPerDfc,
   mpcOrder,
   mpcQuery,
   mpcXml,
@@ -39,27 +40,29 @@ interface Saved {
   cardback: string | null;
   stock: MpcStock;
   foil: boolean;
-  dfc: MpcDfcMode;
+  dfcMode: MpcDfcMode;
 }
 function loadSaved(): Saved {
-  const none: Saved = { picks: {}, cardback: null, stock: MPC_DEFAULT_STOCK, foil: false, dfc: MPC_DEFAULT_DFC_MODE };
+  const none: Saved = { picks: {}, cardback: null, stock: MPC_DEFAULT_STOCK, foil: false, dfcMode: MPC_DEFAULT_DFC_MODE };
   try {
-    const v = JSON.parse(localStorage.getItem(STORE) ?? "null") as Partial<Saved> | null;
+    const v = JSON.parse(localStorage.getItem(STORE) ?? "null") as (Partial<Saved> & { dfc?: unknown }) | null;
     if (!v || typeof v !== "object") return none;
     return {
       picks: v.picks && typeof v.picks === "object" ? v.picks : {},
       cardback: typeof v.cardback === "string" ? v.cardback : null,
       stock: MPC_STOCKS.includes(v.stock as MpcStock) ? (v.stock as MpcStock) : MPC_DEFAULT_STOCK,
       foil: v.foil === true,
-      dfc: MPC_DFC_MODES.includes(v.dfc as MpcDfcMode) ? (v.dfc as MpcDfcMode) : MPC_DEFAULT_DFC_MODE,
+      // `dfc` is what this was saved as until 31 Dec 2026, written with any other choice: its "both"
+      // was the default then, so only "behind" was chosen.
+      dfcMode: MPC_DFC_MODES.includes(v.dfcMode as MpcDfcMode) ? (v.dfcMode as MpcDfcMode) : v.dfc === "behind" ? "behind" : MPC_DEFAULT_DFC_MODE,
     };
   } catch {
     return none;
   }
 }
-/** The saved MakePlayingCards double-faced card mode (defaults to deck front + clear-sleeve two-sided). */
+/** The saved MakePlayingCards double-faced card mode (defaults to two two-sided cards, for the deck and the deck box). */
 export function loadMpcDfcMode(): MpcDfcMode {
-  return loadSaved().dfc;
+  return loadSaved().dfcMode;
 }
 
 function save(s: Saved) {
@@ -159,8 +162,9 @@ export function MpcPrint() {
   const backs = images.data?.cardbacks ?? [];
   const cardback = backs.find((b) => b.id === saved.cardback) ?? backs[0] ?? null;
   const dfcCount = useMemo(() => cards.filter((c) => !!c.back).length, [cards]);
-  const printedCount = saved.dfc === "both" ? cards.length + dfcCount : cards.length;
-  const build = mpcOrder(cards, pick, { stock: saved.stock, foil: saved.foil, cardback, name: `Yama prints ${view.today}`, dfcMode: saved.dfc });
+  const perDfc = mpcCardsPerDfc(saved.dfcMode);
+  const printedCount = cards.length + dfcCount * (perDfc - 1);
+  const build = mpcOrder(cards, pick, { stock: saved.stock, foil: saved.foil, cardback, name: `Yama prints ${view.today}`, dfcMode: saved.dfcMode });
   const helper = useHelper();
   const choose = (card: string, face: "front" | "back", id: string) => update({ picks: { ...saved.picks, [pickKey(card, face)]: id } });
 
@@ -185,18 +189,21 @@ export function MpcPrint() {
               </select>
             </Field>
             <Field label="Double-faced cards">
-              <select value={saved.dfc} onChange={(e) => update({ dfc: e.target.value as MpcDfcMode })}>
-                <option value="both">Front in deck + two-sided in clear sleeve (2 cards)</option>
+              <select value={saved.dfcMode} onChange={(e) => update({ dfcMode: e.target.value as MpcDfcMode })}>
+                <option value="pair">Two-sided for deck and deck box (2 cards)</option>
                 <option value="behind">Two-sided only (1 card)</option>
+                <option value="both">Front in deck + two-sided in clear sleeve (2 cards)</option>
               </select>
             </Field>
             <CheckRow className="plan-check" checked={saved.foil} onChange={(e) => update({ foil: e.target.checked })}>Holographic foil</CheckRow>
             <span className="small dim">
               {cards.length} {cards.length === 1 ? "card" : "cards"}
               {dfcCount > 0
-                ? saved.dfc === "both"
-                  ? ` (${printedCount} printed — ${dfcCount} double-faced as front in deck + two-sided in clear sleeve)`
-                  : ` (${dfcCount} two-sided)`
+                ? saved.dfcMode === "pair"
+                  ? ` (${printedCount} printed — ${dfcCount} double-faced twice, for the deck and the deck box)`
+                  : saved.dfcMode === "both"
+                    ? ` (${printedCount} printed — ${dfcCount} double-faced as front in deck + two-sided in clear sleeve)`
+                    : ` (${dfcCount} two-sided)`
                 : ""}
               {build.order ? ` in a ${build.order.bracket}-card project` : ""}.
             </span>
@@ -260,11 +267,12 @@ export function MpcPrint() {
                     .filter(({ c, i }) => cards.findIndex((d) => d.card === c.card && d.back === c.back) === i)
                     .map(({ c }) => {
                       const copies = cards.filter((d) => d.card === c.card && d.back === c.back).length;
-                      const frontCopies = c.back && saved.dfc === "both" ? copies * 2 : copies;
+                      const frontCopies = c.back ? copies * perDfc : copies;
+                      const backCopies = saved.dfcMode === "pair" ? frontCopies : copies;
                       return (
                         <div key={`${c.card}|${c.back ?? ""}`} className="mpc-card">
                           <Choice
-                            label={frontCopies > 1 ? `Front, ${frontCopies} copies${c.back && saved.dfc === "both" ? ` (${copies} deck + ${copies} two-sided)` : ""}` : "Front"}
+                            label={frontCopies > 1 ? `Front, ${frontCopies} copies${c.back && saved.dfcMode === "both" ? ` (${copies} deck + ${copies} two-sided)` : ""}` : "Front"}
                             card={c.card}
                             images={optionsFor(c.card)}
                             chosen={pick(c.card, "front")}
@@ -272,7 +280,7 @@ export function MpcPrint() {
                           />
                           {c.back && (
                             <Choice
-                              label={copies > 1 ? `Back face, ${copies} copies` : "Back face"}
+                              label={backCopies > 1 ? `Back face, ${backCopies} copies` : "Back face"}
                               card={c.back}
                               images={optionsFor(c.back)}
                               chosen={pick(c.back, "back")}

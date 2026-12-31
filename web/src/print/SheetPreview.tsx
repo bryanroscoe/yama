@@ -277,7 +277,7 @@ export function SheetPreview({
               </span>
             ) : null;
             if (onToggleReprint) {
-              const partNote = pl.sleeveCopy ? " (deck front)" : isTwoSidedDfc(pl, s) ? " (two-sided)" : "";
+              const partNote = pl.sleeveCopy ? " (deck front)" : !isTwoSidedDfc(pl, s) ? "" : s.dfcBacks !== "pair" ? " (two-sided)" : pl.boxCopy ? " (two-sided, deck box)" : " (two-sided, deck)";
               const toggleLabel = `${marked ? "Unmark" : "Mark"} ${name}${partNote} for reprint`;
               return (
                 <Button key={key} className={slotClass} style={style} aria-pressed={marked} onClick={() => onToggleReprint(pl)} title={toggleLabel} aria-label={toggleLabel}>

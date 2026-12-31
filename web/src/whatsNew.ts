@@ -15,6 +15,17 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-31-two-sided-pairs",
+    date: "2026-12-31",
+    title: "Double-faced proxies print twice, both two-sided",
+    items: [
+      "A new print project makes two of each double-faced card, each with its real back face: one for the deck and one for the deck box.",
+      "Projects and print profiles you already have stay as they are, and a new project still starts from your default profile. To change one, open Layout, Backs and pick Two-sided for deck and deck box, then Update profile if new projects should do the same.",
+      "Print with MakePlayingCards does the same. The other ways to print them are still there.",
+    ],
+    link: { to: "/print", label: "Print proxies" },
+  },
+  {
     id: "2026-12-31-pick-decks",
     date: "2026-12-31",
     title: "Let Yama pick the decks",

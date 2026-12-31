@@ -25,7 +25,7 @@ files:
   - web/src/plan/source-pricing.ts
   - web/src/plan/live-stock.ts
   - web/src/plan/useLiveStock.ts
-looked: 2026-12-27 d9f60992cf25 laptop and phone, first screens, production
+looked: 2026-12-31 c7f6f1c78e01 laptop and phone, this branch on production data, read only: the MakePlayingCards page and Get the cards' Print section; that order has no double-faced cards; the other addresses not looked at
 worked: never
 ---
 

@@ -1351,7 +1351,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Create a new print profile (optionally cloning settings and printer from copy_from) or update an existing one's name, printer, paper, notes, default flag, back alignment, cutter mat/offset, flip, orientation or colour, or delete one. Can also leave a sheet out of its logs' averages. Saves directly.",
+      "description": "Create a new print profile (optionally cloning settings and printer from copy_from) or update an existing one's name, printer, paper, notes, default flag, back alignment, cutter mat/offset, flip, orientation, double-faced cards or colour, or delete one. Can also leave a sheet out of its logs' averages. Saves directly.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1450,6 +1450,16 @@
           "delete": {
             "description": "true, with profile (its id) alone: delete it, only when they ask. What is saved for its printer, paper and cutter stays.",
             "type": "boolean"
+          },
+          "double_faced": {
+            "description": "What a double-faced card prints as: two two-sided cards, for the deck and the deck box (pair, the usual), one two-sided card (behind), a front with the regular back plus a two-sided one (both), or each face on its own card (beside).",
+            "enum": [
+              "pair",
+              "behind",
+              "both",
+              "beside"
+            ],
+            "type": "string"
           },
           "flip": {
             "description": "How backs turn over; by hand, the other or same end first.",

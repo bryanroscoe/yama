@@ -740,8 +740,8 @@ function Builder({ id }: { id: string }) {
               side). Already printed fronts? Print their backs under Print → Backs only first, then switch.
             </span>
             <ActionBar>
-              <Button size="small" variant="primary" onClick={() => set((x) => ({ ...x, dfcBacks: "both", dfcOwnSheet: true }), "dfcBacks")}>
-                Front in deck + two-sided (own sheet)
+              <Button size="small" variant="primary" onClick={() => set((x) => ({ ...x, dfcBacks: "pair", dfcOwnSheet: true }), "dfcBacks")}>
+                Two-sided for deck and deck box (2 cards)
               </Button>
               <Button size="small" variant="quiet" onClick={() => set((x) => ({ ...x, dfcBacks: "behind" }), "dfcBacks")}>
                 Two-sided only (1 card)

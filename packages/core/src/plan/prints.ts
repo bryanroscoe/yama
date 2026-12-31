@@ -3,7 +3,7 @@
 // in: the plan's cut, or the stand-in that holds the slot until then. Proxy cost comes from the
 // owner's settings and is kept apart from market prices.
 
-import type { MpcDfcMode } from "./mpc";
+import { mpcCardsPerDfc, type MpcDfcMode } from "./mpc";
 import { rulesAt, type RuleSet } from "./rules";
 import type { Order, PlanBundle, PlanCard, PlanDeck, Review, Store, Swap } from "./types";
 
@@ -52,7 +52,7 @@ export interface NextOrder {
   count: number;
   /** Double-faced lines in `lines`. */
   dfcCount: number;
-  /** Physical cards to print (`count + dfcCount` when `dfcMode === "both"`, else `count`). */
+  /** Physical cards to print (`count + dfcCount` when a double-faced card prints as two, else `count`). */
   printedCount: number;
   tier: Tier;
   /** Per card, from your settings ("at least $0.30"); null when not set. */
@@ -106,7 +106,7 @@ export interface PrintPlanOptions {
   answers: Map<string, Review>;
   /** YYYY-MM-DD, for the proxy cost rule in force. */
   today: string;
-  /** How MakePlayingCards prints double-faced cards ("both" counts 2 physical cards per DFC). */
+  /** How MakePlayingCards prints double-faced cards ("pair" and "both" count 2 physical cards per DFC). */
   dfcMode?: MpcDfcMode;
 }
 
@@ -175,7 +175,7 @@ export function printPlan(b: PrintData, opts: PrintPlanOptions): PrintPlan {
   next.sort(byCard);
   const each = rules.proxy_cost_usd ?? null;
   const dfcCount = next.filter((l) => !!l.back).length;
-  const printedCount = opts.dfcMode === "both" ? next.length + dfcCount : next.length;
+  const printedCount = next.length + dfcCount * (mpcCardsPerDfc(opts.dfcMode ?? "behind") - 1);
   const all = [...ordered.flatMap((o) => o.lines), ...next];
   return {
     printer,

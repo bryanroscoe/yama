@@ -29,6 +29,7 @@ import {
   printListText,
   printProblem,
   reprintCounts,
+  reprintPartWords,
   reprintProject,
   SCM_DISCORD,
   SCM_SITE,
@@ -45,6 +46,7 @@ import {
   studio3Problem,
   studio3Untried,
   toggleCardReprint,
+  twoCardsPerDfc,
   alphaBandWords,
   backsTurned,
   upscaleFor,
@@ -72,6 +74,7 @@ import { listProfiles, logKey, profilesKey, projectsKey, putLog, type CutFormat,
 import { customCardsKey, listCustomCards } from "./customApi";
 import { newLineId } from "./fill";
 import { FeedGuide } from "./FeedGuide";
+import { reprintPartOptions } from "./reprintParts";
 import { FrontScanPanel } from "./FrontScanPanel";
 import { noteCutFile, numbersNow } from "./gearNumbers";
 import { getUpload } from "./images";
@@ -157,9 +160,9 @@ export function readRange(text: string, pages: number): number[] | null {
  * swapped for another picture.
  */
 export function mpcOrderOf(p: PrintProject, stock: MpcStock, foil: boolean): { order: MpcOrder | null; problem: string | null } {
-  // MakePlayingCards prints both sides of every card: keep "both" (normal-backed sleeve copy + two-sided copy)
-  // when requested, and treat "beside" as two-sided "behind" since MPC prints backs directly.
-  const placed = paginate(p.cards, { ...p.settings, dfcBacks: p.settings.dfcBacks === "both" ? "both" : "behind" }).flat();
+  // MakePlayingCards prints both sides of every card: keep "pair" (two two-sided copies) and "both"
+  // (normal-backed sleeve copy + two-sided copy) when requested, and treat "beside" as two-sided "behind" since MPC prints backs directly.
+  const placed = paginate(p.cards, { ...p.settings, dfcBacks: p.settings.dfcBacks === "beside" ? "behind" : p.settings.dfcBacks }).flat();
   const quantity = placed.length;
   const bracket = mpcBracket(quantity);
   const fronts = new Map<string, MpcSlotImage>();
@@ -363,7 +366,8 @@ function ReprintPicker({
             const rs = cardReprintState(card, dfcBacks);
             const showQty = rs.checked && rs.part !== "mixed" && (card.count > 1 || rs.copies > 1);
             const showMixed = rs.checked && rs.part === "mixed";
-            const showPart = rs.checked && !!card.backName && (dfcBacks === "both" || dfcBacks === "beside");
+            const showPart = rs.checked && !!card.backName && twoCardsPerDfc(dfcBacks);
+            const partWords = reprintPartWords(dfcBacks);
             return (
               <li key={card.id} className={`pp-reprint-row${rs.checked ? " is-reprint" : ""}`}>
                 <input
@@ -383,7 +387,7 @@ function ReprintPicker({
                   {showMixed && (
                     <span className="small dim">
                       {" "}
-                      ({rs.firstCount} {dfcBacks === "both" ? "deck front" : "front"}, {rs.secondCount} {dfcBacks === "both" ? "two-sided" : "back"})
+                      ({rs.firstCount} {partWords.first}, {rs.secondCount} {partWords.second})
                     </span>
                   )}
                 </span>
@@ -410,32 +414,12 @@ function ReprintPicker({
                     </Button>
                   </span>
                 )}
-                {showPart && dfcBacks === "both" && (
+                {showPart && (
                   <div className="pp-reprint-part">
                     <Segmented<ReprintPart | "both">
-                      label={`Which copy of ${card.name} to reprint`}
+                      label={`Which ${dfcBacks === "beside" ? "face" : "copy"} of ${card.name} to reprint`}
                       value={rs.part && rs.part !== "mixed" ? rs.part : undefined}
-                      options={[
-                        ["both", "Both"],
-                        ["front", "Deck front"],
-                        ["two_sided", "Two-sided"],
-                      ]}
-                      onChange={(v) => update(card.id, (c) => setCardReprintPart(c, v, dfcBacks), `reprint-part-${card.id}`)}
-                      disabled={disabled}
-                      compact
-                    />
-                  </div>
-                )}
-                {showPart && dfcBacks === "beside" && (
-                  <div className="pp-reprint-part">
-                    <Segmented<ReprintPart | "both">
-                      label={`Which face of ${card.name} to reprint`}
-                      value={rs.part && rs.part !== "mixed" ? rs.part : undefined}
-                      options={[
-                        ["both", "Both"],
-                        ["front", "Front"],
-                        ["back", "Back"],
-                      ]}
+                      options={reprintPartOptions(dfcBacks)}
                       onChange={(v) => update(card.id, (c) => setCardReprintPart(c, v, dfcBacks), `reprint-part-${card.id}`)}
                       disabled={disabled}
                       compact
@@ -766,7 +750,8 @@ export function ExportDialog({
     .slice(0, 6)
     .map(({ card, rs }) => {
       if (rs.part === "mixed") {
-        return `${card.name} (${rs.firstCount} ${sourceProject.settings.dfcBacks === "both" ? "deck front" : "front"}, ${rs.secondCount} ${sourceProject.settings.dfcBacks === "both" ? "two-sided" : "back"})`;
+        const words = reprintPartWords(sourceProject.settings.dfcBacks);
+        return `${card.name} (${rs.firstCount} ${words.first}, ${rs.secondCount} ${words.second})`;
       }
       return rs.copies > 1 ? `${rs.copies}× ${card.name}` : card.name;
     })
@@ -867,9 +852,11 @@ export function ExportDialog({
                 ? ` (${placedTotal} printed faces — ${extraSlots} double-faced split)`
                 : s.dfcBacks === "both" && extraSlots > 0
                   ? ` (${placedTotal} printed — ${extraSlots} double-faced as front in deck + two-sided)`
-                  : twoSidedTotal > 0
-                    ? ` (${twoSidedTotal} two-sided)`
-                    : ""}{" "}
+                  : s.dfcBacks === "pair" && extraSlots > 0
+                    ? ` (${placedTotal} printed — ${extraSlots} double-faced twice, for the deck and the deck box)`
+                    : twoSidedTotal > 0
+                      ? ` (${twoSidedTotal} two-sided)`
+                      : ""}{" "}
               on {sheets} {sheets === 1 ? "sheet" : "sheets"} of {g.cols} × {g.rows}, at {s.dpi} dpi.
             </>
           )}
@@ -962,8 +949,8 @@ export function ExportDialog({
           <Details label="How to print double-faced cards">
             <ol className="pp-dfc-steps">
               <li>
-                In <b>Layout → Backs</b>, <b>Front in deck + two-sided (2 cards)</b> (default) prints a regular-backed front copy for your sleeved deck plus a two-sided copy to keep
-                outside the deck in a clear sleeve (or choose <b>Two-sided only (1 card)</b> to flip inside an opaque sleeve). Keep <b>Put double-faced cards on their own sheets</b>{" "}
+                In <b>Layout → Backs</b>, <b>Two-sided for deck and deck box (2 cards)</b> (default) prints the same two-sided card twice: one goes in the deck, one stays in the
+                deck box. <b>Two-sided only (1 card)</b> prints just the one. Keep <b>Put double-faced cards on their own sheets</b>{" "}
                 checked so two-sided cards stay on separate final sheet(s).
               </li>
               {turnedByHand(s) ? (
@@ -973,7 +960,7 @@ export function ExportDialog({
                   </li>
                   <li>
                     Turn each sheet over by hand using the feed guide and print <b>Backs only</b> (don't use the printer's automatic duplex). Yama places each double-faced card's
-                    back face behind its front—mirrored and rotated to match—and puts the regular card back behind single-faced and sleeve copies.
+                    back face behind its front—mirrored and rotated to match—and puts the regular card back behind the rest.
                   </li>
                 </>
               ) : (
@@ -983,8 +970,7 @@ export function ExportDialog({
                     <b>Backs only</b> on the second pass.
                   </li>
                   <li>
-                    Yama places each double-faced card's back face behind its front—mirrored and rotated to match—and puts the regular card back behind single-faced and sleeve
-                    copies.
+                    Yama places each double-faced card's back face behind its front—mirrored and rotated to match—and puts the regular card back behind the rest.
                   </li>
                 </>
               )}
@@ -996,8 +982,8 @@ export function ExportDialog({
         <p className="small">
           <StatusPill tone="warn">Check</StatusPill> Double-faced cards on {selectedPages.length === 1 ? `sheet ${selectedPages[0]! + 1}` : "these sheets"} are split into 2
           separate cards ({splitNamesSummary}
-          {splitSlots.length > 4 ? "…" : ""}). Switch Layout → Backs → Double-faced cards to Front in deck + two-sided (2 cards) or Two-sided only (1 card) before printing fronts
-          to print them two-sided.
+          {splitSlots.length > 4 ? "…" : ""}). Switch Layout → Backs → Double-faced cards to Two-sided for deck and deck box (2 cards) or Two-sided only (1 card) before
+          printing fronts to print them two-sided.
         </p>
       )}
       {mode === "backs" && splitSlots.length > 0 && (

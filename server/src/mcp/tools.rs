@@ -619,7 +619,7 @@ pub(super) const TOOLS: &[Tool] = &[
         aliases: &[],
         title: "Create, update or delete a print profile",
         description: "Create a new print profile (optionally cloning settings and printer from copy_from) or update an existing one's \
-                      name, printer, paper, notes, default flag, back alignment, cutter mat/offset, flip, orientation or colour, or delete one. \
+                      name, printer, paper, notes, default flag, back alignment, cutter mat/offset, flip, orientation, double-faced cards or colour, or delete one. \
                       Can also leave a sheet out of its logs' averages. Saves directly.",
         schema: || {
             json!({"type":"object","properties":{
@@ -643,6 +643,7 @@ pub(super) const TOOLS: &[Tool] = &[
                 },"additionalProperties":false},
                 "flip":{"type":"string","enum":["long","short","hand","hand-same"],"description":"How backs turn over; by hand, the other or same end first."},
                 "landscape":{"type":"boolean","description":"Landscape page orientation."},
+                "double_faced":{"type":"string","enum":["pair","behind","both","beside"],"description":"What a double-faced card prints as: two two-sided cards, for the deck and the deck box (pair, the usual), one two-sided card (behind), a front with the regular back plus a two-sided one (both), or each face on its own card (beside)."},
                 "colour":{"type":"object","description":"Picture colour, such as the pick from their colour test sheet on foil. 0 (gamma 1) is no change.","properties":{
                     "brightness":{"type":"integer","minimum":-40,"maximum":40},
                     "contrast":{"type":"integer","minimum":-40,"maximum":40},

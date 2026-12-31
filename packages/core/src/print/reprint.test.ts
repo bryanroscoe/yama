@@ -110,6 +110,43 @@ describe("buildReprint and reprint pagination", () => {
     expect(labelOp?.op === "text" && labelOp.text).toContain("sheet 1 of 2");
   });
 
+  it("reprints the deck's copy, the deck box's or both (pair) as that many two-sided cards", () => {
+    const pathway = makeCard("dfc", "Clearwater Pathway // Murkwater Pathway", { backName: "Murkwater Pathway", back: img("m"), count: 2 });
+    const settings = { dfcBacks: "pair", dfcOwnSheet: true } as const;
+    let c = toggleCardReprint(pathway, true, "pair");
+    expect(c.reprints).toEqual(["0:front", "0:two_sided"]);
+    c = setCardReprintPart(c, "two_sided", "pair");
+    expect(c.reprints).toEqual(["0:two_sided"]);
+    expect(stepCardReprint(c, 1, "pair").reprints).toEqual(["0:two_sided", "1:two_sided"]);
+
+    // On the sheet each of the four cards is marked by itself.
+    const placed = paginate([pathway], { ...DEFAULT_SETTINGS, ...settings })[0]!;
+    expect(placed).toHaveLength(4);
+    c = togglePlacedReprint(pathway, placed[3]!, settings);
+    expect(c.reprints).toEqual(["1:two_sided"]);
+    expect(paginate([c], { ...DEFAULT_SETTINGS, ...settings })[0]!.map((pl) => isPlacedReprint(pl, settings))).toEqual([false, false, false, true]);
+    const [all] = markSheetReprint([pathway], placed, settings);
+
+    // Three of them: one line of three, each with its back face behind it.
+    const three = togglePlacedReprint(all!, placed[0]!, settings);
+    const { project, sources } = buildReprint(makeProject([three], settings));
+    expect(project.settings.dfcBacks).toBe("behind");
+    expect(project.cards.map((x) => [x.id, x.count, x.backName])).toEqual([["dfc", 3, "Murkwater Pathway"]]);
+    expect(sources.get("dfc")).toEqual({ cardId: "dfc" });
+    const slots = paginate(project.cards, project.settings).flat();
+    expect(slots.map((pl) => pictureAt(project, pl, "back"))).toEqual([img("m"), img("m"), img("m")]);
+  });
+
+  it("keeps every card when a pair's reprints are more than one line holds", () => {
+    const many = makeCard("dfc", "Clearwater Pathway // Murkwater Pathway", { backName: "Murkwater Pathway", back: img("m"), count: 100 });
+    const settings = { dfcBacks: "pair" } as const;
+    const [marked] = markSheetReprint([many], paginate([many], { ...DEFAULT_SETTINGS, ...settings }).flat(), settings);
+    const { project, sources } = buildReprint(makeProject([marked!], settings));
+    expect(project.cards.map((x) => x.count)).toEqual([100, 100]);
+    expect(new Set(project.cards.map((x) => x.id)).size).toBe(2);
+    expect([...sources.values()]).toEqual([{ cardId: "dfc" }, { cardId: "dfc" }]);
+  });
+
   it("handles Sleeve + two-sided (both) with whole, sleeve-only, two-sided-only, and asymmetric multi-copy reprints on one shared sheet", () => {
     const f1 = img("a");
     const b1 = img("x");

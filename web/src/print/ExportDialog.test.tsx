@@ -597,6 +597,12 @@ describe("ExportDialog one-time back adjustment", () => {
     expect(mocks.buildPdf).toHaveBeenCalledTimes(1);
     expect(mocks.buildPdf.mock.calls[0]![2].pages).toEqual([1]);
 
+    // Two two-sided cards: both in the MPC order with their back face, both on the double-faced sheet.
+    const pair: PrintProject = { ...bothOwn, settings: { ...bothOwn.settings, dfcBacks: "pair" } };
+    expect(mpcOrderOf(pair, "(S30) Standard Smooth", false).order!.backs).toEqual([expect.objectContaining({ id: MURKWATER, slots: [2, 3] })]);
+    await show(pair);
+    expect(document.body.textContent).toContain("3 cards (4 printed — 1 double-faced twice, for the deck and the deck box) on 2 sheets");
+
     // Without a common card back, Backs only warns on Regular backs (sheet 1, including the sleeve copy), not on Two-sided (sheet 2).
     await show({ ...bothOwn, back: null });
     await act(async () => findButton("Backs only")!.click());

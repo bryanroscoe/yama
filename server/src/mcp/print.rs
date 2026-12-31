@@ -280,6 +280,7 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
     let _ = writeln!(out, "Card back: {back}.");
     let dfc_backs = match s["dfcBacks"].as_str() {
         Some("both") => "both",
+        Some("pair") => "pair",
         Some("beside") => "beside",
         _ => "behind",
     };
@@ -312,10 +313,10 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
                     continue;
                 };
                 match (dfc_backs, part) {
-                    ("both", "front") => {
+                    ("both" | "pair", "front") => {
                         first_copies.insert(copy);
                     }
-                    ("both", "two_sided" | "back") => {
+                    ("both" | "pair", "two_sided" | "back") => {
                         second_copies.insert(copy);
                     }
                     ("beside", "front") => {
@@ -336,7 +337,11 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
             if slots == 0 {
                 return None;
             }
-            let (first_label, second_label) = if dfc_backs == "both" { ("deck front", "two-sided") } else { ("front face", "back face") };
+            let (first_label, second_label) = match dfc_backs {
+                "pair" => ("deck copy", "deck box copy"),
+                "both" => ("deck front", "two-sided"),
+                _ => ("front face", "back face"),
+            };
             let desc = if first > 0 && second == 0 {
                 if first > 1 { format!("{first} {name} ({first_label} only)") } else { format!("{name} ({first_label} only)") }
             } else if second > 0 && first == 0 {
@@ -450,6 +455,7 @@ fn sheet_words(settings: &Value, cards: &[Value]) -> String {
     let two_faced: i64 = cards.iter().filter(|c| c["backName"].is_string()).map(|c| c["count"].as_i64().unwrap_or(1)).sum();
     let dfc = match sheet.dfc_backs {
         print::DfcBacks::Beside => "a double-faced card's back face prints beside its front, in a slot of its own",
+        print::DfcBacks::Pair => "each double-faced card prints twice, both two-sided (1 for the deck + 1 for the deck box)",
         print::DfcBacks::Both => "each double-faced card prints twice (1 front copy for the sleeved deck + 1 two-sided copy for a clear sleeve)",
         print::DfcBacks::Behind => "a double-faced card's back face prints behind its front (duplex), taking no slot of its own",
     };
@@ -467,7 +473,8 @@ fn sheet_words(settings: &Value, cards: &[Value]) -> String {
         if sheet.dfc_own_sheet {
             let single: i64 = cards.iter().filter(|c| !c["backName"].is_string()).map(|c| c["count"].as_i64().unwrap_or(1)).sum();
             let regular_slots = single + if matches!(sheet.dfc_backs, print::DfcBacks::Both) { two_faced } else { 0 };
-            let dfc_slots = two_faced * if matches!(sheet.dfc_backs, print::DfcBacks::Beside) { 2 } else { 1 };
+            // Every card a double-faced copy prints as, less the sleeve copy already among the regular ones.
+            let dfc_slots = used - regular_slots;
             let regular_sheets = (regular_slots + sheet.slots - 1) / sheet.slots;
             let dfc_sheets = (dfc_slots + sheet.slots - 1) / sheet.slots;
             let total_sheets = regular_sheets + dfc_sheets;
@@ -494,10 +501,7 @@ fn regular_slots_used(sheet: &print::Sheet, cards: &[Value]) -> i64 {
 
 /// The slots a project's cards fill, in print order (layout.ts `paginate`).
 fn slots_used(sheet: &print::Sheet, cards: &[Value]) -> i64 {
-    let per_dfc = match sheet.dfc_backs {
-        print::DfcBacks::Behind => 1,
-        print::DfcBacks::Both | print::DfcBacks::Beside => 2,
-    };
+    let per_dfc = sheet.dfc_backs.cards();
     cards.iter().map(|c| c["count"].as_i64().unwrap_or(1) * if c["backName"].is_string() { per_dfc } else { 1 }).sum()
 }
 
@@ -798,7 +802,7 @@ pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     let Built { cards, backs, from_mpc, from_scryfall, none, mpc_note } = build_lines(st, user, &wanted).await?;
     let settings = print::profiles::default_settings(pool, &user.id)
         .await?
-        .unwrap_or_else(|| json!({"dfcBacks": "both", "dfcOwnSheet": true}));
+        .unwrap_or_else(|| json!({"dfcBacks": "pair", "dfcOwnSheet": true}));
     // The card back: the one the default profile names (`cardBack`, types.ts), else MPC Autofill's first.
     let back = match settings["cardBack"].as_str() {
         Some("magic") => json!({"src": "scryfall", "id": MAGIC_BACK_ID, "face": "front", "picked": true}),
@@ -962,8 +966,8 @@ pub(super) async fn append(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 }
 
 /// What one slot of a project's sheets holds, in print order: the line's id, the copy, the face
-/// and whether it is a double-faced card's sleeve copy. None is a slot left empty before the
-/// double-faced cards' own sheets.
+/// and whether it is the deck's copy of a double-faced card that prints twice (`Both`, `Pair`).
+/// None is a slot left empty before the double-faced cards' own sheets.
 type Slot = Option<(String, i64, &'static str, bool)>;
 
 /// Every slot a project's cards fill, in print order "added" (packages/core layout.ts `paginate`;
@@ -982,12 +986,13 @@ fn placements(sheet: &print::Sheet, cards: &[Value]) -> Vec<Slot> {
         }
     };
     let both = matches!(sheet.dfc_backs, print::DfcBacks::Both);
+    let pair = matches!(sheet.dfc_backs, print::DfcBacks::Pair);
     let line = |c: &Value| (c["id"].as_str().unwrap_or("").to_string(), c["count"].as_i64().unwrap_or(1), c["backName"].is_string());
     if !sheet.dfc_own_sheet {
         for c in cards {
             let (id, count, two_faced) = line(c);
             for copy in 0..count {
-                if two_faced && both {
+                if two_faced && (both || pair) {
                     out.push(Some((id.clone(), copy, "front", true)));
                     out.push(Some((id.clone(), copy, "front", false)));
                 } else {
@@ -1014,6 +1019,9 @@ fn placements(sheet: &print::Sheet, cards: &[Value]) -> Vec<Slot> {
         for c in cards.iter().filter(|c| c["backName"].is_string()) {
             let (id, count, _) = line(c);
             for copy in 0..count {
+                if pair {
+                    out.push(Some((id.clone(), copy, "front", true)));
+                }
                 faces(&mut out, c, &id, copy);
             }
         }
@@ -1911,6 +1919,7 @@ fn profile_words(p: &Value, full: bool) -> String {
     let dfc_backs = match sheet.dfc_backs {
         print::DfcBacks::Beside => "split into 2 cards (beside front)",
         print::DfcBacks::Behind => "two-sided only (behind front)",
+        print::DfcBacks::Pair => "two-sided for the deck and the deck box (2 cards)",
         print::DfcBacks::Both => "front in deck + two-sided in clear sleeve (2 cards)",
     };
     let own_sheet = if sheet.dfc_own_sheet { ", on their own sheets" } else { "" };
@@ -2219,7 +2228,8 @@ async fn already_created(pool: &SqlitePool, owner: &str, id: &str, saved: &Value
 }
 
 /// `save_print_profile`: create a new print profile (optionally cloning an existing one's settings)
-/// or update an existing one's metadata, back alignment, cutter mat/offset, flip/orientation or colour.
+/// or update an existing one's metadata, back alignment, cutter mat/offset, flip/orientation,
+/// double-faced cards or colour.
 pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     let Ctx { st, user, .. } = c;
     let pool = &st.pool;
@@ -2308,6 +2318,12 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         }
         patch_settings.insert("flip".into(), json!(flip));
     }
+    if let Some(mode) = arg::opt_text(args, "double_faced", 20)? {
+        if !matches!(mode, "pair" | "behind" | "both" | "beside") {
+            return Err(AppError::bad("double_faced: pair, behind, both or beside"));
+        }
+        patch_settings.insert("dfcBacks".into(), json!(mode));
+    }
     match args.get("landscape") {
         None | Some(Value::Null) => {}
         Some(Value::Bool(b)) => {
@@ -2325,7 +2341,7 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         && default_arg.is_none()
         && patch_settings.is_empty()
     {
-        return Err(AppError::bad("Give at least one field to change (name, printer, paper, cutter, notes, default, back, cut_mat, cut_shift, flip, landscape or colour)."));
+        return Err(AppError::bad("Give at least one field to change (name, printer, paper, cutter, notes, default, back, cut_mat, cut_shift, flip, landscape, double_faced or colour)."));
     }
 
     if let Some(wanted) = target {
@@ -2390,7 +2406,7 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         (src["printer"].as_str().unwrap_or("").to_string(), settings)
     } else {
         let mut defaults = serde_json::Map::new();
-        defaults.insert("dfcBacks".into(), json!("both"));
+        defaults.insert("dfcBacks".into(), json!("pair"));
         defaults.insert("dfcOwnSheet".into(), json!(true));
         (String::new(), defaults)
     };
@@ -3024,6 +3040,16 @@ mod tests {
         assert!(both_one.contains("2 sheets (1 regular-backed, 1 double-faced), 8 slots empty on the last"), "{both_one}");
         assert!(both_one.contains("Card back: none (only card-specific backs print)."), "{both_one}");
 
+        let mut pair_doc = both_doc.clone();
+        pair_doc["settings"]["dfcBacks"] = json!("pair");
+        pair_doc["cards"][1]["reprints"] = json!(["0:two_sided"]);
+        let (pair_doc, pair_copies) = crate::print::clean_doc(&pair_doc).unwrap();
+        crate::print::save(&pool, &a, "proj-pair-1", "Deck box pathway", &pair_doc, pair_copies, crate::print::Base::New, None).await.unwrap();
+        let (err, pair_one) = call(&app, &a_key, "get_print_projects", json!({"project": "Deck box pathway"})).await;
+        assert!(!err && pair_one.contains("each double-faced card prints twice, both two-sided (1 for the deck + 1 for the deck box); double-faced cards start on their own sheets"), "{pair_one}");
+        assert!(pair_one.contains("2 sheets (1 regular-backed, 1 double-faced), 7 slots empty on the last"), "{pair_one}");
+        assert!(pair_one.contains("(deck box copy only)"), "{pair_one}");
+
         let (err, done) = call(&app, &a_key, "update_print_project", json!({"project": "proj-secret-1", "status": "done"})).await;
         assert!(!err && done.contains("marked it done"), "{done}");
         let (_, list) = call(&app, &a_key, "get_print_projects", json!({"status": "done"})).await;
@@ -3053,7 +3079,7 @@ mod tests {
         assert!(!err, "{made}");
         let (id, raw_doc): (String, String) = sqlx::query_as("SELECT id, doc FROM print_projects WHERE owner_id = ?").bind(&a).fetch_one(&pool).await.unwrap();
         let doc_val: Value = serde_json::from_str(&raw_doc).unwrap();
-        assert_eq!(doc_val["settings"]["dfcBacks"], json!("both"));
+        assert_eq!(doc_val["settings"]["dfcBacks"], json!("pair"));
         assert_eq!(doc_val["settings"]["dfcOwnSheet"], json!(true));
         let (err, _) = call(&app, &key, "update_print_project", json!({"project": id, "status": "done"})).await;
         assert!(!err);
@@ -3505,9 +3531,13 @@ mod tests {
             !err
                 && fresh.contains("Electrostatic 12×12 mat")
                 && fresh.contains("letter landscape, turned over by hand")
-                && fresh.contains("Double-faced cards: front in deck + two-sided in clear sleeve (2 cards), on their own sheets."),
+                && fresh.contains("Double-faced cards: two-sided for the deck and the deck box (2 cards), on their own sheets."),
             "{fresh}"
         );
+        // How double-faced cards print, changed alone; the rest of the profile stays.
+        let (err, single) = call(&app, &a_key, "save_print_profile", json!({"profile": "Fresh ES", "double_faced": "behind"})).await;
+        assert!(!err && single.contains("two-sided only (behind front), on their own sheets") && single.contains("Electrostatic 12×12 mat"), "{single}");
+        assert!(call(&app, &a_key, "save_print_profile", json!({"profile": "Fresh ES", "double_faced": "twice"})).await.0);
 
         // Duplicate exact names require disambiguation by id rather than silently picking one.
         let (err, dup) = call(&app, &a_key, "save_print_profile", json!({"name": "Fresh ES"})).await;
@@ -4094,6 +4124,7 @@ mod tests {
         assert_eq!(ids(json!({"dfcBacks": "behind"})), ["a0f", "a1f", "d0f", "b0f"]);
         assert_eq!(ids(json!({"dfcBacks": "beside"})), ["a0f", "a1f", "d0f", "d0b", "b0f"]);
         assert_eq!(ids(json!({"dfcBacks": "both"})), ["a0f", "a1f", "d0fs", "d0f", "b0f"]);
+        assert_eq!(ids(json!({"dfcBacks": "pair"})), ["a0f", "a1f", "d0fs", "d0f", "b0f"]);
         // Their own sheets: regular cards (and in "both" each double-faced card's sleeve copy), then a fresh sheet.
         let mut own = vec!["a0f", "a1f", "d0fs", "b0f"];
         own.extend(["-"; 5]);
@@ -4103,6 +4134,10 @@ mod tests {
         own.extend(["-"; 6]);
         own.extend(["d0f", "d0b"]);
         assert_eq!(ids(json!({"bleed": 0.5, "dfcBacks": "beside", "dfcOwnSheet": true})), own);
+        // "pair": both two-sided copies are on the fresh sheet.
+        own.truncate(9);
+        own.extend(["d0fs", "d0f"]);
+        assert_eq!(ids(json!({"bleed": 0.5, "dfcBacks": "pair", "dfcOwnSheet": true})), own);
     }
 
     #[tokio::test]
