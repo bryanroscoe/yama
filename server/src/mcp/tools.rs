@@ -1332,7 +1332,8 @@ pub(super) const TOOLS: &[Tool] = &[
         description: "Cards that do the same job as a card, or that fit one of their decks: ones they have a free copy of \
                       apart from the rest, best first. With card, its close stand-ins, and the same card under another name \
                       marked same_card; add deck to keep to cards that could go in it. With deck alone, cards of its colors \
-                      most like what it already plays, weighed with the card rating. No lands for a deck.",
+                      with most of what the deck is about, weighed with the card rating, and staples: strong in most decks. \
+                      Keeps to its bracket's Game Changers; no lands.",
         schema: || {
             json!({
                 "type": "object",
@@ -1340,6 +1341,7 @@ pub(super) const TOOLS: &[Tool] = &[
                     "card": {"type": "string", "maxLength": 200, "description": "A card name (any face)."},
                     "deck": {"type": "string", "maxLength": 200, "description": "One of their decks, by name or id."},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 40, "description": "How many of each list (default 12)."},
+                    "max_usd": {"type": "number", "minimum": 0.01, "maximum": 100000, "description": "For a deck alone: the most the cheapest printing may cost. Cards they have free are still listed."},
                 },
                 "additionalProperties": false,
             })
@@ -3509,7 +3511,13 @@ async fn similar_cards(st: &AppState, user: &User, args: &Value) -> AppResult<St
         Some(wanted) => Some(deck_id(pool, &user.id, wanted).await?),
         None => None,
     };
-    let (name, found, deck) = match (arg::opt_text(args, "card", 200)?, deck) {
+    let max_usd = arg::opt_number(args, "max_usd")?.flatten();
+    if max_usd.is_some_and(|usd| usd <= 0.0) {
+        return Err(AppError::bad("max_usd has to be more than zero."));
+    }
+    let mut for_deck = json!({});
+    let (name, yours, others, deck) = match (arg::opt_text(args, "card", 200)?, deck) {
+        (Some(_), _) if max_usd.is_some() => return Err(AppError::bad("max_usd is for a deck on its own, not for cards like one.")),
         (Some(name), deck) => {
             let ids = crate::cards::resolve_names(pool, &[name.to_string()]).await?;
             let Some(oid) = ids.get(name) else {
@@ -3518,41 +3526,54 @@ async fn similar_cards(st: &AppState, user: &User, args: &Value) -> AppResult<St
             };
             let known: String = sqlx::query_scalar("SELECT name FROM cards WHERE oracle_id = ?").bind(oid).fetch_one(pool).await?;
             let (found, deck) = crate::similar::similar(st, &user.id, oid, deck.as_deref(), limit).await?;
-            (Some(known), found, deck)
+            (Some(known), similar_rows(&found.yours), similar_rows(&found.others), deck)
         }
         (None, Some(deck)) => {
-            let (found, deck) = crate::similar::fits(st, &user.id, &deck, limit).await?;
-            (None, found, Some(deck))
+            let (found, deck) = crate::similar::fits(st, &user.id, &deck, limit, max_usd).await?;
+            for_deck = json!({"staples": similar_rows(&found.staples), "bracket": found.bracket, "no_game_changers": found.no_game_changers});
+            (None, similar_rows(&found.yours), similar_rows(&found.others), Some(deck))
         }
         (None, None) => return Err(AppError::bad("Give a card, a deck, or both.")),
     };
-    let rows = |half: &[crate::similar::Found]| -> Vec<Value> {
-        half.iter()
-            .map(|f| {
-                let mut row = search_row(&f.hit, None);
-                if let Some(o) = row.as_object_mut() {
-                    o.remove("printing_history");
-                    o.insert("free".into(), json!(f.free));
-                    if let Some(c) = f.closeness {
-                        o.insert("closeness".into(), json!(c));
-                        o.insert("same_card".into(), json!(f.same));
-                    }
-                    if !f.like.is_empty() {
-                        o.insert("most_like".into(), json!(f.like));
-                    }
-                }
-                row
-            })
-            .collect()
-    };
-    let out = json!({
+    let mut out = json!({
         "card": name,
         "deck": deck.map(|d| d.name),
-        "yours": rows(&found.yours),
-        "others": rows(&found.others),
-        "note": format!("yours have a free copy: a real one no deck holds, in its box or its swappable spares (free counts them). closeness (0 to 1) compares Scryfall's role tags and the rules text, so read both cards before calling one a replacement; same_card is the same words, colors, cost, type and size under another name. most_like names the deck's cards a suggestion is closest to. Lists are by closeness and rating, not by results. price_usd is a market reference dated by price_date, not a store quote; null is unknown, never zero. {RATING_NOTE}"),
+        "yours": yours,
+        "others": others,
+        "note": format!("yours have a free copy: a real one no deck holds, in its box or its swappable spares (free counts them). closeness (0 to 1) compares Scryfall's role tags and the rules text, so read both cards before calling one a replacement; same_card is the same words, colors, cost, type and size under another name. For a deck, order is by how much of what the deck is about a card has, with the card rating: shares names it and how many of the deck's cards have it, most_like the deck's closest cards. staples are strong in most decks of its colors, not picked for this one. bracket is the deck's own, else the least its Game Changers allow; Game Changers that would pass it are left out, all of them when no_game_changers. None of this is from results. price_usd is the printing shown, cheapest_usd the cheapest paper printing in any finish: market references with their dates, not store quotes; null is unknown, never zero. {RATING_NOTE}"),
     });
+    if let (Some(out), Value::Object(more)) = (out.as_object_mut(), for_deck) {
+        out.extend(more);
+    }
     Ok(out.to_string())
+}
+
+fn similar_rows(found: &[crate::similar::Found]) -> Vec<Value> {
+    found
+        .iter()
+        .map(|f| {
+            let mut row = search_row(&f.hit, None);
+            if let Some(o) = row.as_object_mut() {
+                o.remove("printing_history");
+                o.insert("free".into(), json!(f.free));
+                if let Some(c) = f.closeness {
+                    o.insert("closeness".into(), json!(c));
+                    o.insert("same_card".into(), json!(f.same));
+                }
+                if !f.like.is_empty() {
+                    o.insert("most_like".into(), json!(f.like));
+                }
+                if !f.shares.is_empty() {
+                    o.insert("shares".into(), json!(f.shares));
+                }
+                if let Some(usd) = f.cheapest_usd {
+                    o.insert("cheapest_usd".into(), json!(usd));
+                    o.insert("cheapest_date".into(), json!(f.cheapest_date));
+                }
+            }
+            row
+        })
+        .collect()
 }
 
 /// `get_cards`' line on a card's rating: the number and tier, the reason, and the inputs.

@@ -15,6 +15,17 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-31-cards-that-fit",
+    date: "2026-12-31",
+    title: "Better card suggestions for your deck",
+    items: [
+      "When you edit a deck's list, Cards that fit this deck now goes by what the deck is about: its creature types, keywords and what its cards do. Each card says what it shares with the deck and what it costs.",
+      "We tested it on the cards published guides add to 25 precons. The first 30 suggestions now find about 18% of them, up from about 5%.",
+      "Pick a price limit, and see cards that are strong in most decks as their own list. Game Changers that would push the deck past its bracket are left out.",
+    ],
+    link: { to: "/decks", label: "Your decks" },
+  },
+  {
     id: "2026-12-30-public-decks",
     date: "2026-12-30",
     title: "Public decks look like your own",

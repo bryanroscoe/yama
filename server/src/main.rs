@@ -369,6 +369,8 @@ async fn main() -> anyhow::Result<()> {
         Some("commander-evidence") => public_commanders::cli(&pool, &args[1..]).await,
         // Scores the precon catalog and a folder of lists; changes no data (docs/deck-analysis.md).
         Some("power-eval") => analysis::eval::cli(&pool, &args[1..]).await,
+        // How many of the cards people add to a deck its suggestions find; writes nothing (similar/eval.rs).
+        Some("deck-fits-eval") => similar::eval::cli(&pool, &args[1..]).await,
         // The card rating's checks, from the card data in memory; writes nothing (rating/eval.rs).
         Some("card-rating-eval") => rating::eval::cli(&pool, &args[1..]).await,
         // Rebuild the card rating table now (it also rebuilds after each import).

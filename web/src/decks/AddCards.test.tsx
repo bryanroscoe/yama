@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SearchResult } from "../api";
+import type { Found, SearchResult } from "../api";
 import { AddCards } from "./AddCards";
 import type { Hit } from "./cardFit";
 
@@ -71,10 +71,13 @@ describe("Add cards", () => {
 
   it("offers cards that fit the deck until something is typed, yours before any other", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
-    const offer = (name: string, over: Partial<Hit> & { like?: string[] } = {}) => hit({ name, edhrec_rank: 900, ...over });
-    client.setQueryData(["search", "fits", "d1"], {
-      yours: ["Exploration", "Azusa", "Burgeoning", "Ramunap Excavator", "Crucible of Worlds"].map((name) => offer(name, { owned: 1, owned_in: "Green box", like: ["Oracle of Mul Daya", "Growth Spiral"] })),
-      others: [offer("Dryad Arbor")],
+    const offer = (name: string, over: Partial<Hit & Found> = {}) => hit({ name, edhrec_rank: 900, ...over });
+    client.setQueryData(["search", "fits", "d1", null], {
+      bracket: 2,
+      no_game_changers: true,
+      yours: ["Exploration", "Azusa", "Burgeoning", "Ramunap Excavator", "Crucible of Worlds"].map((name) => offer(name, { owned: 1, free: 1, owned_in: "Green box", like: ["Oracle of Mul Daya", "Growth Spiral"] })),
+      others: [offer("Dryad Arbor", { shares: [{ what: "landfall", cards: 9 }, { what: "Plant", cards: 3 }], cheapest_usd: 1.5, cheapest_date: "2025-12-30" })],
+      staples: [offer("Rhystic Study")],
     });
     const onChange = vi.fn();
     const draw = () => act(() => root.render(<QueryClientProvider client={client}><AddCards deckId="d1" text={LIST} identity="UG" onChange={onChange} /></QueryClientProvider>));
@@ -84,16 +87,19 @@ describe("Add cards", () => {
     expect(row("Exploration").textContent).toContain("Like Oracle of Mul Daya and Growth Spiral. You own 1 (in Green box).");
     press("Exploration", "Add");
     expect(onChange).toHaveBeenCalledWith(`${LIST}\n1 Exploration`);
-    act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === "Show all 6")!.click());
-    expect([...host.querySelectorAll("h4")].map((h) => h.textContent)).toEqual(["Yours, not in a deck", "Others"]);
-    expect(shown()).toHaveLength(6);
+    act(() => [...host.querySelectorAll("button")].find((b) => b.textContent === "Show all 7")!.click());
+    expect([...host.querySelectorAll("h4")].map((h) => h.textContent)).toEqual(["Yours, not in a deck", "Others", "Strong in most decks"]);
+    expect(shown()).toHaveLength(7);
+    expect(row("Dryad Arbor").textContent).toContain("Shares landfall (9 cards) and Plant (3) with this deck. From $1.50 (Dec 30, 2025).");
+    expect(row("Rhystic Study").textContent).toContain("No market price.");
+    expect(row("Exploration").textContent).not.toContain("market price");
     // A search takes their place.
     show({});
     expect(host.textContent).not.toContain("Cards that fit this deck");
   });
 
   it("asks again what fits each time it opens, so a saved change to the deck counts", async () => {
-    const answer = (name: string) => ({ yours: [], others: [hit({ name, color_identity: "G", like: ["Growth Spiral"] } as Partial<Hit>)] });
+    const answer = (name: string) => ({ yours: [], staples: [], bracket: 2, no_game_changers: true, others: [hit({ name, color_identity: "G", like: ["Growth Spiral"] } as Partial<Hit>)] });
     let now = answer("Exploration");
     const asked = vi.fn(async () => new Response(JSON.stringify(now), { headers: { "Content-Type": "application/json" } }));
     vi.stubGlobal("fetch", asked);
@@ -110,14 +116,36 @@ describe("Add cards", () => {
     expect(host.querySelector("li b")!.textContent).toBe("Azusa");
   });
 
+  it("keeps to a price, and remembers it on this device", async () => {
+    const answer = { yours: [], staples: [], bracket: 3, no_game_changers: false, others: [hit({ name: "Exploration", color_identity: "G", like: ["Growth Spiral"] } as Partial<Hit>)] };
+    const asked = vi.fn(async (url: string) => new Response(JSON.stringify(url.includes("max_usd=5") ? { ...answer, others: [] } : answer), { headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", asked);
+    act(() => root.render(<QueryClientProvider client={client}><AddCards deckId="d1" text={LIST} identity="UG" onChange={() => {}} /></QueryClientProvider>));
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    const price = (label: string) => [...host.querySelectorAll<HTMLButtonElement>(".segmented button")].find((b) => b.textContent === label)!;
+    expect(price("Any price").getAttribute("aria-pressed")).toBe("true");
+    await act(async () => {
+      price("Up to $5").click();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(asked.mock.calls.map(([url]) => String(url).split("/fits")[1])).toEqual(["", "?max_usd=5"]);
+    // Nothing that cheap: it says so, and the prices stay to choose another.
+    expect(host.textContent).toContain("Nothing at that price.");
+    expect(price("Up to $5").getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem("yama.fits.most")).toBe("5");
+    act(() => price("Any price").click());
+    expect(localStorage.getItem("yama.fits.most")).toBeNull();
+    expect(host.querySelector("li b")!.textContent).toBe("Exploration");
+  });
+
   it("warns when the commander chosen since the last save rules out a card that fits the deck", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
-    client.setQueryData(["search", "fits", "d1"], { yours: [], others: [hit({ name: "Exploration", color_identity: "G", like: ["Growth Spiral"] } as Partial<Hit>)] });
+    client.setQueryData(["search", "fits", "d1", null], { yours: [], staples: [], others: [hit({ name: "Exploration", color_identity: "G", like: ["Growth Spiral"] } as Partial<Hit>)] });
     const draw = (identity: string) => act(() => root.render(<QueryClientProvider client={client}><AddCards deckId="d1" text={LIST} identity={identity} onChange={() => {}} /></QueryClientProvider>));
     draw("UG");
-    expect(row("Exploration").textContent).toContain("Like Growth Spiral. Not in your collection.");
+    expect(row("Exploration").textContent).toContain("Like Growth Spiral. No market price. Not in your collection.");
     draw("U");
-    expect(row("Exploration").textContent).toContain("Like Growth Spiral. Outside your commander's colors (green). Not in your collection.");
+    expect(row("Exploration").textContent).toContain("Like Growth Spiral. No market price. Outside your commander's colors (green). Not in your collection.");
   });
 
   it("says for each result whether it fits the deck and whether you own it", () => {

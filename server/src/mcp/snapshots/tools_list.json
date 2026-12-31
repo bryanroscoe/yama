@@ -3093,7 +3093,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Cards that do the same job as a card, or that fit one of their decks: ones they have a free copy of apart from the rest, best first. With card, its close stand-ins, and the same card under another name marked same_card; add deck to keep to cards that could go in it. With deck alone, cards of its colors most like what it already plays, weighed with the card rating. No lands for a deck.",
+      "description": "Cards that do the same job as a card, or that fit one of their decks: ones they have a free copy of apart from the rest, best first. With card, its close stand-ins, and the same card under another name marked same_card; add deck to keep to cards that could go in it. With deck alone, cards of its colors with most of what the deck is about, weighed with the card rating, and staples: strong in most decks. Keeps to its bracket's Game Changers; no lands.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -3117,6 +3117,12 @@
             "maximum": 40,
             "minimum": 1,
             "type": "integer"
+          },
+          "max_usd": {
+            "description": "For a deck alone: the most the cheapest printing may cost. Cards they have free are still listed.",
+            "maximum": 100000,
+            "minimum": 0.01,
+            "type": "number"
           }
         },
         "type": "object"

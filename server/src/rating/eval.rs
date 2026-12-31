@@ -132,7 +132,7 @@ pub fn auc(better: &[f64], other: &[f64]) -> f64 {
 }
 
 /// A reference list's card names (`4 Sol Ring`, `1x Sol Ring`).
-fn read_list(path: &Path) -> anyhow::Result<HashSet<String>> {
+pub fn read_list(path: &Path) -> anyhow::Result<HashSet<String>> {
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     Ok(text
         .lines()
@@ -148,8 +148,8 @@ fn read_list(path: &Path) -> anyhow::Result<HashSet<String>> {
         .collect())
 }
 
-/// The three sets from the plans' lists, as `labels.py` and `labels2.py` built them.
-fn list_sets(dir: &Path) -> anyhow::Result<Vec<(String, Vec<String>, Vec<String>)>> {
+/// A folder of the plans' lists, by deck and then by step (`<deck>-<step>-<kind>.txt`).
+pub fn plan_lists(dir: &Path) -> anyhow::Result<BTreeMap<String, BTreeMap<String, HashSet<String>>>> {
     let mut decks: BTreeMap<String, BTreeMap<String, HashSet<String>>> = BTreeMap::new();
     for entry in std::fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
         let path = entry?.path();
@@ -162,6 +162,12 @@ fn list_sets(dir: &Path) -> anyhow::Result<Vec<(String, Vec<String>, Vec<String>
         }
         decks.entry(parts[..pos].join("-")).or_default().insert(parts[pos].to_string(), read_list(&path)?);
     }
+    Ok(decks)
+}
+
+/// The three sets from the plans' lists, as `labels.py` and `labels2.py` built them.
+fn list_sets(dir: &Path) -> anyhow::Result<Vec<(String, Vec<String>, Vec<String>)>> {
+    let decks = plan_lists(dir)?;
     const BASIC: [&str; 6] = ["Plains", "Island", "Swamp", "Mountain", "Forest", "Wastes"];
     let empty = HashSet::new();
     let (mut ins, mut outs) = (HashSet::new(), HashSet::new());

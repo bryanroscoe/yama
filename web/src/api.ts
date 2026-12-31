@@ -483,12 +483,27 @@ export interface Found extends Card {
   same?: boolean;
   /** For a deck: its cards this one is most like. */
   like?: string[];
+  /** For a deck: what it is about that this card has too, and how many of its cards do. */
+  shares?: { what: string; cards: number }[];
+  /** For a deck: the cheapest paper printing's market price in any finish, and its day. */
+  cheapest_usd?: number;
+  cheapest_date?: string;
 }
 
-/** Cards with a free copy, then the rest, each best first (`/api/cards/{id}/similar`, `/api/decks/{id}/fits`). */
+/** Cards with a free copy, then the rest, each best first (`/api/cards/{id}/similar`). */
 export interface SimilarAnswer {
   yours: Found[];
   others: Found[];
+}
+
+/** Cards a deck could take (`/api/decks/{id}/fits`). */
+export interface FitsAnswer extends SimilarAnswer {
+  /** Strong in most decks of its colors, whatever this one is about. */
+  staples: Found[];
+  /** The deck's bracket: its owner's, else the least its Game Changers allow. */
+  bracket: number;
+  /** Every Game Changer is left out: one more would take the deck past that. */
+  no_game_changers: boolean;
 }
 
 export interface CollectionItem {

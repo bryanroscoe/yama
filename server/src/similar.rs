@@ -8,9 +8,14 @@
 //! - **Which first:** closeness × (0.25 + rating / 100)^(2 × (1 − closeness)). How close a card is
 //!   finds the ones that do the job; the rating says which of them do it well, and says less the
 //!   closer they are.
-//! - **Fitting a deck:** a card's rating, plus 40 points for each tenfold it is closer to the five
-//!   cards of the deck it is most like. On Bryan's twenty planned decks it put half of what the
-//!   plans added in the first hundred cards of the deck's colors (44% by the rating alone).
+//! - **Fitting a deck:** a card's rating, plus 50 points for each tenfold more it has of what the
+//!   deck is about ([`traits`]). Of the cards 25 published precon upgrade guides add, 17.8% are
+//!   in the first thirty, against 5% by the rating alone or with the closest cards
+//!   (`yama-server deck-fits-eval`, [`eval`]).
+//! - **Strong in most decks** comes beside it: the best rated cards of the deck's colors, which the
+//!   order above no longer puts first.
+//! - **What a deck may take:** no Game Changer that would take it past its bracket ([`Room`]), and
+//!   nothing dearer than the price asked for, unless they have a free copy.
 //! - **Yours first:** cards with a real copy no deck holds ([`free_copies`]) come apart from the
 //!   rest, so an answer starts with what can go in today.
 //!
@@ -19,11 +24,13 @@
 //! request, bound to their owner.
 
 use crate::auth::CurrentUser;
+use crate::brackets;
 use crate::cards::{CARD_COLUMNS, Card, SearchCard, with_price_and_ownership};
 use crate::decks::{Board, DeckCard};
 use crate::error::{AppError, AppResult};
 use crate::rating::{self, alike::{Alike, EVEN, JOB}};
 use crate::routes::AppState;
+use traits::{Shared, Traits};
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -39,11 +46,15 @@ const CLOSE: f64 = 0.25;
 /// none for one just like it.
 const RATING_FLOOR: f64 = 0.25;
 const RATING_POWER: f64 = 2.0;
-/// How many of a deck's cards a card is compared with (its closest), the closeness that counts as
-/// none, and what a tenfold of it is worth in rating points.
-const DECK_NEAR: usize = 5;
+/// What a tenfold more of what a deck is about is worth in rating points, the share of the best
+/// that counts as none of it, and which card is the best: the one 1% of the cards it could take beat.
+const FIT_POINTS: f64 = 50.0;
 const FIT_FLOOR: f64 = 0.03;
-const FIT_POINTS: f64 = 40.0;
+const FIT_BEST: f64 = 0.99;
+/// How far down the order a card of yours is still said to fit. A deck's colors hold thousands.
+const FIT_DEPTH: usize = 400;
+/// How many traits a suggestion names.
+const REASONS: usize = 2;
 
 /// How many cards each half of an answer holds, unless asked, and at most.
 pub const SHOWN: usize = 12;
@@ -65,6 +76,13 @@ struct Entry {
     /// The same for two cards with the same words, colors, cost, type line and size. None for a
     /// card with no words of its own.
     twin: Option<u64>,
+    name: String,
+    game_changer: bool,
+    /// Its first paper printing's day.
+    first: Option<chrono::NaiveDate>,
+    edhrec_rank: Option<i64>,
+    /// Its cheapest paper printing's market price, any finish, and the price's day.
+    cheapest: Option<(f64, String)>,
 }
 
 /// Every card a Commander deck may hold (and those not out yet), ready to be compared.
@@ -73,6 +91,7 @@ pub struct Index {
     cards: Vec<Entry>,
     at: HashMap<String, usize>,
     alike: Alike,
+    traits: Traits,
 }
 
 /// A card near another.
@@ -83,12 +102,11 @@ struct Like {
     same: bool,
 }
 
-/// A card that fits a deck: how well, in rating points, and the deck's cards it is most like.
-#[derive(Debug, Clone, PartialEq)]
+/// A card that fits a deck, and how well, in rating points.
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Fit {
     card: usize,
     points: f64,
-    like: Vec<usize>,
 }
 
 impl Index {
@@ -108,15 +126,36 @@ impl Index {
                 Some((id, (rating, index.map_or(rating, rating::points_of))))
             })
             .collect();
-        let printed: HashMap<String, (Option<String>, Option<String>, Option<String>, Option<String>)> =
-            sqlx::query_as::<_, (String, Option<String>, Option<String>, Option<String>, Option<String>)>("SELECT oracle_id, mana_cost, power, toughness, loyalty FROM cards")
-                .fetch_all(pool)
-                .await?
-                .into_iter()
-                .map(|(id, cost, power, toughness, loyalty)| (id, (cost, power, toughness, loyalty)))
-                .collect();
+        type Printed = (Option<String>, Option<String>, Option<String>, Option<String>);
+        let mut printed: HashMap<String, Printed> = HashMap::new();
+        let mut keywords: HashMap<String, Vec<String>> = HashMap::new();
+        let mut game_changers: HashSet<String> = HashSet::new();
+        #[allow(clippy::type_complexity)]
+        let rows: Vec<(String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<bool>)> =
+            sqlx::query_as("SELECT oracle_id, mana_cost, power, toughness, loyalty, keywords, game_changer FROM cards").fetch_all(pool).await?;
+        for (id, cost, power, toughness, loyalty, words, changer) in rows {
+            if changer == Some(true) {
+                game_changers.insert(id.clone());
+            }
+            if let Some(words) = words.and_then(|w| serde_json::from_str::<Vec<String>>(&w).ok()).filter(|w| !w.is_empty()) {
+                keywords.insert(id.clone(), words);
+            }
+            printed.insert(id, (cost, power, toughness, loyalty));
+        }
+        let stock: Vec<String> = sqlx::query_scalar("SELECT cards FROM precons").fetch_all(pool).await?;
         // The text work takes a second or two: off the server's request threads.
         Ok(tokio::task::spawn_blocking(move || {
+            let at: HashMap<String, usize> = facts.iter().enumerate().map(|(i, f)| (f.oracle_id.clone(), i)).collect();
+            #[derive(Deserialize)]
+            struct Stock {
+                oracle_id: Option<String>,
+            }
+            let stock: Vec<Vec<usize>> = stock
+                .iter()
+                .filter_map(|list| serde_json::from_str::<Vec<Stock>>(list).ok())
+                .map(|list| list.into_iter().filter_map(|c| at.get(&c.oracle_id?).copied()).collect())
+                .collect();
+            let traits = Traits::new(&facts, &tags, &keywords, &stock);
             let cards: Vec<Entry> = facts
                 .iter()
                 .map(|f| {
@@ -129,11 +168,22 @@ impl Index {
                         (words.split_whitespace().collect::<Vec<_>>(), f.identity, &f.type_line, printed.get(&f.oracle_id)).hash(&mut h);
                         h.finish()
                     });
-                    Entry { oracle_id: f.oracle_id.clone(), identity: f.identity, land: f.is_land(), rating, points, twin }
+                    Entry {
+                        oracle_id: f.oracle_id.clone(),
+                        identity: f.identity,
+                        land: f.is_land(),
+                        rating,
+                        points,
+                        twin,
+                        name: f.name.clone(),
+                        game_changer: game_changers.contains(&f.oracle_id),
+                        first: f.first,
+                        edhrec_rank: f.rank,
+                        cheapest: f.usd.zip(f.usd_date.clone()),
+                    }
                 })
                 .collect();
-            let at = cards.iter().enumerate().map(|(i, c)| (c.oracle_id.clone(), i)).collect();
-            Index { built_from, alike: Alike::for_swaps(&facts, &tags), cards, at }
+            Index { built_from, alike: Alike::for_swaps(&facts, &tags), cards, at, traits }
         })
         .await?)
     }
@@ -154,39 +204,68 @@ impl Index {
         out
     }
 
-    /// The cards that go best with a deck's, best first. Lands are neither read nor offered: what
-    /// lands a deck wants is a matter of its colors, not of what its cards do.
-    fn fits(&self, deck: &[usize], allowed: &dyn Fn(usize) -> bool) -> Vec<Fit> {
-        let inside: HashSet<usize> = deck.iter().copied().collect();
-        let allowed = |c: usize| !self.cards[c].land && !inside.contains(&c) && allowed(c);
-        // Each card's closest cards of the deck, closest first.
-        let mut near: HashMap<usize, Vec<(f64, usize)>> = HashMap::new();
-        let mut read: Vec<usize> = inside.iter().copied().filter(|d| !self.cards[*d].land).collect();
-        read.sort_unstable();
-        for d in read {
-            for (closeness, c) in self.alike.near(d, &EVEN, &allowed) {
-                let best = near.entry(c).or_default();
-                if best.len() < DECK_NEAR || closeness > best[best.len() - 1].0 {
-                    let at = best.partition_point(|(b, _)| *b >= closeness);
-                    best.insert(at, (closeness, d));
-                    best.truncate(DECK_NEAR);
-                }
+    /// The deck's nonland cards, each once, for [`Traits::read`]. What lands a deck wants is a
+    /// matter of its colors, not of what its cards do, so lands are neither read nor offered.
+    fn nonland(&self, deck: &[Held]) -> Vec<(usize, bool)> {
+        let mut out: Vec<(usize, bool)> = deck.iter().filter(|h| !self.cards[h.card].land).map(|h| (h.card, h.leads)).collect();
+        // A commander listed in the main deck as well is still the commander.
+        out.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+        out.dedup_by_key(|c| c.0);
+        out
+    }
+
+    /// The cards a deck could take, best fit first: those with most of what it is about, weighed
+    /// with their rating. `allowed` rules out more than lands and what the deck has.
+    fn fits(&self, deck: &[Held], allowed: &dyn Fn(usize) -> bool) -> Vec<Fit> {
+        let about = self.traits.read(&self.nonland(deck));
+        let inside: HashSet<usize> = deck.iter().map(|h| h.card).collect();
+        let scored: Vec<(usize, f64)> = (0..self.cards.len()).filter(|c| !self.cards[*c].land && !inside.contains(c) && allowed(*c)).map(|c| (c, self.traits.score(&about, c))).collect();
+        let mut scores: Vec<f64> = scored.iter().map(|s| s.1).collect();
+        scores.sort_by(f64::total_cmp);
+        let best = match scores.len() {
+            0 => 0.0,
+            n => {
+                // Between the two places the share falls between.
+                let at = (n - 1) as f64 * FIT_BEST;
+                let (low, high) = (scores[at.floor() as usize], scores[at.ceil() as usize]);
+                // A few cards in a small pool may be the only ones that share anything.
+                let best = low + (high - low) * at.fract();
+                if best > 0.0 { best } else { scores[n - 1] }
             }
-        }
-        let mut out: Vec<Fit> = near
+        };
+        let mut out: Vec<Fit> = scored
             .into_iter()
-            .map(|(card, best)| {
-                let closeness = best.iter().map(|(c, _)| c).sum::<f64>() / DECK_NEAR as f64;
-                Fit {
-                    card,
-                    points: self.cards[card].points + FIT_POINTS * (closeness + FIT_FLOOR).log10(),
-                    like: best.iter().filter(|(c, _)| *c >= CLOSE).take(2).map(|(_, d)| *d).collect(),
-                }
+            .map(|(card, score)| {
+                let share = if best > 0.0 { score / best } else { 0.0 };
+                Fit { card, points: self.cards[card].points + FIT_POINTS * (share + FIT_FLOOR).log10() }
             })
             .collect();
         out.sort_by(|a, b| b.points.total_cmp(&a.points).then(a.card.cmp(&b.card)));
         out
     }
+
+    /// Each card's closest nonland cards of the deck, up to `most`, closest first.
+    fn closest_in(&self, deck: &[Held], most: usize, allowed: &dyn Fn(usize) -> bool) -> HashMap<usize, Vec<(f64, usize)>> {
+        let mut near: HashMap<usize, Vec<(f64, usize)>> = HashMap::new();
+        for (d, _) in self.nonland(deck) {
+            for (closeness, c) in self.alike.near(d, &EVEN, allowed) {
+                let best = near.entry(c).or_default();
+                if best.len() < most || closeness > best[best.len() - 1].0 {
+                    let at = best.partition_point(|(b, _)| *b >= closeness);
+                    best.insert(at, (closeness, d));
+                    best.truncate(most);
+                }
+            }
+        }
+        near
+    }
+}
+
+/// A card of a deck, by its place in the index, and whether it is a commander.
+#[derive(Debug, Clone, Copy)]
+struct Held {
+    card: usize,
+    leads: bool,
 }
 
 /// The one [`Index`], kept while the ratings it was built from are the current ones.
@@ -252,6 +331,15 @@ pub struct Found {
     /// For a deck: the cards in it that this one is most like.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub like: Vec<String>,
+    /// For a deck: what the deck is about that this card has too.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shares: Vec<Shared>,
+    /// For a deck: its cheapest paper printing's market price in any finish, and the price's day.
+    /// `price_usd` is the printing shown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cheapest_usd: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cheapest_date: Option<String>,
 }
 
 /// Cards with a free copy, and the rest, each best first and no card in both.
@@ -261,12 +349,30 @@ pub struct Answer {
     pub others: Vec<Found>,
 }
 
+/// What a deck may take, by the two answers and the room for Game Changers they were found with.
+#[derive(Serialize)]
+pub struct Fits {
+    /// Best fit first, the ones with a free copy apart.
+    pub yours: Vec<Found>,
+    pub others: Vec<Found>,
+    /// The best rated of the rest, whatever the deck is about.
+    pub staples: Vec<Found>,
+    /// The bracket the deck is kept to: the one its owner gave it, else the least its own Game
+    /// Changers allow.
+    pub bracket: i64,
+    /// Whether every Game Changer is left out, because one more would take it past that.
+    pub no_game_changers: bool,
+}
+
 /// What an answer says of a card beside the card itself.
+#[derive(Default)]
 struct Pick {
     card: usize,
     closeness: Option<f64>,
     same: bool,
     like: Vec<usize>,
+    shares: Vec<Shared>,
+    priced: bool,
 }
 
 /// The owner's real copies of each card that no deck holds: not in a deck's box, a container a live
@@ -292,8 +398,7 @@ async fn free_copies(pool: &SqlitePool, owner: &str) -> AppResult<HashMap<String
 }
 
 /// The first `limit` picks the owner has a free copy of, and the first `limit` others.
-async fn answer(pool: &SqlitePool, owner: &str, index: &Index, picks: impl Iterator<Item = Pick>, limit: usize) -> AppResult<Answer> {
-    let free = free_copies(pool, owner).await?;
+fn halves(index: &Index, free: &HashMap<String, i64>, picks: impl Iterator<Item = Pick>, limit: usize) -> (Vec<Pick>, Vec<Pick>) {
     let (mut yours, mut others) = (Vec::new(), Vec::new());
     for p in picks {
         let half = if free.contains_key(&index.cards[p.card].oracle_id) { &mut yours } else { &mut others };
@@ -304,28 +409,37 @@ async fn answer(pool: &SqlitePool, owner: &str, index: &Index, picks: impl Itera
             break;
         }
     }
-    let ids: Vec<&str> = yours.iter().chain(&others).flat_map(|p| std::iter::once(p.card).chain(p.like.iter().copied())).map(|c| index.cards[c].oracle_id.as_str()).collect();
+    (yours, others)
+}
+
+/// Each list of picks as the answer gives them: with its card, price and copies.
+async fn found<const N: usize>(pool: &SqlitePool, owner: &str, index: &Index, free: &HashMap<String, i64>, lists: [Vec<Pick>; N]) -> AppResult<[Vec<Found>; N]> {
+    let ids: Vec<&str> = lists.iter().flatten().flat_map(|p| std::iter::once(p.card).chain(p.like.iter().copied())).map(|c| index.cards[c].oracle_id.as_str()).collect();
     let cards: Vec<Card> = sqlx::query_as(AssertSqlSafe(format!("SELECT {CARD_COLUMNS} FROM cards WHERE oracle_id IN (SELECT value FROM json_each(?))")))
         .bind(serde_json::to_string(&ids).map_err(anyhow::Error::from)?)
         .fetch_all(pool)
         .await?;
     let names: HashMap<String, String> = cards.iter().map(|c| (c.oracle_id.clone(), c.name.clone())).collect();
     let mut hits: HashMap<String, SearchCard> = with_price_and_ownership(pool, owner, cards).await?.into_iter().map(|h| (h.card.oracle_id.clone(), h)).collect();
-    let mut found = |half: Vec<Pick>| -> Vec<Found> {
-        half.into_iter()
+    // No card is in two of the lists, so each hit is taken once.
+    Ok(lists.map(|list| {
+        list.into_iter()
             .filter_map(|p| {
-                let id = &index.cards[p.card].oracle_id;
+                let entry = &index.cards[p.card];
+                let cheapest = entry.cheapest.clone().filter(|_| p.priced);
                 Some(Found {
-                    hit: hits.remove(id)?,
-                    free: free.get(id).copied().unwrap_or(0),
+                    hit: hits.remove(&entry.oracle_id)?,
+                    free: free.get(&entry.oracle_id).copied().unwrap_or(0),
                     closeness: p.closeness.map(|c| (c * 100.0).round() / 100.0),
                     same: p.same,
                     like: p.like.iter().filter_map(|d| names.get(&index.cards[*d].oracle_id).cloned()).collect(),
+                    shares: p.shares,
+                    cheapest_usd: cheapest.as_ref().map(|c| c.0),
+                    cheapest_date: cheapest.map(|c| c.1),
                 })
             })
             .collect()
-    };
-    Ok(Answer { yours: found(yours), others: found(others) })
+    }))
 }
 
 /// One of the owner's decks as both answers read it.
@@ -334,19 +448,40 @@ pub struct Deck {
     /// The colors its cards may be: its commanders', or with none those of its main deck.
     identity: u8,
     cards: Vec<DeckCard>,
+    room: Room,
+}
+
+/// The Game Changers a deck may still take without leaving its bracket.
+struct Room {
+    /// The bracket its owner gave it, else the least the Game Changers in it allow.
+    bracket: i64,
+    /// Those in it.
+    has: Vec<String>,
+}
+
+impl Room {
+    fn new(given: Option<i64>, has: Vec<String>) -> Self {
+        Self { bracket: given.unwrap_or_else(|| brackets::game_changer_floor(&has)), has }
+    }
+
+    fn takes(&self, game_changer: &str) -> bool {
+        let mut with = self.has.clone();
+        with.push(game_changer.to_string());
+        brackets::game_changer_floor(&with) <= self.bracket
+    }
 }
 
 /// The owner's own live deck, or "not found": nobody else's list is read.
 async fn deck(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<Deck> {
-    let row: Option<(String, String)> = sqlx::query_as(
-        "SELECT d.name, v.cards FROM decks d JOIN deck_versions v ON v.id = d.current_version_id AND v.deck_id = d.id
+    let row: Option<(String, String, Option<i64>)> = sqlx::query_as(
+        "SELECT d.name, v.cards, d.bracket FROM decks d JOIN deck_versions v ON v.id = d.current_version_id AND v.deck_id = d.id
           WHERE d.id = ? AND d.owner_id = ? AND d.archived = 0",
     )
     .bind(id)
     .bind(owner)
     .fetch_optional(pool)
     .await?;
-    let (name, cards) = row.ok_or(AppError::NotFound("deck"))?;
+    let (name, cards, given) = row.ok_or(AppError::NotFound("deck"))?;
     let cards: Vec<DeckCard> = serde_json::from_str(&cards).map_err(anyhow::Error::from)?;
     let lead = if cards.iter().any(|c| c.board == Board::Commander) { Board::Commander } else { Board::Main };
     let of: Vec<&str> = cards.iter().filter(|c| c.board == lead).map(|c| c.oracle_id.as_str()).collect();
@@ -356,13 +491,18 @@ async fn deck(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<Deck> {
         .bind(serde_json::to_string(&of).map_err(anyhow::Error::from)?)
         .fetch_all(pool)
         .await?;
-    Ok(Deck { name, identity: colors.iter().fold(0, |a, c| a | rating::identity_bits(c)), cards })
+    let played: Vec<&str> = cards.iter().filter(|c| c.board != Board::Side).map(|c| c.oracle_id.as_str()).collect();
+    let changers: Vec<String> = sqlx::query_scalar("SELECT name FROM cards WHERE game_changer = 1 AND oracle_id IN (SELECT value FROM json_each(?)) ORDER BY name")
+        .bind(serde_json::to_string(&played).map_err(anyhow::Error::from)?)
+        .fetch_all(pool)
+        .await?;
+    Ok(Deck { name, identity: colors.iter().fold(0, |a, c| a | rating::identity_bits(c)), cards, room: Room::new(given, changers) })
 }
 
 impl Deck {
     /// Its commanders and main deck, as places in the index.
-    fn inside(&self, index: &Index) -> Vec<usize> {
-        self.cards.iter().filter(|c| c.board != Board::Side).filter_map(|c| index.at.get(&c.oracle_id).copied()).collect()
+    fn inside(&self, index: &Index) -> Vec<Held> {
+        self.cards.iter().filter(|c| c.board != Board::Side).filter_map(|c| Some(Held { card: *index.at.get(&c.oracle_id)?, leads: c.board == Board::Commander })).collect()
     }
 }
 
@@ -379,7 +519,7 @@ pub async fn similar(st: &AppState, owner: &str, oracle_id: &str, deck_id: Optio
     let index = st.similar.get(&st.pool).await?;
     // A banned card, a token or a basic land has no place in the index, so nothing to compare.
     let Some(&i) = index.at.get(oracle_id) else { return Ok((Answer { yours: vec![], others: vec![] }, within)) };
-    let of_deck: Option<(u8, HashSet<usize>)> = within.as_ref().map(|d| (d.identity, d.inside(&index).into_iter().collect()));
+    let of_deck: Option<(u8, HashSet<usize>)> = within.as_ref().map(|d| (d.identity, d.inside(&index).into_iter().map(|h| h.card).collect()));
     let near = {
         let index = index.clone();
         tokio::task::spawn_blocking(move || {
@@ -388,21 +528,53 @@ pub async fn similar(st: &AppState, owner: &str, oracle_id: &str, deck_id: Optio
         .await
         .map_err(anyhow::Error::from)?
     };
-    let picks = near.into_iter().map(|l| Pick { card: l.card, closeness: Some(l.closeness), same: l.same, like: vec![] });
-    Ok((answer(&st.pool, owner, &index, picks, limit.clamp(1, MOST)).await?, within))
+    let picks = near.into_iter().map(|l| Pick { card: l.card, closeness: Some(l.closeness), same: l.same, ..Pick::default() });
+    let free = free_copies(&st.pool, owner).await?;
+    let (yours, others) = halves(&index, &free, picks, limit.clamp(1, MOST));
+    let [yours, others] = found(&st.pool, owner, &index, &free, [yours, others]).await?;
+    Ok((Answer { yours, others }, within))
 }
 
-/// Cards not in one of the owner's decks that would go in it: its colors, best fit first.
-pub async fn fits(st: &AppState, owner: &str, deck_id: &str, limit: usize) -> AppResult<(Answer, Deck)> {
+/// Cards not in one of the owner's decks that would go in it: its colors, best fit first. Nothing
+/// whose cheapest printing is over `max_usd`, or has no price to tell by, unless they have a free copy.
+pub async fn fits(st: &AppState, owner: &str, deck_id: &str, limit: usize, max_usd: Option<f64>) -> AppResult<(Fits, Deck)> {
+    let limit = limit.clamp(1, MOST);
     let within = deck(&st.pool, owner, deck_id).await?;
     let index = st.similar.get(&st.pool).await?;
-    let (identity, inside) = (within.identity, within.inside(&index));
-    let fits = {
-        let index = index.clone();
-        tokio::task::spawn_blocking(move || index.fits(&inside, &|c| index.cards[c].identity & !identity == 0)).await.map_err(anyhow::Error::from)?
+    let free = Arc::new(free_copies(&st.pool, owner).await?);
+    let inside = within.inside(&index);
+    let changers: HashSet<usize> = (0..index.cards.len()).filter(|c| index.cards[*c].game_changer && within.room.takes(&index.cards[*c].name)).collect();
+    let no_game_changers = changers.is_empty();
+    let identity = within.identity;
+    let lists = {
+        let (index, free) = (index.clone(), free.clone());
+        tokio::task::spawn_blocking(move || {
+            let have = |c: usize| free.contains_key(&index.cards[c].oracle_id);
+            let affordable = |c: usize| max_usd.is_none_or(|most| have(c) || index.cards[c].cheapest.as_ref().is_some_and(|(usd, _)| *usd <= most));
+            let in_colors = |c: usize| index.cards[c].identity & !identity == 0;
+            // What a price or a bracket rules out is left out of the lists, not of the measure of
+            // what the best fit is, so the order is the same whatever is asked for.
+            let order: Vec<Fit> = index.fits(&inside, &in_colors);
+            let may = |f: &&Fit| affordable(f.card) && (!index.cards[f.card].game_changer || changers.contains(&f.card));
+            let picks = order.iter().filter(may).take(FIT_DEPTH).map(|f| Pick { card: f.card, priced: true, ..Pick::default() });
+            let (mut yours, mut others) = halves(&index, &free, picks, limit);
+            let shown: HashSet<usize> = yours.iter().chain(&others).map(|p| p.card).collect();
+            let mut rest: Vec<&Fit> = order.iter().filter(may).filter(|f| !shown.contains(&f.card)).collect();
+            rest.sort_by(|a, b| index.cards[b.card].points.total_cmp(&index.cards[a.card].points).then(a.card.cmp(&b.card)));
+            let staples: Vec<Pick> = rest.into_iter().take(limit).map(|f| Pick { card: f.card, priced: true, ..Pick::default() }).collect();
+            let about = index.traits.read(&index.nonland(&inside));
+            let mut like = index.closest_in(&inside, REASONS, &|c| shown.contains(&c));
+            for p in yours.iter_mut().chain(&mut others) {
+                p.shares = index.traits.shared(&about, p.card, REASONS);
+                p.like = like.remove(&p.card).into_iter().flatten().filter(|(c, _)| *c >= CLOSE).map(|(_, d)| d).collect();
+            }
+            [yours, others, staples]
+        })
+        .await
+        .map_err(anyhow::Error::from)?
     };
-    let picks = fits.into_iter().map(|f| Pick { card: f.card, closeness: None, same: false, like: f.like });
-    Ok((answer(&st.pool, owner, &index, picks, limit.clamp(1, MOST)).await?, within))
+    let [yours, others, staples] = found(&st.pool, owner, &index, &free, lists).await?;
+    Ok((Fits { yours, others, staples, bracket: within.room.bracket, no_game_changers }, within))
 }
 
 #[derive(Deserialize)]
@@ -419,12 +591,19 @@ async fn similar_to_card(State(st): State<AppState>, CurrentUser(user): CurrentU
 #[derive(Deserialize)]
 struct FitParams {
     limit: Option<usize>,
+    max_usd: Option<f64>,
 }
 
-/// `GET /api/decks/{id}/fits?limit=`: the caller's own deck only.
-async fn fits_deck(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Query(p): Query<FitParams>) -> AppResult<Json<Answer>> {
-    Ok(Json(fits(&st, &user.id, &id, p.limit.unwrap_or(SHOWN)).await?.0))
+/// `GET /api/decks/{id}/fits?limit=&max_usd=`: the caller's own deck only.
+async fn fits_deck(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Query(p): Query<FitParams>) -> AppResult<Json<Fits>> {
+    if p.max_usd.is_some_and(|usd| !usd.is_finite() || usd <= 0.0) {
+        return Err(AppError::bad("The most a card may cost has to be more than zero."));
+    }
+    Ok(Json(fits(&st, &user.id, &id, p.limit.unwrap_or(SHOWN), p.max_usd).await?.0))
 }
+
+pub mod eval;
+mod traits;
 
 #[cfg(test)]
 mod tests;

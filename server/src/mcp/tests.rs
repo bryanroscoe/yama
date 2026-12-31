@@ -2575,8 +2575,12 @@ async fn similar_cards_are_found_for_a_card_and_for_a_deck() {
     let r: Value = serde_json::from_str(&text).unwrap();
     assert!(!err && r["deck"] == "Elf Ball" && names(&r["yours"]) == ["Elvish Mystic"], "{r}");
     assert_eq!(r["yours"][0]["most_like"][0], "Llanowar Elves", "{r}");
+    assert_eq!((r["bracket"].as_i64(), r["no_game_changers"].as_bool(), r["staples"].is_array()), (Some(2), Some(true), true), "{r}");
+    let (err, text) = call(&app, &mcp, "find_similar_cards", json!({"deck": "Elf Ball", "max_usd": 1})).await;
+    let r: Value = serde_json::from_str(&text).unwrap();
+    assert!(!err && names(&r["yours"]) == ["Elvish Mystic"] && names(&r["others"]).is_empty(), "no price to tell by: {r}");
 
-    for (args, says) in [(json!({}), "a card, a deck"), (json!({"card": "Llanowar Elvs"}), "doesn't know"), (json!({"deck": "Nobody's"}), "not found")] {
+    for (args, says) in [(json!({}), "a card, a deck"), (json!({"card": "Llanowar Elvs"}), "doesn't know"), (json!({"deck": "Nobody's"}), "not found"), (json!({"deck": "Elf Ball", "max_usd": 0}), "more than zero"), (json!({"card": "Llanowar Elves", "max_usd": 5}), "for a deck")] {
         let (err, text) = call(&app, &mcp, "find_similar_cards", args).await;
         assert!(err && text.contains(says), "{text}");
     }

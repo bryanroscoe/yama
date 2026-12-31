@@ -206,6 +206,78 @@ async fn a_deck_is_offered_cards_like_its_own_in_its_colors() {
     }
 }
 
+/// Give a card a market price in its one printing, and maybe the Game Changer flag.
+async fn set(pool: &SqlitePool, card: &str, usd: Option<f64>, game_changer: bool) {
+    sqlx::query("UPDATE cards SET game_changer = ? WHERE oracle_id = ?").bind(game_changer).bind(card).execute(pool).await.unwrap();
+    if let Some(usd) = usd {
+        sqlx::query("INSERT INTO price_latest (scryfall_id, date, usd) VALUES (?, '2026-12-30', ?)").bind(format!("p-{card}")).bind(usd).execute(pool).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_deck_is_told_why_a_card_fits_and_what_is_strong_anywhere() {
+    let (app, pool) = app().await;
+    seed(&pool).await;
+    let (me, token) = user(&pool, "me@example.com").await;
+    let deck = deck_of(&pool, &me, &["llanowar", "land"]).await;
+    let (_, r) = send(&app, Method::GET, &format!("/api/decks/{deck}/fits?limit=2"), Some(&token), None).await;
+    // The deck is Elves: they come first, and the best rated of the rest stands apart.
+    let mut first = ids(&r["others"]);
+    first.sort_unstable();
+    assert_eq!(first, ["hierarch", "mystic"], "{r}");
+    assert_eq!(r["others"][0]["shares"][0], serde_json::json!({"what": "Elf", "cards": 2}), "{r}");
+    assert_eq!(ids(&r["staples"]), ["beast", "gift"], "{r}");
+    assert!(r["staples"][0].get("shares").is_none() && r["staples"][0].get("like").is_none(), "{r}");
+}
+
+#[tokio::test]
+async fn a_price_and_a_bracket_rule_cards_out() {
+    let (app, pool) = app().await;
+    seed(&pool).await;
+    let (me, token) = user(&pool, "me@example.com").await;
+    for (card, usd, changer) in [("mystic", Some(0.5), false), ("hierarch", Some(30.0), false), ("beast", Some(2.0), true), ("gift", Some(40.0), false), ("draw", None, false)] {
+        set(&pool, card, usd, changer).await;
+    }
+    let deck = deck_of(&pool, &me, &["llanowar", "land"]).await;
+    copy(&pool, &me, "gift", false, None).await;
+    let ask = async |more: &str| send(&app, Method::GET, &format!("/api/decks/{deck}/fits?limit=40{more}"), Some(&token), None).await;
+    let every = |r: &Value| -> Vec<String> { ["yours", "others", "staples"].iter().flat_map(|l| ids(&r[*l]).into_iter().map(str::to_string)).collect() };
+    let has = |r: &Value, id: &str| every(r).iter().any(|c| c == id);
+
+    // With no Game Changer in it and no bracket given, it is Bracket 2 and is offered none.
+    let (_, r) = ask("").await;
+    assert_eq!((r["bracket"].as_i64(), r["no_game_changers"].as_bool()), (Some(2), Some(true)), "{r}");
+    assert!(!has(&r, "beast") && has(&r, "hierarch") && has(&r, "draw"), "{r}");
+    let hierarch = r["others"].as_array().unwrap().iter().find(|c| c["oracle_id"] == "hierarch").unwrap();
+    assert_eq!((hierarch["cheapest_usd"].as_f64(), hierarch["cheapest_date"].as_str()), (Some(30.0), Some("2026-12-30")), "{hierarch}");
+    sqlx::query("UPDATE decks SET bracket = 3 WHERE id = ?").bind(&deck).execute(&pool).await.unwrap();
+    let (_, r) = ask("").await;
+    assert_eq!((r["bracket"].as_i64(), r["no_game_changers"].as_bool(), has(&r, "beast")), (Some(3), Some(false), true), "{r}");
+
+    // At most $5: not the dear one, nor one with no price to tell by, but still a free copy of theirs.
+    let (_, r) = ask("&max_usd=5").await;
+    assert!(has(&r, "mystic") && has(&r, "beast") && !has(&r, "hierarch") && !has(&r, "draw"), "{r}");
+    assert_eq!(ids(&r["yours"]), ["gift"], "{r}");
+    for bad in ["&max_usd=0", "&max_usd=-1", "&max_usd=NaN"] {
+        assert_eq!(ask(bad).await.0, StatusCode::BAD_REQUEST, "{bad}");
+    }
+}
+
+#[test]
+fn a_deck_takes_the_game_changers_its_bracket_has_room_for() {
+    let has = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    assert!(!Room::new(None, vec![]).takes("Rhystic Study"));
+    assert!(!Room::new(Some(1), vec![]).takes("Rhystic Study"));
+    assert!(Room::new(Some(3), vec![]).takes("Rhystic Study"));
+    // Bracket 3 has room for three, and for no fast mana.
+    assert!(!Room::new(Some(3), vec![]).takes("Ancient Tomb"));
+    assert!(!Room::new(None, has(&["Rhystic Study", "Demonic Tutor", "Mana Drain"])).takes("Vampiric Tutor"));
+    assert!(Room::new(None, has(&["Rhystic Study", "Demonic Tutor"])).takes("Mana Drain"));
+    // A deck already past what it was given gets no more; Bracket 5 takes any.
+    assert!(!Room::new(Some(2), has(&["Rhystic Study"])).takes("Mana Drain"));
+    assert!(Room::new(Some(5), has(&["Ancient Tomb"; 6])).takes("Mox Opal"));
+}
+
 #[tokio::test]
 async fn a_rebuild_of_the_ratings_is_read_without_making_anyone_wait() {
     let st = state().await;
