@@ -75,13 +75,13 @@ const HOW: [&str; 46] = [
     "full-refund", "manaless-value", "repeatable-crime", "synergy-commander", "protects-self", "donate",
 ];
 
-fn says_how(slug: &str) -> bool {
+pub fn says_how(slug: &str) -> bool {
     HOW.contains(&slug) || slug.starts_with("scales-with-") || slug.starts_with("donate-")
 }
 
 /// A card's own job: a removal spell that hands its target's controller a land (Path to Exile) is
 /// tagged as ramp and a land tutor for it, which it isn't for whoever casts it.
-fn own_job(tags: &[String]) -> impl Iterator<Item = &String> {
+pub fn own_job(tags: &[String]) -> impl Iterator<Item = &String> {
     let gives_land = tags.iter().any(|t| t == "donate-rampant-growth") && tags.iter().any(|t| t.starts_with("removal") || t == "sweeper" || t == "strip-mine");
     tags.iter().filter(move |t| !(gives_land && (["ramp", "land-ramp", "multi-land-ramp"].contains(&t.as_str()) || t.starts_with("tutor"))))
 }

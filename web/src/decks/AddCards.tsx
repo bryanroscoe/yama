@@ -1,13 +1,14 @@
 // Add cards (Edit the list): search Yama's cards and put one in the list, or take it out, with
 // one press. The list stays text: a press changes a line of it (addToList, removeFromList), so
 // typing, pasting and searching all edit the same thing and the unsaved-changes guard sees them.
-import { useQuery } from "@tanstack/react-query";
-import { addToList, countInList, identityName, MAYBE, removeFromList } from "@yama/core";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { addToList, countInList, identityName, MAYBE, removeFromList, usd } from "@yama/core";
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { api, type Found, type SearchResult, type SimilarAnswer } from "../api";
+import { api, type Found, type FitsAnswer, type SearchResult } from "../api";
 import { HelpPopover } from "../components/HelpPopover";
+import { priceDay } from "../components/PriceHistory";
 import { RatingMark } from "../components/RatingMark";
-import { Button, CardImage, EmptyState, ErrorText, Loading, ManaCost, ShowMore } from "../components/ui";
+import { Button, CardImage, EmptyState, ErrorText, Loading, ManaCost, Segmented, ShowMore } from "../components/ui";
 import { identityQuery } from "../lab/logic";
 import { offlineSearch } from "../offline/cards";
 import { anyNumber, fitFor, inListText, moreText, ownedText, type Hit } from "./cardFit";
@@ -19,6 +20,33 @@ const PLACES: Record<string, string> = { main: "the list", side: "the sideboard"
 const SHOWN = 12;
 /** How many of "Cards that fit this deck" show before "Show all": the list itself is below them. */
 const FITS_SHOWN = 4;
+/** The most an offered card may cost, kept on this device. */
+const MOST_KEY = "yama.fits.most";
+const MOST: readonly (readonly [number | null, string])[] = [[null, "Any price"], [20, "Up to $20"], [5, "Up to $5"]];
+
+function readMost(): number | null {
+  try {
+    const kept = Number(localStorage.getItem(MOST_KEY));
+    return MOST.some(([usd]) => usd === kept) ? kept : null;
+  } catch {
+    return null;
+  }
+}
+
+function keepMost(most: number | null) {
+  try {
+    if (most === null) localStorage.removeItem(MOST_KEY);
+    else localStorage.setItem(MOST_KEY, String(most));
+  } catch {
+    /* storage off */
+  }
+}
+
+/** Why a card is offered: what it shares with the deck, else the deck's cards it is most like. */
+function reason({ shares, like }: Pick<Found, "shares" | "like">): string {
+  if (shares?.length) return `Shares ${shares.map((s, i) => `${s.what} (${s.cards}${i ? "" : " cards"})`).join(" and ")} with this deck. `;
+  return like?.length ? `Like ${like.join(" and ")}. ` : "";
+}
 
 const isNetworkError = (e: unknown) => e instanceof TypeError || !navigator.onLine;
 
@@ -62,16 +90,23 @@ export function AddCards({ deckId, text, onChange, identity, disabled = false, n
     enabled: query.length > 0,
     placeholderData: (prev) => prev,
   });
-  // Cards like the deck's own, by its saved list (server/src/similar.rs), asked again each time this
+  const [most, setMost] = useState(readMost);
+  // Cards that go with the deck's own, by its saved list (server/src/similar.rs), asked again each time this
   // opens: a save, here or on another device, changes them. An extra: a failure, or no connection,
   // leaves the search as it was.
   const suggested = useQuery({
-    queryKey: ["search", "fits", deckId],
-    queryFn: ({ signal }) => api<SimilarAnswer>(`/api/decks/${encodeURIComponent(deckId!)}/fits`, { signal }),
+    queryKey: ["search", "fits", deckId, most],
+    queryFn: ({ signal }) => api<FitsAnswer>(`/api/decks/${encodeURIComponent(deckId!)}/fits${most === null ? "" : `?max_usd=${most}`}`, { signal }),
     enabled: !!deckId,
+    // Another price keeps what's there until its answer is in; another deck's cards are never shown.
+    placeholderData: (kept, last) => (last?.queryKey[2] === deckId ? keepPreviousData(kept) : undefined),
     staleTime: 0,
     retry: false,
   });
+  // While another price's answer is on its way, what's there keeps to it too.
+  const waiting = suggested.isPlaceholderData;
+  const keep = (cards: Found[] = []) => (waiting && most !== null ? cards.filter((c) => c.free > 0 || (c.cheapest_usd != null && c.cheapest_usd <= most)) : cards);
+  const offered = suggested.data && { ...suggested.data, yours: keep(suggested.data.yours), others: keep(suggested.data.others), staples: keep(suggested.data.staples) };
   const hits = ((results.data?.cards ?? []) as Hit[]).slice(0, SHOWN);
   const [said, setSaid] = useState("");
   // A press can take its own button away (Add, on a card a deck holds once). Focus then goes to
@@ -105,8 +140,8 @@ export function AddCards({ deckId, text, onChange, identity, disabled = false, n
     setSaid(`Put ${c.name} under Considering.`);
   };
 
-  /** A card with its buttons. One offered to the deck says which of its cards it is most like, and its rating. */
-  const row = (c: Hit & { like?: string[] }, offered = false) => {
+  /** A card with its buttons. One offered to the deck says why, what it costs and its rating. */
+  const row = (c: Hit & Partial<Found>, offered = false) => {
     const main = countInList(text, c.name, "main");
     const side = countInList(text, c.name, "side");
     const leads = countInList(text, c.name, "commander") > 0;
@@ -129,7 +164,8 @@ export function AddCards({ deckId, text, onChange, identity, disabled = false, n
           </span>
           <span className="small dim">{c.type_line}</span>
           <span className="small">
-            {offered && c.like && <span className="dim">Like {c.like.join(" and ")}. </span>}
+            {offered && <span className="dim">{reason(c)}</span>}
+            {offered && !c.free && <span className="dim">{c.cheapest_usd != null && c.cheapest_date ? `From ${usd(c.cheapest_usd)} (${priceDay(c.cheapest_date)}). ` : "No market price. "}</span>}
             {/* An offered card fits the saved list: said only when the one being edited rules it out. */}
             {fit.text && !(offered && fit.ok) && <span className={fit.ok ? "dim" : "edit-list-hit-warn"}>{fit.text}. </span>}
             {owned && <span className={c.owned ? "edit-list-hit-own" : "dim"}>{owned}.</span>}
@@ -205,16 +241,26 @@ export function AddCards({ deckId, text, onChange, identity, disabled = false, n
           {moreText(results.data.total, hits.length) && <p className="small dim edit-list-add-note">{moreText(results.data.total, hits.length)}</p>}
         </>
       )}
-      {!query && suggested.data && suggested.data.yours.length + suggested.data.others.length > 0 && (
+      {!query && offered && (most !== null || offered.yours.length + offered.others.length > 0) && (
         <>
           <div className="help-heading">
             <h3>Cards that fit this deck</h3>
             <HelpPopover label="how these are found">
-              <p>Cards in this deck's colors most like the ones it already plays, by Scryfall's role tags and the rules text, weighed with their rating. They go by its saved list, and lands aren't offered.</p>
+              <p>Yama reads what this deck has more of than other decks do: card types, keywords and what its cards are for, by Scryfall's role tags. The cards here share the most of that, weighed with their rating. They go by its saved list, and lands aren't offered.</p>
+              <p>Show all adds cards that are strong in most decks of these colors.</p>
+              {offered.bracket != null && (
+                <p>
+                  {offered.no_game_changers
+                    ? `Game Changers are left out: one more would take this deck past Bracket ${offered.bracket}.`
+                    : `A Game Changer is offered only if the deck stays in Bracket ${offered.bracket} with it.`}
+                </p>
+              )}
+              <p>A price is the cheapest printing's market price at TCGplayer, from Scryfall, on the day it gives. A limit doesn't hide cards you have a free copy of.</p>
               <p>A place to start looking, not a test: Yama hasn't played the deck with them.</p>
             </HelpPopover>
           </div>
-          <Fits data={suggested.data} row={(c) => row(c, true)} />
+          <Segmented compact label="The most a card may cost" value={most} options={MOST} onChange={(next) => { setMost(next); keepMost(next); }} />
+          <Fits data={offered} waiting={waiting} row={(c) => row(c, true)} />
         </>
       )}
       <p className="visually-hidden" role="status">{said}</p>
@@ -222,12 +268,13 @@ export function AddCards({ deckId, text, onChange, identity, disabled = false, n
   );
 }
 
-/** What fits the deck: the first few, yours before any other, then all of both. */
-function Fits({ data: { yours, others }, row }: { data: SimilarAnswer; row: (c: Found) => ReactNode }) {
+/** What fits the deck: the first few, yours before any other, then all of both and what's strong anywhere. */
+function Fits({ data: { yours, others, staples = [] }, waiting, row }: { data: FitsAnswer; waiting: boolean; row: (c: Found) => ReactNode }) {
   const [all, setAll] = useState(false);
-  const total = yours.length + others.length;
-  const few = (yours.length ? yours : others).slice(0, FITS_SHOWN);
-  const groups = all ? [{ title: "Yours, not in a deck", cards: yours }, { title: "Others", cards: others }].filter((g) => g.cards.length) : [{ title: null, cards: few }];
+  const total = yours.length + others.length + staples.length;
+  const few = [...yours, ...others].slice(0, FITS_SHOWN);
+  const groups = all ? [{ title: "Yours, not in a deck", cards: yours }, { title: "Others", cards: others }, { title: "Strong in most decks", cards: staples }].filter((g) => g.cards.length) : [{ title: null, cards: few }];
+  if (total === 0) return waiting ? <Loading small>Looking…</Loading> : <EmptyState variant="compact">Nothing at that price.</EmptyState>;
   return (
     <>
       {groups.map((g) => (

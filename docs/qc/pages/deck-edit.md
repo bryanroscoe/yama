@@ -9,8 +9,8 @@ files:
   - web/src/decks/AddCards.tsx
   - web/src/components/SearchPicker.tsx
   - web/src/components/search-picker.css
-looked: 2026-12-28 e4fd4175d6d0 local copy with a seeded account, laptop and phone; also a draft whose new commander rules out what was offered
-worked: 2026-12-28 e4fd4175d6d0 local copy with a seeded account, laptop and phone; also a draft whose new commander rules out what was offered
+looked: 2026-12-31 fb8eb6f24ecf local copy with card data only and a made-up account, laptop and phone
+worked: 2026-12-31 fb8eb6f24ecf local copy with card data only and a made-up account, laptop and phone
 ---
 
 The list as text, with a card search beside it that adds or removes in one press.
@@ -18,7 +18,8 @@ The list as text, with a card search beside it that adds or removes in one press
 ## Works
 
 - Add and remove a card from the search; the text and the count follow.
-- With nothing typed, Cards that fit this deck shows four, yours first; Add puts one in the text, and typing a search takes their place.
+- With nothing typed, Cards that fit this deck shows four, yours first, each with why it's there and what it costs; Add puts one in the text, and typing a search takes their place.
+- Show all adds the rest and Strong in most decks. A price limit hides dearer cards, but none you have a free copy of, and is still set after a reload.
 - A line that matches nothing is named, and nothing else is lost.
 - Leaving with changes asks first. Save makes a new version in History.
 

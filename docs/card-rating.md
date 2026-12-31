@@ -195,10 +195,10 @@ each with the cards you have a free copy of first and the rest after them:
   they are. A card with the same words, colors, cost, type and size under another name (Llanowar Elves and
   Elvish Mystic) comes first and is marked. With a deck of yours, only cards in its colors that it
   doesn't have.
-- **What would fit this deck?** (`GET /api/decks/{id}/fits`.) A card's rating, plus 40 points for
-  each tenfold it is closer to the five cards of the deck it is most like (its commanders and main
-  deck, lands aside), with those cards named. Only cards in the deck's colors that it doesn't have,
-  and no lands: which lands a deck wants is a matter of its colors.
+- **What would fit this deck?** (`GET /api/decks/{id}/fits`.) A card's rating, plus 50 points for
+  each tenfold more it has of what the deck is about ("What would fit this deck?", below). Only cards
+  in the deck's colors that it doesn't have, and no lands: which lands a deck wants is a matter of
+  its colors.
 
 Both read the closeness a little differently from the estimate (`Alike::for_swaps`):
 
@@ -208,8 +208,7 @@ Both read the closeness a little differently from the estimate (`Alike::for_swap
   Plowshares was closer to Nature's Claim, which also gains its target's controller life, than to
   Path to Exile.
 - **A card's own job only.** A removal spell that hands over a land isn't ramp for whoever casts it.
-- **For a card**, closeness is 70% tags and 30% text, and a mana value apart costs e^−0.15. A deck's
-  fits keep the even halves and e^−0.2, which found more of what Bryan's plans add.
+- **For a card**, closeness is 70% tags and 30% text, and a mana value apart costs e^−0.15.
 
 A **free** copy is a real one, not a proxy, that no deck holds: not in a deck's box, a box or binder
 a deck is linked to, its swappable spares, or a section inside one of those. It shows on a card's page and sheet, on Edit the list until something is typed, and in
@@ -227,14 +226,73 @@ cards they weren't:
   50% with the order first tried and 39% by the closeness before v6. These pairs are near copies,
   often of cards nobody plays, so they say little about which swap is worth making.
 
-For decks, on the twenty Bryan has plans for, 49% of what the plans add is in the first hundred
-cards in the deck's colors, against 44% by the rating alone, and the median add is 136th instead of 192nd. That is a place to
-start looking: it reads words, not games, and it can't tell a card a deck lacks from one it has
-enough of.
-
 **Kept in memory.** Both read one index of every Commander card's words and tags, built from the
 card tables on first use and again after the ratings are rebuilt, while the old one still answers.
 Card data only: decks and copies are read for each request, for their owner alone.
+
+## What would fit this deck?
+
+Bryan, 30 Dec 2026: "any features that would be nice to make our deck building and suggestions more
+accurate". Until 31 Dec a card fitted by its closeness to the five cards of the deck it was most
+like. Tested on what people really add to decks, that did no better than the rating alone, so it was
+replaced.
+
+**What a deck is about** (`server/src/similar/traits.rs`). A card's traits are its role tags (what it
+does, not how), the words of its type line and its keywords. A trait stands out when more of the
+deck has it than usual, where usual is the larger of its share of all nonland cards and its average
+share of the stock precons. The second matters: against all cards alone, every deck looked built
+around mana rocks, because every deck has some. With n nonland cards (a commander counts three
+times), k of them with the trait, and u its usual share:
+
+- lift = ln((k + 10u) / (n + 10) / u), never under 0, and 0 when k is under 2;
+- weight = √k × lift²;
+- a card's score = the weights of its traits, over the square root of how many it has (at least 3);
+- points = rating + 50 × log10(score ÷ the score 1% of the deck's possible cards beat + 0.03).
+
+**What is shown with it.**
+
+- Why: the two traits it shares that stand out most and have words a player would use, with how many
+  of the deck's cards have them. A tag without such words still counts, and isn't said.
+- Yours: cards you have a free copy of, from the first 400 in the order.
+- Strong in most decks: the best rated of the rest. The order above puts the deck first, so these no
+  longer come up by themselves.
+- No Game Changer that would take the deck past its bracket: the one you gave it, else the least its
+  own Game Changers allow. A deck with none and no bracket is offered none.
+- A price limit, if you choose one, on the cheapest paper printing's market price. A card with no
+  price is left out then, because it can't be told. Your free copies always show.
+
+**Measured** (31 Dec 2026, `yama-server deck-fits-eval --guides DIR --lists DIR`). The share of the
+cards added to a deck that are among the first 10, 30 and 100 it would be offered, each deck counting
+the same:
+
+| Order | Guides: 10, 30, 100 | Bryan's plans: 10, 30, 100 |
+|---|---|---|
+| EDHREC rank | 3.6%, 6.0%, 13.7% | 6.2%, 25.7%, 45.9% |
+| Rating | 2.5%, 5.3%, 14.5% | 17.6%, 28.2%, 43.4% |
+| Closest five cards (before) | 1.4%, 5.2%, 18.7% | 11.5%, 24.8%, 49.0% |
+| What fits (now) | 9.2%, 17.8%, 33.5% | 8.8%, 17.4%, 32.5% |
+| Two that fit to one strong anywhere | 7.5%, 15.3%, 31.4% | 12.8%, 28.8%, 51.3% |
+| What fits, as offered | 9.6%, 17.3%, 33.2% | 7.8%, 16.4%, 31.0% |
+| Two to one, as offered | 8.6%, 15.6%, 32.7% | 11.4%, 25.2%, 47.5% |
+
+**As offered** leaves out the Game Changers a deck's bracket has no room for, as the page does, and
+still counts the ones that were added as missed: a guide's deck by its own Game Changers, a plan's as
+Bracket 4 where that is what it was for. The other rows are of every card, so they compare alike. Two
+to one is what a reader of both lists would see; the page shows them apart.
+
+- **Guides** are what published upgrade guides add to 25 precons (792 cards), as collected in
+  [dan-blanchard/mtg-skills](https://github.com/dan-blanchard/mtg-skills) (0BSD,
+  `docs/plans/precon-audit`, at aa2e7ff). Only cards out by the day a guide was written count. The
+  settings were compared on two halves of the 25, and the chosen ones did about as well on each
+  (18.9% and 16.1% in the first 30, in the prototype).
+- **Bryan's plans** (20 decks, 587 cards) were made with Yama's rating in hand, so they favor it and
+  can't fairly judge a change away from it. That is why the staples are shown as well: the two lists
+  together find about as much of the plans as the old order did, and three times as much of the guides.
+- **Tried and dropped**: the rules text's words, closeness to the commander or to the five nearest
+  cards on top, what similar precons play, and a heavier commander. None helped both halves.
+
+It reads words, not games. It can't tell a card a deck lacks from one it has enough of, and guides
+agree with each other only in part, so a card missing from them isn't wrong.
 
 ## Where it shows
 

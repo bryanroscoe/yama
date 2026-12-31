@@ -5,8 +5,8 @@ routes:
 files:
   - web/src/pages/WhatsNew.tsx
   - web/src/whatsNew.ts
-looked: 2026-12-30 b9edf2811edd local copy, laptop and phone, first screens
-worked: 2026-12-29 77103eb2c228 every step, laptop and phone
+looked: 2026-12-31 e4c11e7b266b local copy with card data only and a made-up account, laptop and phone
+worked: 2026-12-31 e4c11e7b266b local copy with card data only and a made-up account, laptop and phone
 ---
 
 What shipped, in plain sentences.
