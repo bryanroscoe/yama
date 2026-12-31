@@ -14,6 +14,8 @@
 //!
 //! Each deck counts the same, however many cards were added to it. Only cards it could be offered
 //! count: in its colors, not a land, not in it already, and out by the day the guide was written.
+//! A Game Changer the deck's bracket has no room for counts as added and never as found in "as
+//! offered", which is the list people see; the other orders are of every card, to compare them alike.
 
 use super::*;
 use crate::rating::eval::plan_lists;
@@ -33,6 +35,8 @@ struct Case {
     deck: Vec<Held>,
     adds: HashSet<usize>,
     by: Option<NaiveDate>,
+    /// The bracket the additions were for, when they say.
+    bracket: Option<i64>,
 }
 
 /// One order's share of the adds found by each of [`DEPTHS`], as percent.
@@ -123,7 +127,7 @@ async fn guides(pool: &SqlitePool, index: &Index, dir: &std::path::Path) -> anyh
             .filter_map(|c| Some(Held { card: *index.at.get(&c.oracle_id?)?, leads: c.board == "commander" }))
             .collect();
         let released = released.as_deref().and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
-        out.push(Case { deck, adds: table_cards(&text, "Recommended adds").iter().filter_map(|n| find(&names, n)).collect(), by: last_day(section(&text, "Sources")).max(released) });
+        out.push(Case { deck, adds: table_cards(&text, "Recommended adds").iter().filter_map(|n| find(&names, n)).collect(), by: last_day(section(&text, "Sources")).max(released), bracket: None });
     }
     Ok(out)
 }
@@ -143,10 +147,11 @@ async fn plans(pool: &SqlitePool, index: &Index, dir: &std::path::Path) -> anyho
     Ok(plan_lists(dir)?
         .into_iter()
         .filter_map(|(id, steps)| {
-            let (stock, plan) = (steps.get("1")?, steps.get("4").or(steps.get("3"))?);
+            // Step 4 is the plan for Bracket 4.
+            let (stock, plan, bracket) = (steps.get("1")?, steps.get("4").or(steps.get("3"))?, steps.contains_key("4").then_some(4));
             let lead = leads.get(&id).or_else(|| leads.iter().find(|(k, _)| plain(k) == plain(&id)).map(|(_, v)| v));
             let deck = stock.iter().filter_map(|n| find(&names, n)).map(|card| Held { card, leads: lead.is_some_and(|l| l.contains(&card)) }).collect();
-            Some(Case { deck, adds: plan.difference(stock).filter_map(|n| find(&names, n)).collect(), by: None })
+            Some(Case { deck, adds: plan.difference(stock).filter_map(|n| find(&names, n)).collect(), by: None, bracket })
         })
         .collect())
 }
@@ -163,8 +168,14 @@ fn orders(index: &Index, case: &Case, allowed: &dyn Fn(usize) -> bool) -> Vec<(&
     let fits: Vec<usize> = index.fits(&case.deck, allowed).into_iter().map(|f| f.card).collect();
     let (most, points, floor) = BEFORE;
     let near = index.closest_in(&case.deck, most, allowed);
-    let closest = by(&|c| index.cards[c].points + points * (near.get(&c).map_or(0.0, |n| n.iter().map(|n| n.0).sum::<f64>()) / most as f64 + floor).log10());
-    // Two of what fits for one that is strong anywhere, as Edit the list shows both.
+    let mut closest = by(&|c| index.cards[c].points + points * (near.get(&c).map_or(0.0, |n| n.iter().map(|n| n.0).sum::<f64>()) / most as f64 + floor).log10());
+    // It never offered a card like none of the deck's.
+    closest.retain(|c| near.contains_key(c));
+    let changers = case.deck.iter().map(|h| &index.cards[h.card]).filter(|c| c.game_changer).map(|c| c.name.clone()).collect();
+    let room = Room::new(case.bracket, changers);
+    let offered = |order: &[usize]| -> Vec<usize> { order.iter().copied().filter(|c| !index.cards[*c].game_changer || room.takes(&index.cards[*c].name)).collect() };
+    // Two of what fits for one that is strong anywhere: what a reader of both lists would see,
+    // though they are shown apart.
     let mut both = Vec::with_capacity(fits.len());
     let mut seen = HashSet::new();
     let (mut f, mut r) = (fits.iter(), rating.iter());
@@ -178,7 +189,7 @@ fn orders(index: &Index, case: &Case, allowed: &dyn Fn(usize) -> bool) -> Vec<(&
             None => break,
         }
     }
-    vec![("EDHREC rank", by(&|c| -(index.cards[c].edhrec_rank.unwrap_or(i64::MAX) as f64))), ("rating", rating), ("closest five cards (before 31 Dec 2026)", closest), ("what fits", fits), ("two that fit to one strong anywhere", both)]
+    vec![("EDHREC rank", by(&|c| -(index.cards[c].edhrec_rank.unwrap_or(i64::MAX) as f64))), ("rating", rating), ("closest five cards (before 31 Dec 2026)", closest), ("what fits", fits.clone()), ("two that fit to one strong anywhere", both.clone()), ("what fits, as offered", offered(&fits)), ("two to one, as offered", offered(&both))]
 }
 
 fn measure(index: &Index, name: &'static str, cases: Vec<Case>) -> Set {

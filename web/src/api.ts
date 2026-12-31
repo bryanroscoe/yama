@@ -496,14 +496,14 @@ export interface SimilarAnswer {
   others: Found[];
 }
 
-/** Cards a deck could take (`/api/decks/{id}/fits`). */
+/** Cards a deck could take (`/api/decks/{id}/fits`). A server from before 31 Dec 2026 gives only the two halves. */
 export interface FitsAnswer extends SimilarAnswer {
   /** Strong in most decks of its colors, whatever this one is about. */
-  staples: Found[];
+  staples?: Found[];
   /** The deck's bracket: its owner's, else the least its Game Changers allow. */
-  bracket: number;
+  bracket?: number;
   /** Every Game Changer is left out: one more would take the deck past that. */
-  no_game_changers: boolean;
+  no_game_changers?: boolean;
 }
 
 export interface CollectionItem {

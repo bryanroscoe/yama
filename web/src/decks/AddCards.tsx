@@ -103,6 +103,10 @@ export function AddCards({ deckId, text, onChange, identity, disabled = false, n
     staleTime: 0,
     retry: false,
   });
+  // While another price's answer is on its way, what's there keeps to it too.
+  const waiting = suggested.isPlaceholderData;
+  const keep = (cards: Found[] = []) => (waiting && most !== null ? cards.filter((c) => c.free > 0 || (c.cheapest_usd != null && c.cheapest_usd <= most)) : cards);
+  const offered = suggested.data && { ...suggested.data, yours: keep(suggested.data.yours), others: keep(suggested.data.others), staples: keep(suggested.data.staples) };
   const hits = ((results.data?.cards ?? []) as Hit[]).slice(0, SHOWN);
   const [said, setSaid] = useState("");
   // A press can take its own button away (Add, on a card a deck holds once). Focus then goes to
@@ -237,24 +241,26 @@ export function AddCards({ deckId, text, onChange, identity, disabled = false, n
           {moreText(results.data.total, hits.length) && <p className="small dim edit-list-add-note">{moreText(results.data.total, hits.length)}</p>}
         </>
       )}
-      {!query && suggested.data && (most !== null || suggested.data.yours.length + suggested.data.others.length > 0) && (
+      {!query && offered && (most !== null || offered.yours.length + offered.others.length > 0) && (
         <>
           <div className="help-heading">
             <h3>Cards that fit this deck</h3>
             <HelpPopover label="how these are found">
               <p>Yama reads what this deck has more of than other decks do: card types, keywords and what its cards are for, by Scryfall's role tags. The cards here share the most of that, weighed with their rating. They go by its saved list, and lands aren't offered.</p>
               <p>Show all adds cards that are strong in most decks of these colors.</p>
-              <p>
-                {suggested.data.no_game_changers
-                  ? `Game Changers are left out: one more would take this deck past Bracket ${suggested.data.bracket}.`
-                  : `A Game Changer is offered only if the deck stays in Bracket ${suggested.data.bracket} with it.`}
-              </p>
+              {offered.bracket != null && (
+                <p>
+                  {offered.no_game_changers
+                    ? `Game Changers are left out: one more would take this deck past Bracket ${offered.bracket}.`
+                    : `A Game Changer is offered only if the deck stays in Bracket ${offered.bracket} with it.`}
+                </p>
+              )}
               <p>A price is the cheapest printing's market price at TCGplayer, from Scryfall, on the day it gives. A limit doesn't hide cards you have a free copy of.</p>
               <p>A place to start looking, not a test: Yama hasn't played the deck with them.</p>
             </HelpPopover>
           </div>
           <Segmented compact label="The most a card may cost" value={most} options={MOST} onChange={(next) => { setMost(next); keepMost(next); }} />
-          <Fits data={suggested.data} row={(c) => row(c, true)} />
+          <Fits data={offered} waiting={waiting} row={(c) => row(c, true)} />
         </>
       )}
       <p className="visually-hidden" role="status">{said}</p>
@@ -263,12 +269,12 @@ export function AddCards({ deckId, text, onChange, identity, disabled = false, n
 }
 
 /** What fits the deck: the first few, yours before any other, then all of both and what's strong anywhere. */
-function Fits({ data: { yours, others, staples }, row }: { data: FitsAnswer; row: (c: Found) => ReactNode }) {
+function Fits({ data: { yours, others, staples = [] }, waiting, row }: { data: FitsAnswer; waiting: boolean; row: (c: Found) => ReactNode }) {
   const [all, setAll] = useState(false);
   const total = yours.length + others.length + staples.length;
   const few = [...yours, ...others].slice(0, FITS_SHOWN);
   const groups = all ? [{ title: "Yours, not in a deck", cards: yours }, { title: "Others", cards: others }, { title: "Strong in most decks", cards: staples }].filter((g) => g.cards.length) : [{ title: null, cards: few }];
-  if (total === 0) return <EmptyState variant="compact">Nothing at that price.</EmptyState>;
+  if (total === 0) return waiting ? <Loading small>Looking…</Loading> : <EmptyState variant="compact">Nothing at that price.</EmptyState>;
   return (
     <>
       {groups.map((g) => (

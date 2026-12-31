@@ -9,7 +9,7 @@
 //!   finds the ones that do the job; the rating says which of them do it well, and says less the
 //!   closer they are.
 //! - **Fitting a deck:** a card's rating, plus 50 points for each tenfold more it has of what the
-//!   deck is about ([`traits`]). Of the cards 25 published precon upgrade guides add, 17.8% are
+//!   deck is about ([`traits`]). Of the cards 25 published precon upgrade guides add, 17% are
 //!   in the first thirty, against 5% by the rating alone or with the closest cards
 //!   (`yama-server deck-fits-eval`, [`eval`]).
 //! - **Strong in most decks** comes beside it: the best rated cards of the deck's colors, which the
@@ -335,7 +335,7 @@ pub struct Found {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shares: Vec<Shared>,
     /// For a deck: its cheapest paper printing's market price in any finish, and the price's day.
-    /// `price_usd` is the printing shown.
+    /// `usd` is the default printing's, or another's when that has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cheapest_usd: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]

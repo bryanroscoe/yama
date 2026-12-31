@@ -57,6 +57,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   client.clear();
+  localStorage.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -136,6 +137,32 @@ describe("Add cards", () => {
     act(() => price("Any price").click());
     expect(localStorage.getItem("yama.fits.most")).toBeNull();
     expect(host.querySelector("li b")!.textContent).toBe("Exploration");
+  });
+
+  it("hides what's over the new limit while its answer is on the way", async () => {
+    let answerNow = () => {};
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((done) => (answerNow = () => done(new Response(JSON.stringify({ yours: [], others: [hit({ name: "Azusa" })], staples: [] }), { headers: { "Content-Type": "application/json" } }))))));
+    const card = (name: string, over: Partial<Found>) => hit({ name, ...over } as Partial<Hit>);
+    client.setQueryData(["search", "fits", "d1", null], { yours: [card("Exploration", { free: 1, cheapest_usd: 30 })], others: [card("Burgeoning", { cheapest_usd: 30 }), card("Growth Spiral", { cheapest_usd: 0.2 }), card("Channel", {})], staples: [] });
+    act(() => root.render(<QueryClientProvider client={client}><AddCards deckId="d1" text={LIST} identity="UG" onChange={() => {}} /></QueryClientProvider>));
+    const shown = () => [...host.querySelectorAll("li b")].map((b) => b.textContent);
+    expect(shown()).toEqual(["Exploration", "Burgeoning", "Growth Spiral", "Channel"]);
+    act(() => [...host.querySelectorAll<HTMLButtonElement>(".segmented button")].find((b) => b.textContent === "Up to $5")!.click());
+    expect(shown()).toEqual(["Exploration", "Growth Spiral"]);
+    await act(async () => {
+      answerNow();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(shown()).toEqual(["Azusa"]);
+  });
+
+  it("reads an answer from a server that gives only the two halves", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    client.setQueryData(["search", "fits", "d1", null], { yours: [], others: [hit({ name: "Exploration", like: ["Growth Spiral"] } as Partial<Hit>)] });
+    act(() => root.render(<QueryClientProvider client={client}><AddCards deckId="d1" text={LIST} identity="UG" onChange={() => {}} /></QueryClientProvider>));
+    expect(row("Exploration").textContent).toContain("Like Growth Spiral.");
+    act(() => host.querySelector<HTMLButtonElement>(".help-heading button")!.click());
+    expect(document.body.textContent).not.toContain("Bracket undefined");
   });
 
   it("warns when the commander chosen since the last save rules out a card that fits the deck", () => {

@@ -5472,7 +5472,7 @@ added to a deck are near the top of what Yama would offer it. On 25 precons' pub
 the order of 28 December found 5% of them in its first thirty, no better than the rating alone.
 
 **A deck's own traits, against the usual.** Cards that fit a deck are now scored by the tags, types
-and keywords the deck has more of than stock precons do, weighed with the rating. That finds 18%.
+and keywords the deck has more of than stock precons do, weighed with the rating. That finds 17%.
 The formula, the numbers and what was tried and dropped are in
 [docs/card-rating.md](docs/card-rating.md), "What would fit this deck?".
 

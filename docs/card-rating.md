@@ -272,6 +272,13 @@ the same:
 | Closest five cards (before) | 1.4%, 5.2%, 18.7% | 11.5%, 24.8%, 49.0% |
 | What fits (now) | 9.2%, 17.8%, 33.5% | 8.8%, 17.4%, 32.5% |
 | Two that fit to one strong anywhere | 7.5%, 15.3%, 31.4% | 12.8%, 28.8%, 51.3% |
+| What fits, as offered | 9.6%, 17.3%, 33.2% | 7.8%, 16.4%, 31.0% |
+| Two to one, as offered | 8.6%, 15.6%, 32.7% | 11.4%, 25.2%, 47.5% |
+
+**As offered** leaves out the Game Changers a deck's bracket has no room for, as the page does, and
+still counts the ones that were added as missed: a guide's deck by its own Game Changers, a plan's as
+Bracket 4 where that is what it was for. The other rows are of every card, so they compare alike. Two
+to one is what a reader of both lists would see; the page shows them apart.
 
 - **Guides** are what published upgrade guides add to 25 precons (792 cards), as collected in
   [dan-blanchard/mtg-skills](https://github.com/dan-blanchard/mtg-skills) (0BSD,
@@ -280,7 +287,7 @@ the same:
   (18.9% and 16.1% in the first 30, in the prototype).
 - **Bryan's plans** (20 decks, 587 cards) were made with Yama's rating in hand, so they favor it and
   can't fairly judge a change away from it. That is why the staples are shown as well: the two lists
-  together find more of both than the old order did.
+  together find about as much of the plans as the old order did, and three times as much of the guides.
 - **Tried and dropped**: the rules text's words, closeness to the commander or to the five nearest
   cards on top, what similar precons play, and a heavier commander. None helped both halves.
 
