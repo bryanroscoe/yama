@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/print/
   - packages/core/src/print/
-looked: 2026-12-31 2ee508b77484 laptop and phone, a local server with made-up data: double-faced cards; one PDF made on production data (two cards and a double-faced pair), its pages and mirrored backs looked at; nothing printed
+looked: 2026-12-31 3ab358b39e00 Back cut export dialog only, local synthetic A4 project at 1440, 1100, 900 and 390 px. Toggled the option and downloaded Studio and cut test files. No physical print or cut.
 worked: 2026-12-29 e2e0271265dd every step on a real server with made-up data, laptop and phone, uploads only (MPC Autofill's and Scryfall's pictures not reached); 1100 and 900 px looked at
 ---
 
