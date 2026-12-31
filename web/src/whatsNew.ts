@@ -26,6 +26,16 @@ export const NEWS: NewsEntry[] = [
     link: { to: "/print", label: "Print proxies" },
   },
   {
+    id: "2026-12-31-pick-decks",
+    date: "2026-12-31",
+    title: "Let Yama pick the decks",
+    items: [
+      "Setting up a Commander game has a Pick decks button. It picks decks of yours that are close in power, for you and for anyone you lend one to, and leans to the ones that haven't been out for a while.",
+      "Keep the one you like and ask for Another match. A friend's own deck stays, and yours is picked to match it.",
+    ],
+    link: { to: "/play/table", label: "New game" },
+  },
+  {
     id: "2026-12-31-what-could-come-out",
     date: "2026-12-31",
     title: "See what your deck has, and what could come out",

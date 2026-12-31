@@ -3777,6 +3777,10 @@
             "pattern": "^[A-Za-z0-9_-]+$",
             "type": "string"
           },
+          "open_slots": {
+            "description": "true when they took cards out and haven't said what replaces them: the list may end under 100 cards, with the slots left open (default false). Never to get past a refusal they don't know about.",
+            "type": "boolean"
+          },
           "reason": {
             "description": "Why, in a sentence; saved with the version.",
             "maxLength": 6000,

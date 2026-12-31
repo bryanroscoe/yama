@@ -1,15 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FORMATS, formatDeckPower, formatLabel, identityName, MATCH_LENGTHS, newMatch, parseDeckPower, wonText, type DeckPower, type FunRating, type PlayerSetup, type TableFormat, type TableSetup, type WinCondition, fmtDateTime } from "@yama/core";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { api, type DeckSummary, type GameDetail, type GameRow, type Playgroup } from "../api";
 import { signInPath, useMe } from "../auth";
 import { ArtPanel, artCredits } from "../components/ArtPanel";
-import { Button, CheckRow, Dialog, ErrorText, Loading, PageHeader, Pips, Segmented } from "../components/ui";
+import { ActionBar, Button, CheckRow, Dialog, ErrorText, Loading, PageHeader, Pips, Segmented } from "../components/ui";
 import { FirstPlayerPicker, FunPicker, KnockoutPicker, NotePicker, WinConditionPicker, type KnockoutAnswer } from "../components/GameCapture";
 import { localDay } from "./versions";
 import { discardLogged, queueLogged, sendLogged, signedInUser, useLoggedQueue, worthKeeping, type LoggedGame } from "./loggedQueue";
 import { afterRemoving, applyDraftPatch, applySeatPatch, withDraftIds, emptySeat, fitSeatsToGroup, patchSeat, personPatch, seatDeckLabel, seatHolds, rebuildForGroup, stillHolds, togglePerson, withHandles, withoutGroup, type SeatDraft, type SeatPatch } from "./seats";
+import { matchDecks, yourDeckPatch } from "./deckMatch";
+import { PickDecks } from "./PickDecks";
 import { discardGame, dropGuestGames, saveGuestGames, startGame, sync, useGuestGames, useWaitingGuestGame, useOutbox, usePendingDeletes, useRejected, useSyncStatus, useTable, DISCARD_GAME } from "./store";
 import { isGuest } from "../guest";
 import { LayoutPicker, LayoutSketch } from "./LayoutPicker";
@@ -94,6 +96,9 @@ export function TableHome() {
   const navigate = useNavigate();
   const showArt = useShowArt();
   const guest = isGuest();
+  // From Start until the table opens, the setup page stays: swapping it for the saved game put
+  // other links under a second press, which opened an old game instead.
+  const [starting, setStarting] = useState(false);
   // Said once, on arriving from the table: the state is cleared, so a reload or Back doesn't
   // say it again.
   const location = useLocation();
@@ -146,7 +151,7 @@ export function TableHome() {
           {guest && " It's kept on this device."}
         </p>
       )}
-      {game && state ? (
+      {game && state && !starting ? (
         <section className="stack" style={{ marginBottom: "2rem" }}>
           <PageHeader
             title="Saved game on this device"
@@ -197,7 +202,7 @@ export function TableHome() {
           {guest && <GuestNote />}
         </section>
       ) : (
-        <NewGame onStart={(share) => navigate("/table/play", { state: { share, fresh: true } })} />
+        <NewGame starting={starting} onStarting={() => setStarting(true)} onStart={(share) => navigate("/table/play", { state: { share, fresh: true } })} />
       )}
 
       {guest ? <>{notes}<GuestGames /></> : <RecentGames
@@ -287,11 +292,12 @@ function SaveGuestGames() {
   );
 }
 
-function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
+function NewGame({ starting, onStarting, onStart }: { starting: boolean; onStarting: () => void; onStart: (share: boolean) => void }) {
   const me = useMe();
   const guest = isGuest();
   const groups = useQuery({ queryKey: ["playgroups"], queryFn: ({ signal }) => api<Playgroup[]>("/api/playgroups", { signal }), enabled: !guest });
   const decks = useQuery({ queryKey: ["decks"], queryFn: ({ signal }) => api<DeckSummary[]>("/api/decks", { signal }), enabled: !guest });
+  const games = useQuery({ queryKey: ["games"], queryFn: ({ signal }) => api<GameRow[]>("/api/games", { signal }), enabled: !guest });
   const [groupId, setGroupId] = useState<string>("");
   const [life, setLife] = useState(40);
   const [format, setFormat] = useState<TableFormat>("commander");
@@ -302,6 +308,7 @@ function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
   const [phones, setPhones] = useState<"one" | "everyone">(() => (last?.phones === "everyone" ? "everyone" : "one"));
   const wide = useWide();
   const [editing, setEditing] = useState<number | null>(null);
+  const [picking, setPicking] = useState(false);
   /** The open seat's sheet, to bring it back to its top when Next shows the following seat. */
   const seatSheet = useRef<HTMLDivElement>(null);
   const restored = !!last?.seats?.length;
@@ -346,19 +353,7 @@ function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
       return patchSeat(all, 0, {
         ...(mine ? {} : { name: myRow?.display_name ?? me.data?.display_name ?? x.name, memberId: myRow?.id }),
         userId: me.data?.id,
-        deckId: d.id,
-        deckVersionId: d.current_version_id ?? undefined,
-        preconId: undefined,
-        deckLabel: undefined,
-        deckTyped: undefined,
-        deckPower: toDeckPower(d.power),
-        commanderName: d.commanders[0] ?? "",
-        colorIdentity: d.color_identity,
-        art: d.commander_image ?? undefined,
-        artist: d.commander_artist ?? undefined,
-        // A choice until the cards say the two can pair (deckCommanders).
-        partnerName: undefined,
-        commanderChoices: d.commanders.length > 1 ? d.commanders : undefined,
+        ...yourDeckPatch(d, true),
       });
     });
     // Only onto the seat as it was set here: a commander chosen from the deck's list meanwhile stays.
@@ -395,12 +390,24 @@ function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
     setEditing(null);
     setSeats((s) => shuffled(s));
   };
+  // "Pick decks": the chosen ones go onto the seats they were picked for.
+  const matchable = useMemo(() => matchDecks(decks.data, games.data, me.data?.id), [decks.data, games.data, me.data?.id]);
+  const seatPicks = (picks: (DeckSummary | null)[]) => {
+    setPicking(false);
+    seats.forEach((s, i) => {
+      const d = picks[i];
+      if (!d) return;
+      const patch = yourDeckPatch(d, !!me.data && s.userId === me.data.id);
+      setSeats((all) => applyDraftPatch(all, s.draftId!, patch));
+      const picked = { ...emptySeat(), ...patch };
+      void deckCommanders(d).then((c) => c && setSeats((all) => applyDraftPatch(all, s.draftId!, (now) => (stillHolds(now, picked) ? c : null))));
+    });
+  };
   const layoutKey = useLayoutChoice(seats.length);
   const seatArt = (i: number) => seats[i]?.art;
 
-  const [starting, setStarting] = useState(false);
   const start = async () => {
-    setStarting(true);
+    onStarting();
     // Only a Commander game names commanders and Commander decks; a 20-life game left with a
     // seat's last commander would count toward that commander's and deck's results.
     const cmdr = format === "commander";
@@ -409,10 +416,22 @@ function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
     const reconciled = cmdr
       ? await Promise.all(seats.map((s) => reconcileRestoredSeat(s, decks.data, me.data?.id, deckCommanders)))
       : seats;
+    // A deck with two commanders whose cards haven't said yet whether they pair (Start pressed right
+    // after the deck was picked): ask now, or the game starts without the partner.
+    const paired = cmdr
+      ? await Promise.all(
+          reconciled.map(async (s) => {
+            const d = decks.data?.find((x) => x.id === s.deckId);
+            if (!d || d.commanders.length !== 2 || s.partnerName || s.commanderName !== d.commanders[0]) return s;
+            const c = await deckCommanders(d);
+            return c?.partnerName ? { ...s, ...c } : s;
+          }),
+        )
+      : reconciled;
     // Commanders typed but never picked from the list still get their cards' art and colors.
     // A deck's seat too, when its commander was picked from the deck's list and hasn't answered
     // yet (resolveDraft looks up only a name with no art or colors).
-    const ready = cmdr ? await Promise.all(reconciled.map((s) => resolveDraft(s as SeatDraft & CommanderDraft))) : reconciled;
+    const ready = cmdr ? await Promise.all(paired.map((s) => resolveDraft(s as SeatDraft & CommanderDraft))) : paired;
     const resolvedSeats = ready as SeatDraft[];
     const players: PlayerSetup[] = resolvedSeats.map((s, i) => ({
       seat: i,
@@ -517,8 +536,15 @@ function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
       {showWho && <WhoPlaying groups={groups.data ?? []} groupId={groupId} groupReady={!groupId || !!group} onGroup={chooseGroup} people={people} seats={seats} onToggle={toggle} />}
       <div className="ng-section-head">
         <h2>{format === "commander" ? "Players and decks" : "Players"}</h2>
-        {seats.length > 2 && <Button variant="quiet" size="small" onClick={shuffle}>Shuffle seats</Button>}
+        <ActionBar>
+          {/* Two decks of yours at least, or there's nothing to choose between. */}
+          {format === "commander" && seats.length > 1 && matchable.length > 1 && !games.isLoading && <Button size="small" onClick={() => setPicking(true)}>Pick decks</Button>}
+          {seats.length > 2 && <Button variant="quiet" size="small" onClick={shuffle}>Shuffle seats</Button>}
+        </ActionBar>
       </div>
+      {picking && (
+        <PickDecks seats={seats} powers={seats.map((s) => seatDeckPower(s, decks.data))} decks={matchable} all={decks.data ?? []} games={games.data} me={me.data?.id} onUse={seatPicks} onClose={() => setPicking(false)} />
+      )}
       {wide ? (
         <div className="ng-body">
           <div className="ng-seats">

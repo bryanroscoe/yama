@@ -403,12 +403,19 @@ fn edit_list(mut cards: Vec<DeckCard>, add: &[CardRef], remove: &[CardRef], deck
 
 /// Commander problems `after` has that `before` didn't, and the card data both were checked with.
 /// An edit may leave a problem the list already had, but not make a new one. A wrong size is one
-/// problem whatever the count, so a deck still being built can grow.
-async fn new_problems(pool: &SqlitePool, before: &[DeckCard], after: &[DeckCard]) -> AppResult<(Vec<String>, HashMap<String, crate::cards::Card>)> {
+/// problem whatever the count, so a deck still being built can grow. `open_slots`: the owner took
+/// cards out and hasn't said what replaces them, so a list that ends short of 100 isn't a problem
+/// (Prismari, 31 Dec 2026: the box had 99 cards and the list couldn't say so). Too many still is.
+async fn new_problems(pool: &SqlitePool, before: &[DeckCard], after: &[DeckCard], open_slots: bool) -> AppResult<(Vec<String>, HashMap<String, crate::cards::Card>)> {
     let info = card_info(pool, &[before, after].concat()).await?;
     let size = |e: &String| e.ends_with("Commander decks have exactly 100 including the commander");
     let had = crate::decks::validate(before, &info).errors;
-    let new = crate::decks::validate(after, &info).errors.into_iter().filter(|e| !had.contains(e) && !(size(e) && had.iter().any(size))).collect();
+    let checked = crate::decks::validate(after, &info);
+    // A list still under 100 may be any size under it, and one over may shrink. Going under from a
+    // whole deck takes open_slots, and filling one open slot with two cards is a new problem.
+    let was: i64 = before.iter().filter(|c| c.board != Board::Side).map(|c| c.qty).sum();
+    let size_ok = if checked.total < 100 { open_slots || was < 100 } else { checked.total <= was };
+    let new = checked.errors.into_iter().filter(|e| !had.contains(e) && !(size(e) && size_ok)).collect();
     Ok((new, info))
 }
 
@@ -436,9 +443,20 @@ pub async fn edit_deck(st: &AppState, user: &User, via: &Via, args: &Value) -> A
     let (add, remove) = (refs(&add), refs(&remove));
     let current = crate::decks::load_version_cards(pool, &version).await?;
     let after = edit_list(current.clone(), &add, &remove, &name).map_err(|e| AppError::bad(format!("{e}. Nothing was staged.")))?;
-    let (new, info) = new_problems(pool, &current, &after).await?;
+    let open_slots = match args.get("open_slots") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err(AppError::bad("open_slots must be true or false")),
+    };
+    let (new, info) = new_problems(pool, &current, &after, open_slots).await?;
     if !new.is_empty() {
-        return Err(AppError::bad(format!("That would break the deck: {}. Nothing was staged.", new.join("; "))));
+        // Only a list left short can be saved with open slots, so only that refusal says so.
+        let hint = if !open_slots && new_problems(pool, &current, &after, true).await?.0.is_empty() {
+            " If they took the card out and haven't picked what goes in, call again with open_slots true."
+        } else {
+            ""
+        };
+        return Err(AppError::bad(format!("That would break the deck: {}. Nothing was staged.{hint}", new.join("; "))));
     }
     let note = arg::opt_string(args, "note", 500)?;
     let mut detail = String::new();
@@ -450,7 +468,7 @@ pub async fn edit_deck(st: &AppState, user: &User, via: &Via, args: &Value) -> A
             kind: "edit_deck",
             summary: edit_summary(&name, &add, &remove),
             detail,
-            payload: json!({"deck_id": id, "deck": name, "base_version": version, "add": add, "remove": remove, "note": note}),
+            payload: json!({"deck_id": id, "deck": name, "base_version": version, "add": add, "remove": remove, "note": note, "open_slots": open_slots}),
         },
     )
     .await
@@ -475,7 +493,7 @@ async fn apply_edit_deck(st: &AppState, user: &User, summary: &str, p: &Value) -
     let remove: Vec<CardRef> = serde_json::from_value(p["remove"].clone()).map_err(anyhow::Error::from)?;
     let cards = crate::decks::load_version_cards(pool, current.as_deref().unwrap_or_default()).await?;
     let after = edit_list(cards.clone(), &add, &remove, deck).map_err(AppError::Conflict)?;
-    let (new, _) = new_problems(pool, &cards, &after).await?;
+    let (new, _) = new_problems(pool, &cards, &after, p["open_slots"] == true).await?;
     if !new.is_empty() {
         return Err(AppError::Conflict(format!("Not applied: it would break {deck}: {}.", new.join("; "))));
     }

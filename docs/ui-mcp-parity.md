@@ -52,7 +52,7 @@ part of it). "Gap" rows are the backlog, in rough priority order inside each are
 | List decks | Decks | `get_overview` | Both |
 | Read a deck: list, bracket, legality, Game Changers, results | Deck page | `get_deck` | Both |
 | Stats: curve, colors, combos, bracket reasons, value | Deck page, Stats tab; Why this bracket | `get_deck_analysis` | Both (MCP has role hints, UI has the charts) |
-| Edit the list (add/remove) | Edit list | `edit_deck` (staged) | Both |
+| Edit the list (add/remove) | Edit list | `edit_deck` (staged); `open_slots` leaves it short of 100, as the page may (2026-12-31) | Both |
 | Create a deck from a pasted list | Import | `save_deck` (staged); keeps the printings the list names, as the import does (2026-12-27) | Both |
 | Import a public Moxfield or Archidekt deck | Import | `get_public_deck` + `save_deck` | Both |
 | Version history and differences | Deck page, History tab | `list_deck_versions`, `compare_decks` | Both |
@@ -165,6 +165,7 @@ part of it). "Gap" rows are the backlog, in rough priority order inside each are
 | Game history, search, unfinished and unnamed games | Game history | `list_games` | Both (added 2026-11-09) |
 | One game, its event log or, for an online game, its log | Game detail | `get_game` | Both (added 2026-11-09; online log 2026-11-11) |
 | Life counter, share the table live | Table | — | UI only (live) |
+| Pick close decks for the table | Table setup, Pick decks | — | UI only (2026-12-31); it fills the setup form |
 | Clock for the turn and the game (per device) | Table menu | — | UI only (live); a finished game's length is in its event times |
 | Log a past game, edit a logged game | Table setup, game detail | — | **Gap (MCP).** Stage `log_game` |
 | Delete a game | Game detail | — | Gap (MCP), staged |
