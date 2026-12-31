@@ -40,7 +40,7 @@ export function cutWords(s: Pick<PrintSettings, "cutMaterial" | "cutDepth" | "cu
   return parts.length ? parts.join(", ") : null;
 }
 
-export function ScmSteps({ s, slots }: { s: PrintSettings; slots?: number[] }) {
+export function ScmSteps({ s, slots, backMarks = false }: { s: PrintSettings; slots?: number[]; backMarks?: boolean }) {
   if (s.registration === "none") return null;
   const isScm = s.registration === "scm";
   const found = isScm ? scmFor(s) : null;
@@ -190,7 +190,7 @@ export function ScmSteps({ s, slots }: { s: PrintSettings; slots?: number[] }) {
         <li>
           For backs, print page 1 (the fronts), turn the sheet over, and put the {end} end into the printer first
           {note ? ", the end the note and arrows on the fronts point at," : ""} for page 2 (the backs). Don't use the printer's duplex. The backs land behind their fronts and come
-          out upright. Both sides print turn-over arrows so either side can go first.
+          out upright.{!backMarks && " Both sides print turn-over arrows so either side can go first."}
         </li>
       ) : (
         <li>

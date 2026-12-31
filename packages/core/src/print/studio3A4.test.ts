@@ -350,7 +350,12 @@ it("registers a partial A4 back with the artwork, applying cutter error in mat c
   const project = { v: 1 as const, settings: s, name: "Test", cards: [{ id: "a", name: "A", count: 2, front: ref }], back: ref };
   const prepare = () => ({ key: "art", extent: { l: 0, r: 0, t: 0, b: 0 } });
   const usual = sheetPages(project, "duplex", prepare);
-  const [front, back] = sheetPages(project, "duplex", prepare, undefined, undefined, { cutFromBack: true });
+  const [front, back] = sheetPages(project, "duplex", prepare, undefined, undefined, { cutMarks: "back" });
+  const both = sheetPages(project, "duplex", prepare, undefined, undefined, { cutMarks: "both" });
+  expect(both).toEqual([usual[0], back]);
+  expect(printed(both[0]!).marks).toHaveLength(5);
+  expect(sheetPages(project, "backs", prepare, undefined, undefined, { cutMarks: "back" })).toEqual([back]);
+  expect(() => sheetPages({ ...project, settings: { ...s, backOffsetX: -9 } }, "duplex", prepare, undefined, undefined, { cutMarks: "both" })).toThrow(/paper edge/);
   expect(printed(usual[1]!).marks).toHaveLength(0);
   expect(printed(front!).marks).toHaveLength(0);
   expect(back!.portrait).toBe(true);

@@ -101,7 +101,8 @@ export const frontFaceName = (card: Pick<PrintCard, "name" | "backName">): strin
 export type SplitBackPairing = boolean | ReadonlySet<string>;
 
 export interface SheetOptions {
-  cutFromBack?: boolean;
+  /** Which printed faces carry registration marks for this export. Defaults to front. */
+  cutMarks?: "front" | "back" | "both";
   /** One-time backs-only override: print the opposite face behind split double-faced slots without re-paginating. */
   pairSplitBacks?: SplitBackPairing;
   /** Where the PDF came from, for each sheet's settings line. */
@@ -845,7 +846,8 @@ export function sheetPages(
   const chosen = pages ? pages.filter((i) => i >= 0 && i < all.length).map((i) => all[i]!) : all;
   // Turned over by hand, a landscape layout prints on portrait pages, as the paper goes in.
   const size = { width: pt(g.pageW), height: pt(g.pageH), ...(turnedToPortrait(g, s) ? { portrait: true } : {}) };
-  const backCut = mode === "duplex" && opts?.cutFromBack ? backCutLayout(s, []).settings : null;
+  const frontMarks = mode === "fronts" || opts?.cutMarks !== "back";
+  const backCut = mode !== "fronts" && (opts?.cutMarks === "back" || opts?.cutMarks === "both") ? backCutLayout(s, []).settings : null;
   if (backCut) {
     const issue = backMarkProblem(s);
     if (issue) throw new Error(issue);
@@ -862,9 +864,9 @@ export function sheetPages(
         ...size,
         ops: [
           ...cardOps(g, s, placed, "front", (pl) => pictureAt(p, pl, "front", opts), prepared),
-          ...(backCut ? [] : clearOps(g, s)),
+          ...(frontMarks ? clearOps(g, s) : []),
           ...guideOps(g, s, slots, "front", frontAvoid),
-          ...(backCut ? [] : markOps(g, s)),
+          ...(frontMarks ? markOps(g, s) : []),
           ...chrome.label,
           ...chrome.note,
         ],

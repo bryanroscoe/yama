@@ -42,6 +42,7 @@ import {
   type PrintProject,
   type PrintSettings,
   type SheetAbout,
+  type SheetOptions,
   type SplitBackPairing,
   type Upscale,
   type YamaPictureSpec,
@@ -683,7 +684,7 @@ const summarise = (ready: { upscaled: Upscale; covered: boolean; engine: Ready["
 export async function buildPdf(
   p: PrintProject,
   mode: PrintMode,
-  opts: { cutFromBack?: boolean; pages?: number[]; signal?: AbortSignal; onProgress?: (p: Progress) => void; pairSplitBacks?: SplitBackPairing; profile?: ProfileWords } = {},
+  opts: { cutMarks?: SheetOptions["cutMarks"]; pages?: number[]; signal?: AbortSignal; onProgress?: (p: Progress) => void; pairSplitBacks?: SplitBackPairing; profile?: ProfileWords } = {},
 ): Promise<{ blob: Blob; report: Report }> {
   const sheetOpts = opts.pairSplitBacks ? { pairSplitBacks: opts.pairSplitBacks } : undefined;
   const refs = imagesNeeded(p, mode, opts.pages, sheetOpts);
@@ -710,7 +711,7 @@ export async function buildPdf(
     // The day it's made, in this browser's time, for each sheet's label; the time, profile and build for its settings line.
     const now = new Date();
     const made = localDay(now);
-    const pages = sheetPages(p, mode, (ref) => byKey.get(imageKey(ref)) ?? null, opts.pages, made, { ...sheetOpts, cutFromBack: opts.cutFromBack, about: sheetAbout(now, opts.profile) });
+    const pages = sheetPages(p, mode, (ref) => byKey.get(imageKey(ref)) ?? null, opts.pages, made, { ...sheetOpts, cutMarks: opts.cutMarks, about: sheetAbout(now, opts.profile) });
     say("Putting the PDF together");
     const images = new Map(ready.map((r) => [r.key, { ...r.info, length: r.data.size, data: r.data }]));
     const parts = writePdf(pages, images, { title: p.name, duplex: mode === "duplex" ? duplexEdge(p.settings) : undefined }) as BlobPart[];

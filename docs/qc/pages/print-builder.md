@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/print/
   - packages/core/src/print/
-looked: 2026-12-31 3ab358b39e00 Back cut export dialog only, local synthetic A4 project at 1440, 1100, 900 and 390 px. Toggled the option and downloaded Studio and cut test files. No physical print or cut.
+looked: 2026-12-31 67b604fd22e2 Synthetic A4 export dialog at 1440, 1100, 900 and 390 px. Rendered both PDF faces, downloaded both Studio files with a skipped slot. Preview and feed copy follow-ups covered by tests. No hardware trial.
 worked: 2026-12-29 e2e0271265dd every step on a real server with made-up data, laptop and phone, uploads only (MPC Autofill's and Scryfall's pictures not reached); 1100 and 900 px looked at
 ---
 
