@@ -21,6 +21,7 @@ export const NEWS: NewsEntry[] = [
     items: [
       "Mark the cards that came out wrong, then press Add to a reprint project. Yama picks what fills a sheet and leaves the rest marked for the next one.",
       "Print proxies has a Combine reprints button when cards are marked in any project. Each card keeps its picture and its back, and says which project it came from.",
+      "Your print projects can be sorted by last changed, last printed, newest, name, most cards or most to reprint.",
     ],
     link: { to: "/print", label: "Print proxies" },
   },

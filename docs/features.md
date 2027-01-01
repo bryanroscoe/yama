@@ -439,7 +439,8 @@ Since 6 Dec 2026 (Bryan: "a tool that's like Proxxied but uses the high-quality 
 Workshop, Print proxies (`/print`, and Print proxies in every deck's More menu) makes proxy sheets
 to print on a home printer and cut out, the way Proxxied does, with MPC Autofill's community-made images
 first. A project is saved to the account and changes save a moment after each edit, with Undo and
-Redo (Ctrl or Cmd Z).
+Redo (Ctrl or Cmd Z). Since 1 Jan 2027 the list sorts by last changed, last printed, newest, name,
+most cards or most to reprint, and the device remembers which.
 
 Since 7 Dec 2026 the builder uses the whole window, laid out like a design tool: the cards and the
 card back on the left, the sheet in the middle and the layout on the right. Since 10 Dec 2026 the
