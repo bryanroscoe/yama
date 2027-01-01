@@ -113,7 +113,8 @@ export function PrintProjects() {
     },
   });
   const all = q.data?.projects ?? [];
-  const marked = all.filter((p) => (p.reprints ?? 0) > 0);
+  // A finished project's marks are usually left over; its own page still offers them.
+  const marked = all.filter((p) => p.status !== "done" && (p.reprints ?? 0) > 0);
   const markedCards = marked.reduce((n, p) => n + (p.reprints ?? 0), 0);
   const rows = sortProjects(show === "all" ? all : all.filter((p) => p.status === show), sort);
   return (

@@ -954,6 +954,19 @@ describe("the other print pages", () => {
     expect(host.textContent).toContain("5 cards, Private.");
   });
 
+  it.each([
+    ["offers to combine the marks of projects in progress only", ["in_progress", "done"], "4 cards marked in 1 project"],
+    ["doesn't offer it for finished projects alone", ["done", "done"], null],
+  ])("%s", async (_, statuses, words) => {
+    const base = mock.api.getMockImplementation()!;
+    const projects = statuses.map((status, i) => ({ ...project, id: `p-${i}`, name: `Project ${i}`, status, reprints: i ? 16 : 4, lines: 2, cover: null }));
+    mock.api.mockImplementation(async (path: string, init?: object) => (path === "/api/print/projects" ? { projects, max: 200 } : base(path, init)));
+    await show("/print");
+    await settled(() => expect(host.textContent).toContain("16 to reprint"));
+    if (words) expect(host.textContent).toContain(words);
+    else expect(button("Combine reprints")).toBeUndefined();
+  });
+
   it("shows a shared project to anyone, with who shared it", async () => {
     await show("/print/s/tok");
     await settled(() => expect(host.textContent).toContain("Shared by @pat"));
