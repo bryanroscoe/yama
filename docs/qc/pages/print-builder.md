@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/print/
   - packages/core/src/print/
-looked: 2027-01-01 2b917a30abcc Real server, made-up data, MPC Autofill's pictures, 1440 and 390 px: Different pictures (its Works step done by mouse, taking one out and back only in the test), the card lines and the sheet; the other steps not. The full-project limit changed after, checked by test only.
+looked: 2027-01-01 156fd6375178 Real server, made-up data, MPC Autofill's pictures, 1440 and 390 px: Different pictures (its Works step done by mouse, taking one out and back only in the test), the card lines and the sheet; the other steps not. The full-project limit and the question on leaving changed after, checked by test only.
 worked: 2026-12-29 e2e0271265dd every step on a real server with made-up data, laptop and phone, uploads only (MPC Autofill's and Scryfall's pictures not reached); 1100 and 900 px looked at
 ---
 
@@ -14,7 +14,7 @@ One project: its cards, the sheet and the layout, down to the PDF and the cut fi
 ## Works
 
 - Change a card's picture, its back and its count. The sheet follows, and Undo goes back.
-- Different pictures on a card with several copies: press three, the copies are shared out evenly and the sheet has each. Take one out and put it back, move a copy, then Use these pictures. One Undo brings the one picture back. Close with changes asks first.
+- Different pictures on a card with several copies: press three, the copies are shared out evenly and the sheet has each. Take one out and put it back, move a copy, then Use these pictures. One Undo brings the one picture back. Close, Back or a reload with changes asks first.
 - Each Layout tab's settings show on the sheet at once.
 - Make the PDF: its pages match the preview, and the numbers match the paper chosen.
 - Use, edit, make and delete a profile.

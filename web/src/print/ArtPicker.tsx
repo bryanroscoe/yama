@@ -4,10 +4,10 @@
 import type { MpcImage } from "@yama/core/plan";
 import { backFromSetting, imageKey, isMagicBack, isOdd, isYamaPicture, MAGIC_BACK, MAX_COPIES, mixAdd, mixRemove, mixStep, mixTotal, mixWithTotal, qualityOf, rankImages, settingForBack, type CustomCard, type ImageOrder, type ImageRef, type MixRow, type PrintCard, type PrintSettings } from "@yama/core/print";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useRef, useState, type ReactNode } from "react";
-import { ask } from "../components/confirm";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { HelpPopover } from "../components/HelpPopover";
 import { ActionBar, Button, CheckRow, Dialog, EmptyState, ErrorText, Field, Loading, Segmented, StatusPill } from "../components/ui";
+import { UnsavedPrompt, useUnsavedChanges, type UnsavedGuard } from "../unsaved";
 import { getPrintings, MPC_PER_CARD, printingsKey, searchMpc, searchMpcWide, type MpcAnswer, type Printing } from "./api";
 import { customCardsKey, listCustomCards } from "./customApi";
 import { CustomCardDialog } from "./CustomCardStudio";
@@ -529,6 +529,22 @@ function UploadChoice({ onPick, card }: { onPick: (r: ImageRef) => void; card: {
   );
 }
 
+/**
+ * Pictures chosen and not used yet: closing the picker, Back or a reload asks first. Only there
+ * while there are some, as the page's own guard saves the project on the way out and mustn't be
+ * answered for by this one.
+ */
+function MixGuard({ guard, onLeave }: { guard: { current: UnsavedGuard | null }; onLeave: () => void }) {
+  const own = useUnsavedChanges(true, { onLeave });
+  useEffect(() => {
+    guard.current = own;
+    return () => {
+      guard.current = null;
+    };
+  });
+  return <UnsavedPrompt guard={own} what="the pictures you chose" />;
+}
+
 /** The pictures a card's copies have, each with its share, and how many copies in all. */
 function MixRows({ rows, total, step, remove, setTotal, onLook }: { rows: MixRow[]; total: number; step: (id: string, by: 1 | -1) => void; remove: (id: string) => void; setTotal: (n: number) => void; onLook: (r: MixRow) => void }) {
   return (
@@ -641,10 +657,8 @@ export function ArtPicker({
     onPick(r, everyLine);
     onClose();
   };
-  const close = async () => {
-    if (changed && !(await ask({ title: "Leave without these pictures?", body: "The card keeps the pictures it had.", confirm: "Leave them" }))) return;
-    onClose();
-  };
+  const guard = useRef<UnsavedGuard | null>(null);
+  const close = () => (guard.current ? guard.current.close(onClose) : onClose());
   // A card back, or a plain card's own back, has no Scryfall picture.
   const ownBack = isBack || (face === "back" && !card?.backName);
   // A back's list holds MPC Autofill's backs and Magic's own (a Scryfall picture), so it has no Scryfall tab.
@@ -655,7 +669,7 @@ export function ArtPicker({
     current?.src === "upload" ? "upload" : current?.src === "custom" && !ownBack ? "custom" : current?.src === "scryfall" && !ownBack ? "scryfall" : "mpc",
   );
   const picker = (
-    <Dialog title={isBack ? "Card back" : face === "back" && !card?.backName ? `Own back for ${name}` : `Picture for ${name}`} onClose={() => void close()} className="pp-picker">
+    <Dialog title={isBack ? "Card back" : face === "back" && !card?.backName ? `Own back for ${name}` : `Picture for ${name}`} onClose={close} className="pp-picker">
       <div className="stack">
       {mix && (
         <Segmented
@@ -743,6 +757,7 @@ export function ArtPicker({
   return (
     <>
       <Copies.Provider value={mixing ? copiesOf : null}>{picker}</Copies.Provider>
+      {changed && <MixGuard guard={guard} onLeave={onClose} />}
       {look && (
         <ZoomDialog
           image={look.image}

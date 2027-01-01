@@ -159,6 +159,13 @@ describe("the print builder", () => {
     await act(async () => tile("Chilli").click());
     await act(async () => button("One more with Sol Ring, MPC Autofill, Chilli").click());
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true })));
+    // Closing, or leaving the page, asks first; Keep editing keeps what was chosen.
+    for (const away of [() => button("Close").click(), () => host.querySelector<HTMLAnchorElement>(".test-next")!.click()]) {
+      await act(async () => away());
+      expect(document.body.textContent).toContain("If you leave now, the pictures you chose will be lost.");
+      await act(async () => button("Keep editing").click());
+      expect(document.querySelector(".pp-mix-bar")!.textContent).toContain("4 copies, 2 pictures");
+    }
     await act(async () => button("Use these pictures").click());
     expect(document.querySelector(".pp-picker")).toBeNull();
     expect([shown(SOL), shown(OTHER)]).toEqual([3, 1]);
@@ -193,6 +200,10 @@ describe("the print builder", () => {
     // The line taken out can't come back on top of the one that took its place.
     await act(async () => tile("MrTeferi").click());
     expect(bar()).toContain("no room for another");
+    await act(async () => host.querySelector<HTMLAnchorElement>(".test-next")!.click());
+    await act(async () => button("Leave without saving").click());
+    await settled(() => expect(host.querySelector<HTMLInputElement>(".pp-name")?.value).toBe("Red burn"));
+    expect(document.querySelector(".pp-picker")).toBeNull();
   });
 
   it("takes its profile's new numbers while it follows them, and keeps one typed here as its own", async () => {
