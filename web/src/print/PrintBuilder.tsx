@@ -24,7 +24,6 @@ import {
   reprintCounts,
   settingForBack,
   sheetFill,
-  takeReprints,
   togglePlacedReprint,
   turnedToPortrait,
   upToDate,
@@ -42,7 +41,7 @@ import { HelpPopover } from "../components/HelpPopover";
 import { SITE_FOOT } from "../components/siteFrame";
 import { ActionBar, BackLink, Button, EmptyState, ErrorText, Loading, PageHeader, Pager, Segmented, StatusPill } from "../components/ui";
 import { UnsavedPrompt } from "../unsaved";
-import { defaultsKey, getDefaults, getProject, listLog, listProfiles, logKey, patchProfile, profilesKey, projectKey, projectsKey, putDefaults, searchMpc, setStatus, type ProjectFull, type Status } from "./api";
+import { defaultsKey, getDefaults, listLog, listProfiles, logKey, patchProfile, profilesKey, projectKey, projectsKey, putDefaults, searchMpc, setStatus, type ProjectFull, type Status } from "./api";
 import { ArtPicker, mpcKey, seedMpc, type Target } from "./ArtPicker";
 import { BatchDialog } from "./BatchDialog";
 import { addCards, CardsPanel, deckLines } from "./CardsPanel";
@@ -670,7 +669,7 @@ function Builder({ id }: { id: string }) {
           }
           sub={
             <p className="small dim pp-status" role="status">
-              {SAVE_WORDS[ed.save]}. {VISIBILITY[ed.head.visibility]}. {totalCopies} cards{spotsFree > 0 ? `, ${spotsFree} ${spotsFree === 1 ? "spot" : "spots"} free` : ""}.
+              {SAVE_WORDS[ed.save]}. {VISIBILITY[ed.head.visibility]}. {totalCopies} {totalCopies === 1 ? "card" : "cards"}{spotsFree > 0 ? `, ${spotsFree} ${spotsFree === 1 ? "spot" : "spots"} free` : ""}.
               {deckName.data ? (
                 <>
                   {" "}
@@ -860,11 +859,8 @@ function Builder({ id }: { id: string }) {
             {
               id,
               project,
-              check: async () => {
-                if (!(await ed.saveNow())) throw new Error("This project's changes couldn't be saved yet. Close this and check it first.");
-                if ((await getProject(id)).version !== ed.version()) throw new Error("This project was changed in another tab or on another device. Reload the page to see what's still marked.");
-              },
-              take: (lines) => ed.change((p) => takeReprints(p, lines)),
+              version: ed.version(),
+              saveWith: ed.saveWith,
             },
           ]}
           onClose={() => setMoving(false)}

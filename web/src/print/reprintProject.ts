@@ -1,39 +1,13 @@
 // Cards marked to reprint in one or more projects, put together in another (a reprint project),
-// so a few failures from each fill one sheet. Saved in two steps that can each be sent again: the
-// cards go into the reprint project under ids that come from the marks themselves, then their
-// marks come off where they were. Sent again, now or from another tab, they're found there.
-import { addReprintCards, MAX_CARDS, sheetFill, takeReprints, type PrintCard, type PrintProject, type ReprintLine } from "@yama/core/print";
+// so a few failures from each fill one sheet.
+import { addReprintCards, sheetFill, type PrintProject, type ReprintLine } from "@yama/core/print";
 import { ApiError } from "../api";
-import { getProject, saveProject, type ProjectFull, type ProjectRow } from "./api";
-import { projectOf } from "./useProject";
-
-/** Saves tried against a project that keeps changing elsewhere. */
-const TRIES = 3;
-const conflict = (e: unknown) => e instanceof ApiError && e.status === 409;
+import type { ProjectRow } from "./api";
 
 /** A new reprint project's name, after the ones there are: "Reprint 03" after "Reprint 02 · fuzzy cards". */
 export function nextReprintName(names: string[]): string {
   const used = names.map((n) => /^reprint\s+(\d{1,4})\b/i.exec(n.trim())).map((m) => (m ? Number(m[1]) : 0));
   return `Reprint ${String(Math.max(0, ...used) + 1).padStart(2, "0")}`;
-}
-
-/** A moved card's line id: the same marks on the same line always make the same one, so one project never takes them twice. */
-export function movedId(source: string, line: Pick<ReprintLine, "cardId" | "keys">, card: string): string {
-  const text = JSON.stringify([source, line.cardId, line.keys, card]);
-  // cyrb53 (public domain), twice: long enough that two lines never meet.
-  const hash = (seed: number) => {
-    let a = 0xdeadbeef ^ seed;
-    let b = 0x41c6ce57 ^ seed;
-    for (let i = 0; i < text.length; i++) {
-      const c = text.charCodeAt(i);
-      a = Math.imul(a ^ c, 2654435761);
-      b = Math.imul(b ^ c, 1597334677);
-    }
-    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
-    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
-    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
-  };
-  return `re-${hash(0)}-${hash(1)}`;
 }
 
 /** An empty reprint project laid out like `like`, in the order its cards are added and with every slot used. */
@@ -81,45 +55,4 @@ export function fillWords(p: PrintProject): string {
   return f.sheets > 1 ? `${f.sheets} sheets, the last with ${spots}` : spots;
 }
 
-/**
- * Puts `cards` in a project, once: ones there already (a try whose answer was lost) are left.
- * `fresh` makes the project.
- */
-export async function putReprints(id: string, cards: PrintCard[], fresh?: PrintProject): Promise<ProjectFull> {
-  for (let i = 1; ; i++) {
-    const was = fresh && i === 1 ? null : await getProject(id);
-    const p = was ? projectOf(was) : fresh!;
-    const there = new Set(p.cards.map((c) => c.id));
-    const add = cards.filter((c) => !there.has(c.id));
-    if (was && !add.length) return was;
-    if (p.cards.length + add.length > MAX_CARDS) throw new Error(`A project holds ${MAX_CARDS} lines: pick another one.`);
-    try {
-      return await saveProject(id, addReprintCards(p, add), was?.version ?? 0);
-    } catch (e) {
-      if (!conflict(e) || i >= TRIES) throw e;
-    }
-  }
-}
-
 export const isGone = (e: unknown) => e instanceof ApiError && e.status === 404;
-
-/** Takes the marks off a saved project for the lines that went into a reprint project. Null when it was deleted meanwhile. */
-export async function clearTaken(id: string, taken: ReprintLine[]): Promise<ProjectFull | null> {
-  for (let i = 1; ; i++) {
-    let was: ProjectFull;
-    try {
-      was = await getProject(id);
-    } catch (e) {
-      if (isGone(e)) return null;
-      throw e;
-    }
-    const p = projectOf(was);
-    const next = takeReprints(p, taken);
-    if (next === p) return was;
-    try {
-      return await saveProject(id, next, was.version);
-    } catch (e) {
-      if (!conflict(e) || i >= TRIES) throw e;
-    }
-  }
-}

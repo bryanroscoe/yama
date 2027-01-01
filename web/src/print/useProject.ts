@@ -224,6 +224,35 @@ export function useProjectEditor(id: string) {
     return false;
   }, [flush]);
 
+  /**
+   * Save a change together with other projects': `send` gets this project with the change made and
+   * the version it's from, and answers with it as saved. The change is made to the undo steps too,
+   * so Undo can't bring back what went elsewhere.
+   */
+  const saveWith = useCallback(
+    async (f: (p: PrintProject) => PrintProject, send: (next: PrintProject, version: number) => Promise<ProjectFull>): Promise<void> => {
+      if (!(await saveNow()) || !latest.current) throw new Error("This project's changes couldn't be saved yet. Close this and check it first.");
+      const was = latest.current;
+      const next = f(was);
+      const run = (async () => {
+        const saved = await send(next, version.current);
+        version.current = saved.version;
+        stored.current = next;
+        if (latest.current === was) latest.current = next;
+        qc.setQueryData(projectKey(id), saved);
+        setHistory((h) => h && { ...h, past: h.past.map(f), now: h.now === was ? next : f(h.now), future: h.future.map(f), group: null });
+      })();
+      // Any other save waits for this one, whichever way it goes.
+      saving.current = run.catch(() => undefined);
+      try {
+        await run;
+      } finally {
+        saving.current = null;
+      }
+    },
+    [id, qc, saveNow],
+  );
+
   return {
     query: q,
     project: history?.now ?? null,
@@ -237,6 +266,7 @@ export function useProjectEditor(id: string) {
     saveError,
     retrySave: flush,
     saveNow,
+    saveWith,
     /** The last save failed or met a conflict. */
     saveFailed: () => failed.current || conflict.current,
     /** The saved version this copy builds on. */

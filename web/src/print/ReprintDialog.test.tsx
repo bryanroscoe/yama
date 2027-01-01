@@ -26,8 +26,9 @@ const line = (id: string, count: number, marked: number): PrintCard => ({
   ...(marked ? { reprints: Array.from({ length: marked }, (_, i) => String(i)) } : {}),
 });
 let store: Map<string, Saved>;
-/** Called before a save is stored, to fail it or lose its answer. */
-let onSave: (id: string, when: "before" | "after") => void;
+type Sent = Pick<Saved, "id" | "name" | "version" | "doc"> & { unprinted?: boolean };
+/** Called around a save being stored, to fail it or lose its answer. */
+let onSave: (when: "before" | "after") => void;
 
 const add = (id: string, name: string, cards: PrintCard[], more: Partial<Saved> & { forReprints?: boolean } = {}) => {
   const { forReprints, ...rest } = more;
@@ -53,19 +54,24 @@ beforeEach(() => {
   store = new Map();
   onSave = () => undefined;
   mock.api.mockReset();
-  mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { name: string; version: number; doc: Saved["doc"] } }) => {
-    if (path === "/api/print/projects") return { projects: [...store.values()].map(row), max: 200 };
-    const id = path.replace("/api/print/projects/", "");
-    const was = store.get(id);
-    if (init?.method !== "PUT") {
-      if (!was) throw new ApiError(404, "no such project");
-      return structuredClone(was);
+  mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { projects: Sent[] } }) => {
+    if (path === "/api/print/projects" && init?.method === "PUT") {
+      const all = init.json!.projects;
+      onSave("before");
+      // All of them or none, as the server does it.
+      for (const p of all) {
+        const was = store.get(p.id);
+        if (p.version && !was) throw new ApiError(404, "no such project");
+        if ((was?.version ?? 0) !== p.version || (p.unprinted && was?.printed)) throw new ApiError(409, "changed elsewhere");
+      }
+      for (const p of all) store.set(p.id, { status: "in_progress", printed: 0, ...store.get(p.id), id: p.id, name: p.name, version: p.version + 1, doc: structuredClone(p.doc) });
+      onSave("after");
+      return { projects: all.map((p) => structuredClone(store.get(p.id)!)) };
     }
-    onSave(id, "before");
-    if ((was?.version ?? 0) !== init.json!.version) throw new ApiError(409, "changed elsewhere");
-    store.set(id, { id, status: "in_progress", printed: 0, ...was, name: init.json!.name, version: init.json!.version + 1, doc: structuredClone(init.json!.doc) });
-    onSave(id, "after");
-    return structuredClone(store.get(id)!);
+    if (path === "/api/print/projects") return { projects: [...store.values()].map(row), max: 200 };
+    const was = store.get(path.replace("/api/print/projects/", ""));
+    if (!was) throw new ApiError(404, "no such project");
+    return structuredClone(was);
   });
 });
 afterEach(async () => {
@@ -138,55 +144,87 @@ describe("combining reprints", () => {
     expect(text()).not.toContain("Printed pile");
   });
 
-  it("adds nothing twice when an answer is lost or the marks can't be cleared", async () => {
+  const total = () => [...store.values()].filter((p) => p.doc.forReprints).reduce((n, p) => n + p.doc.cards.reduce((m, c) => m + c.count, 0), 0);
+  const change = (id: string, f: (p: Saved) => void) => {
+    const p = store.get(id)!;
+    f(p);
+    p.version += 1;
+  };
+
+  it("changes nothing when the save fails, and adds once when only its answer was lost", async () => {
     await open();
     await settled(() => expect(button("Add 8 cards")).toBeDefined());
-    let fail = true;
-    onSave = (id, when) => {
-      // The new project is made, but its answer never comes.
-      if (fail && when === "after" && !["blue-0001", "red-00001"].includes(id)) throw new Error("offline");
+    onSave = (when) => {
+      if (when === "before") throw new Error("offline");
     };
     await act(async () => button("Add 8 cards").click());
     await settled(() => expect(text()).toContain("offline"));
-    expect(marks("blue-0001")).toEqual([2, 0, 3]);
-    fail = false;
-    onSave = (id, when) => {
-      if (id === "red-00001" && when === "before") throw new Error("still offline");
+    expect([marks("blue-0001"), marks("red-00001"), total()]).toEqual([[2, 0, 3], [1, 4, 2], 0]);
+    onSave = (when) => {
+      if (when === "after") throw new Error("answer lost");
     };
     await act(async () => button("Add 8 cards").click());
-    await settled(() => expect(text()).toContain("still offline"));
-    expect(marks("red-00001")).toEqual([1, 4, 2]);
-    onSave = () => undefined;
-    await act(async () => button("Try again").click());
-    await settled(() => expect(marks("red-00001")).toEqual([0, 4, 0]));
-    expect(made().doc.cards).toHaveLength(4);
+    await settled(() => expect(text()).toContain("Added 8 cards to Reprint 03"));
+    expect([marks("blue-0001"), marks("red-00001"), total()]).toEqual([[0, 0, 0], [0, 4, 0], 8]);
   });
 
-  it("finds cards added before by a dialog that was closed too soon", async () => {
+  it("adds once when the answer was lost and nothing could be read after it", async () => {
     await open();
     await settled(() => expect(button("Add 8 cards")).toBeDefined());
-    onSave = (id) => {
-      if (id === "blue-0001") throw new Error("offline");
+    const real = mock.api.getMockImplementation()!;
+    let down = false;
+    mock.api.mockImplementation(async (path: string, init?: object) => {
+      if (down) throw new Error("offline");
+      return real(path, init);
+    });
+    onSave = (when) => {
+      if (when === "after") {
+        down = true;
+        throw new Error("answer lost");
+      }
     };
     await act(async () => button("Add 8 cards").click());
-    await settled(() => expect(text()).toContain("offline"));
+    await settled(() => expect(text()).toContain("answer lost"));
+    down = false;
     onSave = () => undefined;
-    await act(async () => root.render(null));
+    // Another project picked meanwhile: the marks are gone, so nothing more goes in.
+    const box = document.querySelector<HTMLInputElement>('input[aria-label="Add Card e from Red burn"]')!;
+    await act(async () => box.click());
+    await act(async () => button("Add 6 cards").click());
+    await settled(() => expect(text()).toContain("so nothing was added"));
+    expect(total()).toBe(8);
+    // What's really marked shows, and can still be added.
+    await settled(() => expect(document.querySelectorAll(".pp-reprint-row")).toHaveLength(1));
+    await settled(() => expect(button("Add 4 cards")).toBeDefined());
+    await act(async () => button("Add 4 cards").click());
+    await settled(() => expect(text()).toContain("Added 4 cards"));
+    expect(total()).toBe(12);
+  });
+
+  it("won't add marks that went elsewhere meanwhile, and shows what's left", async () => {
     await open();
-    // Full now, and every marked card that is in it is known there.
-    const into = made();
-    await act(async () => {
-      const select = document.querySelector("select")!;
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select, into.id);
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    for (const name of ["Card a from Blue tricks", "Card c from Blue tricks"]) {
-      const box = document.querySelector<HTMLInputElement>(`input[aria-label="Add ${name}"]`)!;
-      if (!box.checked) await act(async () => box.click());
+    await settled(() => expect(button("Add 8 cards")).toBeDefined());
+    change("blue-0001", (p) => p.doc.cards.forEach((c) => delete c.reprints));
+    await act(async () => button("Add 8 cards").click());
+    await settled(() => expect(text()).toContain("so nothing was added"));
+    expect(total()).toBe(0);
+    await settled(() => expect(text()).not.toContain("Card c"));
+    await settled(() => expect(button("Add 7 cards")).toBeDefined());
+  });
+
+  it("takes the same slot again when it's marked again", async () => {
+    store.clear();
+    add("blue-0001", "Blue tricks", [line("a", 3, 1)]);
+    add("wait-0001", "Mixed pile", [line("x", 1, 0)], { forReprints: true });
+    for (const front of ["1", "2"]) {
+      change("blue-0001", (p) => Object.assign(p.doc.cards[0]!, { reprints: ["0"], front: { src: "mpc", id: front.repeat(24) } }));
+      await open();
+      await settled(() => expect(button("Add 1 card")).toBeDefined());
+      await act(async () => button("Add 1 card").click());
+      await settled(() => expect(text()).toContain("Added 1 card to Mixed pile"));
+      await act(async () => root.render(null));
     }
-    await act(async () => [...document.querySelectorAll("button")].find((b) => /^Add \d+ card/.test(b.textContent!))!.click());
-    await settled(() => expect(marks("blue-0001")).toEqual([0, 0, 0]));
-    expect(store.get(into.id)!.doc.cards.filter((c) => c.from === "Blue tricks")).toHaveLength(2);
+    expect(store.get("wait-0001")!.doc.cards.slice(1).map((c) => (c.front as { id: string }).id[0])).toEqual(["1", "2"]);
   });
 
   it("leaves out a marked project that was deleted, and takes a line longer than a sheet", async () => {

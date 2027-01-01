@@ -57,7 +57,25 @@ export const getProject = (id: string, signal?: AbortSignal) => api<ProjectFull>
 
 /** Save a project; `version` is the one this copy was made from (0 for a new project). */
 export const saveProject = (id: string, p: PrintProject, version: number, deckId?: string | null) =>
-  api<ProjectFull>(at(id), { method: "PUT", json: { name: p.name, doc: { cards: p.cards, back: p.back, settings: p.settings, ...(p.forReprints ? { forReprints: true } : {}) }, version, deck_id: deckId ?? null } });
+  api<ProjectFull>(at(id), { method: "PUT", json: { ...body(p, version), deck_id: deckId ?? null } });
+
+const body = (p: PrintProject, version: number) => ({
+  name: p.name,
+  doc: { cards: p.cards, back: p.back, settings: p.settings, ...(p.forReprints ? { forReprints: true } : {}) },
+  version,
+});
+
+/** One of several projects saved together; `unprinted` refuses one done or printed meanwhile. */
+export interface SaveTogether {
+  id: string;
+  project: PrintProject;
+  version: number;
+  unprinted?: boolean;
+}
+
+/** Save several projects, or none: one changed elsewhere refuses them all (409). Answers in order. */
+export const saveTogether = async (all: SaveTogether[]): Promise<ProjectFull[]> =>
+  (await api<{ projects: ProjectFull[] }>("/api/print/projects", { method: "PUT", json: { projects: all.map((s) => ({ id: s.id, ...body(s.project, s.version), unprinted: !!s.unprinted })) } })).projects;
 
 export const deleteProject = (id: string) => api<{ deleted: string }>(at(id), { method: "DELETE" });
 

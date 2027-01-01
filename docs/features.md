@@ -823,7 +823,7 @@ included. Marking changes no setting.
   project the cards came from; any other project not printed yet can be chosen instead. It picks the
   cards that fill one sheet, and the rest stay marked for the next. Each card keeps its picture and
   its back, prints once per mark (a double-faced card too), and says which project it is **From**.
-  Its marks come off where they were. A reprint project says how many spots its sheet has free, and
+  Its marks come off where they were, in the same save, and Undo doesn't bring them back. A reprint project says how many spots its sheet has free, and
   doesn't offer **Add to collection**: its cards replace ones already counted.
 - **Custom cards.** Since 14 Dec 2026, **Custom cards** (`/print/custom`, from Print proxies' header,
   or right inside a print project's Add cards panel, each card line's More menu, and the picture

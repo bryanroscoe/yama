@@ -63,10 +63,13 @@ const MAX_SETTINGS: usize = 8 * 1024;
 /// Names one lookup may ask about.
 pub const MAX_RESOLVE: usize = MAX_CARDS;
 const MAX_BODY: usize = 1 << 20;
+/// Most projects saved together in one request.
+const MAX_TOGETHER: usize = 50;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/print/projects", get(list_route))
+        // Several documents in one body (reprints moved between projects).
+        .route("/api/print/projects", get(list_route).put(put_several_route).layer(DefaultBodyLimit::max(8 * MAX_BODY)))
         .route("/api/print/projects/{id}", get(get_route).put(put_route).delete(delete_route))
         .route("/api/print/projects/{id}/share", post(share_route))
         .route("/api/print/projects/{id}/status", post(status_route))
@@ -795,20 +798,29 @@ pub fn log_key(rows: &[(String, Option<String>, i64)]) -> String {
 
 /// Save a project: make it, or replace its name and document. Returns it as stored.
 pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Value, copies: i64, base: Base, deck_id: Option<&str>) -> AppResult<Value> {
+    // The write lock from the start: the version check and the write can't interleave with another
+    // save (a deferred transaction that read first would fail with SQLITE_BUSY_SNAPSHOT instead).
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let saved = save_in(&mut tx, owner, id, name, doc, copies, base, deck_id).await?;
+    tx.commit().await?;
+    Ok(saved)
+}
+
+/// [`save`] inside a transaction that holds the write lock. An error leaves the transaction to be
+/// dropped, never committed.
+#[allow(clippy::too_many_arguments)]
+async fn save_in(tx: &mut Transaction<'_, Sqlite>, owner: &str, id: &str, name: &str, doc: &Value, copies: i64, base: Base, deck_id: Option<&str>) -> AppResult<Value> {
     if !is_project_id(id) {
         return Err(bad("id: 8 to 64 letters, digits, - or _"));
     }
     let at = now();
     let text = doc.to_string();
-    // The write lock from the start: the version check and the write can't interleave with another
-    // save (a deferred transaction that read first would fail with SQLITE_BUSY_SNAPSHOT instead).
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let current: Option<(String, i64, String, String)> =
-        sqlx::query_as("SELECT owner_id, version, name, doc FROM print_projects WHERE id = ?").bind(id).fetch_optional(&mut *tx).await?;
+        sqlx::query_as("SELECT owner_id, version, name, doc FROM print_projects WHERE id = ?").bind(id).fetch_optional(&mut **tx).await?;
     let mut op_record = None;
     let base = match base {
         Base::InProgress(version) => {
-            let status: Option<String> = sqlx::query_scalar("SELECT status FROM print_projects WHERE id = ? AND owner_id = ?").bind(id).bind(owner).fetch_optional(&mut *tx).await?;
+            let status: Option<String> = sqlx::query_scalar("SELECT status FROM print_projects WHERE id = ? AND owner_id = ?").bind(id).bind(owner).fetch_optional(&mut **tx).await?;
             let status = status.ok_or(AppError::NotFound("print project"))?;
             if status != "in_progress" {
                 return Err(AppError::Conflict("This project was marked done while artwork was being looked up. Nothing was changed; read it again first.".into()));
@@ -817,11 +829,11 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
         }
         Base::Lines { version, logs, op } => {
             op_record = Some(op);
-            check_unchanged(&mut tx, owner, id, &logs, "This project was marked done or printed while the change was being checked. Nothing was changed; read it again and decide again.").await?;
+            check_unchanged(tx, owner, id, &logs, "This project was marked done or printed while the change was being checked. Nothing was changed; read it again and decide again.").await?;
             Base::Version(version)
         }
         Base::Append { version, logs } => {
-            check_unchanged(&mut tx, owner, id, &logs, "This project was marked done or printed while the cards were being looked up. Nothing was added; read it again and decide again.").await?;
+            check_unchanged(tx, owner, id, &logs, "This project was marked done or printed while the cards were being looked up. Nothing was added; read it again and decide again.").await?;
             Base::Version(version)
         }
         b => b,
@@ -847,13 +859,13 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
                 .bind(id)
                 .bind(owner)
                 .bind(v)
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await?;
         }
         (None, Base::Version(_)) => return Err(AppError::NotFound("print project")),
         (_, Base::InProgress(_) | Base::Append { .. } | Base::Lines { .. }) => unreachable!("InProgress, Append and Lines are Version by here"),
         (None, Base::New) => {
-            let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM print_projects WHERE owner_id = ?").bind(owner).fetch_one(&mut *tx).await?;
+            let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM print_projects WHERE owner_id = ?").bind(owner).fetch_one(&mut **tx).await?;
             if n >= MAX_PROJECTS {
                 return Err(bad(format!("You have {MAX_PROJECTS} print projects, the most an account keeps. Delete one first.")));
             }
@@ -866,18 +878,18 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
                 .bind(deck_id)
                 .bind(&at)
                 .bind(&at)
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await?;
         }
     }
     // The images it uses, for "most picked".
-    sqlx::query("DELETE FROM print_image_uses WHERE project_id = ?").bind(id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM print_image_uses WHERE project_id = ?").bind(id).execute(&mut **tx).await?;
     for image in mpc_images(doc) {
-        sqlx::query("INSERT OR IGNORE INTO print_image_uses (project_id, image_id) VALUES (?, ?)").bind(id).bind(image).execute(&mut *tx).await?;
+        sqlx::query("INSERT OR IGNORE INTO print_image_uses (project_id, image_id) VALUES (?, ?)").bind(id).bind(image).execute(&mut **tx).await?;
     }
-    crate::scan_mpc::prune_unreferenced(&mut *tx).await?;
+    crate::scan_mpc::prune_unreferenced(&mut **tx).await?;
     // Read back inside the transaction: the answer is this save, not one made just after it.
-    let saved: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_projects WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut *tx).await?;
+    let saved: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_projects WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut **tx).await?;
     if let Some(op) = op_record {
         // The same op_id saved meanwhile by another call: that call's change stands, this one goes.
         let made = sqlx::query("INSERT INTO print_project_ops (owner_id, op_id, project_id, asked, version, summary, applied_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
@@ -888,14 +900,13 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
             .bind(saved.version)
             .bind(&op.summary)
             .bind(&at)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?
             .rows_affected();
         if made == 0 {
             return Err(AppError::Conflict("That op_id was saved by another call meanwhile. Nothing was changed; read it again.".into()));
         }
     }
-    tx.commit().await?;
     Ok(saved.to_json())
 }
 
@@ -935,18 +946,69 @@ async fn put_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, P
     let base = if body.version <= 0 { Base::New } else { Base::Version(body.version) };
     let deck = body.deck_id.filter(|d| d.len() <= 64);
     let saved = save(&st.pool, &user.id, &id, &name, &doc, copies, base, deck.as_deref()).await?;
-    // Its MPC images, for the scanner to know these proxies by their art (scan_mpc.rs). Best
-    // effort: the project is saved whatever happens here.
-    if st.cfg.scan_mpc {
-        // Read from the project as stored, in one statement: a row is made only while the project
-        // (and its account) is still there.
-        match crate::scan_mpc::enqueue_project(&st.pool, &user.id, &id).await {
-            Ok(0) => {}
-            Ok(_) => crate::scan_mpc::nudge(),
-            Err(e) => tracing::warn!(error = %format!("{e:#}"), "couldn't queue a print project's MPC images for the scanner"),
-        }
-    }
+    queue_images(&st, &user.id, &id).await;
     Ok(Json(saved))
+}
+
+/// A saved project's MPC images, for the scanner to know these proxies by their art (scan_mpc.rs).
+/// Best effort: the project is saved whatever happens here.
+async fn queue_images(st: &AppState, owner: &str, id: &str) {
+    if !st.cfg.scan_mpc {
+        return;
+    }
+    // Read from the project as stored, in one statement: a row is made only while the project
+    // (and its account) is still there.
+    match crate::scan_mpc::enqueue_project(&st.pool, owner, id).await {
+        Ok(0) => {}
+        Ok(_) => crate::scan_mpc::nudge(),
+        Err(e) => tracing::warn!(error = %format!("{e:#}"), "couldn't queue a print project's MPC images for the scanner"),
+    }
+}
+
+#[derive(Deserialize)]
+struct PutSeveralBody {
+    projects: Vec<SeveralProject>,
+}
+
+#[derive(Deserialize)]
+struct SeveralProject {
+    id: String,
+    name: Option<Value>,
+    doc: Value,
+    /// As [`PutBody`]: 0 for a new project.
+    version: i64,
+    /// Refuse when it's done or has been printed: cards added now would change a sheet on paper.
+    #[serde(default)]
+    unprinted: bool,
+}
+
+/// Save several projects together, or none of them: cards marked to reprint go into one project
+/// as their marks come off the others, so a card is never in both and never in neither. Each names
+/// the version it was made from, as a save of one does; any that has changed refuses them all.
+async fn put_several_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Json(body): Json<PutSeveralBody>) -> AppResult<Json<Value>> {
+    st.limits.print_saves.check_user(&user)?;
+    if body.projects.is_empty() || body.projects.len() > MAX_TOGETHER {
+        return Err(bad(format!("projects: 1 to {MAX_TOGETHER} at a time")));
+    }
+    let mut clean = Vec::with_capacity(body.projects.len());
+    for p in &body.projects {
+        let (doc, copies) = clean_doc(&p.doc)?;
+        clean.push((p, clean_title(p.name.as_ref()), doc, copies));
+    }
+    let mut tx = st.pool.begin_with("BEGIN IMMEDIATE").await?;
+    let mut saved = Vec::with_capacity(clean.len());
+    for (p, name, doc, copies) in &clean {
+        let base = if p.version <= 0 { Base::New } else { Base::Version(p.version) };
+        if p.unprinted && p.version > 0 {
+            check_unchanged(&mut tx, &user.id, &p.id, "", "That project was marked done or printed meanwhile. Nothing was changed; pick another one.").await?;
+        }
+        saved.push(save_in(&mut tx, &user.id, &p.id, name, doc, *copies, base, None).await?);
+    }
+    tx.commit().await?;
+    for p in &body.projects {
+        queue_images(&st, &user.id, &p.id).await;
+    }
+    Ok(Json(json!({"projects": saved})))
 }
 
 async fn delete_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>) -> AppResult<Json<Value>> {

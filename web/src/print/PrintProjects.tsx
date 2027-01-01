@@ -149,7 +149,7 @@ export function PrintProjects() {
       ) : (
         <>
         {markedCards > 0 && (
-          <div className="pp-reprint-bar small" role="region" aria-label="Marked to reprint">
+          <div className="pp-reprint-bar is-page small" role="region" aria-label="Marked to reprint">
             <div className="pp-reprint-head">
               <span>
                 <StatusPill tone="warn">Reprint</StatusPill> {markedCards} {markedCards === 1 ? "card" : "cards"} marked in {marked.length} {marked.length === 1 ? "project" : "projects"}
