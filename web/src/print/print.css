@@ -16,6 +16,7 @@
 
 .pp-rows,
 .pp-lines,
+.pp-mix-rows,
 .pp-choices {
   list-style: none;
   margin: 0;
@@ -997,6 +998,15 @@ button.pp-zoom-button.quiet.is-small {
   padding-block: var(--s-2);
   background: var(--surface);
   border-top: 1px solid var(--line);
+  /* The sheet's own padding below it, so no picture shows under the bar. */
+  box-shadow: 0 48px 0 var(--surface);
+}
+
+/* In a card's line, its words start where the card's other words do. */
+button.pp-line-mix {
+  padding-inline: 0;
+  justify-content: flex-start;
+  text-align: left;
 }
 
 .pp-picker-filters {

@@ -154,9 +154,15 @@ describe("the print builder", () => {
     expect(shown(OTHER)).toBe(0);
     await act(async () => button("One more with MPC Autofill, Chilli").click());
     expect(document.querySelector(".pp-mix-bar")!.textContent).toContain("4 copies, 2 pictures");
+    // A picture taken out and put back is its own line again; the page's Undo waits behind the picker.
+    await act(async () => tile("Chilli").click());
+    await act(async () => tile("Chilli").click());
+    await act(async () => button("One more with Sol Ring, MPC Autofill, Chilli").click());
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true })));
     await act(async () => button("Use these pictures").click());
     expect(document.querySelector(".pp-picker")).toBeNull();
     expect([shown(SOL), shown(OTHER)]).toEqual([3, 1]);
+    expect(host.querySelectorAll(".pp-line")).toHaveLength(3);
     await act(async () => button("Undo").click());
     expect([shown(SOL), shown(OTHER)]).toEqual([4, 0]);
   });

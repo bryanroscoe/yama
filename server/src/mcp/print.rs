@@ -1705,6 +1705,8 @@ async fn set_art_with_mpc_base(c: Ctx<'_>, args: &Value, mpc_base: &str) -> AppR
 
     let cleaned_cards = doc["cards"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let mut updated: Vec<String> = Vec::with_capacity(picks.len());
+    let marks = |cards: &[Value]| cards.iter().filter_map(|c| c["reprints"].as_array()).map(Vec::len).sum::<usize>();
+    let lost_marks = marks(p["doc"]["cards"].as_array().map(Vec::as_slice).unwrap_or(&[])).saturating_sub(marks(cleaned_cards));
     for (pick, line) in picks.iter().zip(&line_of) {
         let Some(card) = cleaned_cards.iter().find(|c| c["id"].as_str() == Some(line)) else { continue };
         let card_name = card["name"].as_str().unwrap_or(&pick.card);
@@ -1737,6 +1739,9 @@ async fn set_art_with_mpc_base(c: Ctx<'_>, args: &Value, mpc_base: &str) -> AppR
     }
     if updated.len() > SHOW_LINES {
         let _ = writeln!(out, "... and {} more.", updated.len() - SHOW_LINES);
+    }
+    if lost_marks > 0 {
+        let _ = writeln!(out, "{lost_marks} reprint {} went with the copies that changed picture.", if lost_marks == 1 { "mark" } else { "marks" });
     }
     Ok(out)
 }
@@ -4492,6 +4497,7 @@ mod tests {
             assert_eq!(after["cards"][i]["back"]["id"], "magic-back");
             assert!(out.contains(&format!("line {}", after["cards"][i]["id"].as_str().unwrap())), "{out}");
         }
+        assert!(out.contains("1 reprint mark went with"), "{out}");
         assert!(out.contains("front, 1 copy, line") && out.contains("front, 2 copies, line"), "{out}");
 
         // Every copy of a line shared out: the first picture takes the line over, so none prints the old one.

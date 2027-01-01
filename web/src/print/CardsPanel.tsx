@@ -395,7 +395,7 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
         </span>
         {card.count > 1 && (
           <span>
-            <Button size="small" variant="quiet" aria-label={`Different pictures on the copies of ${card.name}`} onClick={() => onPick(card, "front", true)}>
+            <Button size="small" variant="quiet" className="pp-line-mix" aria-label={`Different pictures on the copies of ${card.name}`} onClick={() => onPick(card, "front", true)}>
               Different pictures
             </Button>
           </span>

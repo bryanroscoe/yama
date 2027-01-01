@@ -60,7 +60,7 @@ export function mixWithTotal(rows: readonly MixRow[], total: number): MixRow[] {
  * 12 copies go 6 and 6, then 4, 4 and 4. With fewer copies than pictures it adds a copy.
  */
 export function mixAdd(rows: readonly MixRow[], add: { id: string; front: ImageRef | null }, total: number): MixRow[] {
-  const share = Math.max(1, Math.floor(total / (rows.length + 1)));
+  const share = Math.min(MAX_COPIES, Math.max(1, Math.floor(total / (rows.length + 1))));
   const rest = mixWithTotal(rows, Math.max(rows.length, total - share));
   return mixWithTotal([...rest, { ...add, count: share }], Math.max(total, rows.length + 1));
 }
@@ -79,22 +79,35 @@ export function mixStep(rows: readonly MixRow[], id: string, by: 1 | -1): MixRow
   return rows.map((r) => (r.id === id ? { ...r, count: r.count + by } : r.id === other.id ? { ...r, count: r.count - by } : r));
 }
 
+/** A picture kept or chosen here is the person's choice: the holo stamp pass leaves it alone. What's since been learned of it stays. */
+function chosen(front: ImageRef, now: ImageRef | null): ImageRef {
+  const ref = now && imageKey(now) === imageKey(front) ? now : front;
+  if (ref.src === "upload" || ref.src === "custom") return ref;
+  if (ref.src !== "mpc") return { ...ref, picked: true };
+  const { auto: _, ...rest } = ref;
+  return { ...rest, picked: true };
+}
+
 /**
- * The project with the card's copies as `rows` have them: its lines get their counts, one without
- * a row goes, and each new picture gets a line after the card's own, like it in everything else.
- * A card whose lines are together keeps its place on the sheets, so no other card moves while its total is the same.
+ * The project with a card's copies as `rows` have them, `before` being the rows they were made
+ * from: those lines get their counts and pictures, one whose picture was taken out goes, and each
+ * new picture gets a line after the card's own, like it in everything else. Copies and lines added
+ * to the project meanwhile stay. A card whose lines are together keeps its place on the sheets, so
+ * no other card moves while its total is the same.
  */
-export function applyMix(project: PrintProject, cardId: string, rows: readonly MixRow[]): PrintProject {
-  const card = project.cards.find((c) => c.id === cardId);
-  if (!card || !rows.length) return project;
-  const group = new Set(mixLines(project.cards, card).map((c) => c.id));
-  const byId = new Map(rows.map((r) => [r.id, r]));
-  const known = new Set(project.cards.map((c) => c.id));
-  const added = rows.filter((r) => !known.has(r.id)).map((r): PrintCard => ({ ...setCardReprints({ ...card, count: r.count }, []), id: r.id, front: r.front }));
+export function applyMix(project: PrintProject, cardId: string, before: readonly MixRow[], rows: readonly MixRow[]): PrintProject {
+  const was = new Map(before.map((r) => [r.id, r]));
+  const wanted = new Map(rows.map((r) => [r.id, r]));
+  const own = project.cards.find((c) => c.id === cardId) ?? project.cards.find((c) => was.has(c.id));
+  if (!own || !rows.length) return project;
+  const added = rows.filter((r) => !was.has(r.id)).map((r): PrintCard => ({ ...setCardReprints({ ...own, count: r.count }, []), id: r.id, front: r.front && chosen(r.front, null) }));
   const cards = project.cards.flatMap((c) => {
-    const row = byId.get(c.id);
-    const kept = !group.has(c.id) ? [c] : !row ? [] : row.count === c.count ? [c] : [setCardCount(c, row.count, project.settings.dfcBacks)];
-    return c.id === cardId ? [...kept, ...added] : kept;
+    const from = was.get(c.id);
+    const row = wanted.get(c.id);
+    const count = from ? c.count + (row?.count ?? 0) - from.count : c.count;
+    const line = count === c.count ? c : setCardCount(c, count, project.settings.dfcBacks);
+    const kept = !from ? [c] : row ? [{ ...line, front: row.front ? chosen(row.front, c.front) : c.front }] : count > 0 ? [line] : [];
+    return c.id === own.id ? [...kept, ...added] : kept;
   });
   return cards.length > MAX_CARDS ? project : { ...project, cards };
 }

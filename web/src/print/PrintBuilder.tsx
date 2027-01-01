@@ -321,8 +321,11 @@ function Builder({ id }: { id: string }) {
     ed.change((x) => (x.settings.profileId === p.id ? { ...x, settings: upToDate(x.settings, p, kept) } : x), null, { quiet: true });
   }, [settingsNow, profiles.data, ed.change]);
 
-  // Undo and redo from the keyboard, outside text fields (they keep their own).
+  // Undo and redo from the keyboard, outside text fields (they keep their own) and the picture
+  // picker, which holds changes not in the project yet.
+  const pickerOpen = !!picking;
   useEffect(() => {
+    if (pickerOpen) return;
     const on = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       const key = e.key.toLowerCase();
@@ -334,7 +337,7 @@ function Builder({ id }: { id: string }) {
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
-  }, [ed]);
+  }, [ed, pickerOpen]);
 
   const reprintSlotsCount = project ? reprintCounts(project).slots : 0;
   useEffect(() => {
@@ -865,7 +868,7 @@ function Builder({ id }: { id: string }) {
               ? {
                   rows: mixLines(project.cards, mixing).map((c) => ({ id: c.id, front: c.front, count: c.count })),
                   room: MAX_CARDS - project.cards.length,
-                  onUse: (rows) => ed.change((p) => applyMix(p, mixing.id, rows)),
+                  onUse: (rows, before) => ed.change((p) => applyMix(p, mixing.id, before, rows)),
                 }
               : undefined
           }

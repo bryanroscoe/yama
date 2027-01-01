@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/print/
   - packages/core/src/print/
-looked: 2027-01-01 a328575f6a41 Real server, made-up data, 1440 and 390 px. The sheet, the reprint bar and Add to a reprint project; its Works step for it done, the others not.
+looked: 2027-01-01 7c581326cff7 Real server, made-up data, MPC Autofill's pictures, 1440 and 390 px: Different pictures (its Works step done, by mouse), the card lines and the sheet; the other steps not.
 worked: 2026-12-29 e2e0271265dd every step on a real server with made-up data, laptop and phone, uploads only (MPC Autofill's and Scryfall's pictures not reached); 1100 and 900 px looked at
 ---
 
@@ -14,6 +14,7 @@ One project: its cards, the sheet and the layout, down to the PDF and the cut fi
 ## Works
 
 - Change a card's picture, its back and its count. The sheet follows, and Undo goes back.
+- Different pictures on a card with several copies: press three, the copies are shared out evenly and the sheet has each. Take one out and put it back, move a copy, then Use these pictures. One Undo brings the one picture back. Close with changes asks first.
 - Each Layout tab's settings show on the sheet at once.
 - Make the PDF: its pages match the preview, and the numbers match the paper chosen.
 - Use, edit, make and delete a profile.

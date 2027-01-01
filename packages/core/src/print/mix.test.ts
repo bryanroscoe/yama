@@ -14,6 +14,8 @@ describe("sharing copies out among pictures", () => {
     const seen = [1, 2, 3].map((i) => counts((r = mixAdd(r, { id: `n${i}`, front: art(i) }, 12))));
     expect(seen).toEqual([[6, 6], [4, 4, 4], [3, 3, 3, 3]]);
     expect(counts(mixAdd(rows(5), { id: "n", front: art(1) }, 5))).toEqual([3, 2]);
+    // Never more than a line holds.
+    expect(counts(mixAdd(rows(MAX_COPIES), { id: "n", front: art(1) }, 300))).toEqual([MAX_COPIES, MAX_COPIES]);
     expect(counts(mixAdd(rows(5, 1), { id: "n", front: art(2) }, 6))).toEqual([3, 1, 2]);
   });
 
@@ -55,9 +57,12 @@ describe("the lines a card's copies are on", () => {
     expect(mixLines([dfc, card("i", { backName: "Other side", back: art(8) })], dfc).map((c) => c.id)).toEqual(["h", "i"]);
   });
 
+  const of = (...cards: PrintCard[]): MixRow[] => cards.map((c) => ({ id: c.id, front: c.front, count: c.count }));
+
   it("go in beside each other, like the card in everything else", () => {
-    const p = { ...newProject(), cards: [card("x", { name: "Sol Ring" }), card("a", { count: 4, bleed: 0, reprints: ["0", "3"] }), card("y", { name: "Plains" })] };
-    const next = applyMix(p, "a", [
+    const own = card("a", { count: 4, bleed: 0, reprints: ["0", "3"] });
+    const p = { ...newProject(), cards: [card("x", { name: "Sol Ring" }), own, card("y", { name: "Plains" })] };
+    const next = applyMix(p, "a", of(own), [
       { id: "a", front: art(0), count: 2 },
       { id: "n", front: art(1), count: 2 },
     ]);
@@ -65,16 +70,37 @@ describe("the lines a card's copies are on", () => {
     expect(next.cards[2]).toEqual({ id: "n", name: "Forest", count: 2, bleed: 0, front: art(1) });
     // Both marks still fit on the two copies left.
     expect(next.cards[1]!.reprints).toEqual(["0", "1"]);
-    expect(mixTotal(next.cards)).toBe(mixTotal(p.cards));
+    expect(mixTotal(next.cards as MixRow[])).toBe(mixTotal(p.cards as MixRow[]));
   });
 
   it("go when their picture was taken out, and the rest of the project stays as it was", () => {
     const p = { ...newProject(), cards: [card("a"), card("x", { name: "Sol Ring" }), card("b", { front: art(1) })] };
-    const next = applyMix(p, "a", [{ id: "n", front: art(2), count: 2 }]);
+    const before = of(p.cards[0]!, p.cards[2]!);
+    const next = applyMix(p, "a", before, [{ id: "n", front: art(2), count: 2 }]);
     expect(next.cards.map((c) => c.id)).toEqual(["n", "x"]);
     expect(next.cards[1]).toBe(p.cards[1]);
-    expect(applyMix(p, "gone", rows(1))).toBe(p);
+    expect(applyMix(p, "gone", rows(1), rows(1))).toBe(p);
     const full = { ...p, cards: [card("a", { count: 2 }), ...Array.from({ length: MAX_CARDS - 1 }, (_, i) => card(`z${i}`, { name: "Plains" }))] };
-    expect(applyMix(full, "a", [{ id: "a", front: art(0), count: 1 }, { id: "n", front: art(1), count: 1 }])).toBe(full);
+    expect(applyMix(full, "a", of(full.cards[0]!), [{ id: "a", front: art(0), count: 1 }, { id: "n", front: art(1), count: 1 }])).toBe(full);
+  });
+
+  it("keep copies and lines added to the project while the pictures were being chosen", () => {
+    const own = card("a", { count: 4 });
+    const gone = card("b", { count: 2, front: art(1) });
+    const now = { ...newProject(), cards: [{ ...own, count: 10 }, { ...gone, count: 3 }, card("late", { count: 6, front: art(5) })] };
+    const next = applyMix(now, "a", of(own, gone), [{ id: "a", front: art(0), count: 3 }, { id: "n", front: art(2), count: 3 }]);
+    expect(next.cards.map((c) => [c.id, c.count])).toEqual([["a", 9], ["n", 3], ["b", 1], ["late", 6]]);
+  });
+
+  it("have the pictures chosen, which the holo stamp pass then leaves alone", () => {
+    const seen: ImageRef = { src: "mpc", id: "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE", auto: true };
+    const own = card("a", { count: 2, front: seen });
+    const mixed = (front: ImageRef) =>
+      applyMix({ ...newProject(), cards: [{ ...own, front }] }, "a", of(own), [{ id: "a", front: seen, count: 1 }, { id: "n", front: art(1), count: 1 }]).cards[0]!.front;
+    const { auto: _, ...plain } = seen;
+    expect(mixed(seen)).toEqual({ ...plain, picked: true });
+    // Looked at meanwhile: that's kept. Swapped meanwhile: back to the one that was on screen.
+    expect(mixed({ ...seen, stamp: true })).toEqual({ ...plain, stamp: true, picked: true });
+    expect(mixed({ ...seen, id: "1AbCdEfGhIjKlMnOpQrStUvWxYz012345" })).toEqual({ ...plain, picked: true });
   });
 });

@@ -27,7 +27,7 @@ export type Target = { kind: "face"; card: PrintCard; face: "front" | "back"; /*
 export interface Mix {
   rows: MixRow[];
   room: number;
-  onUse: (rows: MixRow[]) => void;
+  onUse: (rows: MixRow[], before: MixRow[]) => void;
 }
 
 /** With Different pictures on: how many of the card's copies have a picture, for its tile. */
@@ -46,6 +46,9 @@ export function seedMpc(qc: QueryClient, a: MpcAnswer | null) {
   for (const [name, list] of Object.entries(a.tokens ?? {})) qc.setQueryData(mpcKey(name, true), list);
   if (a.cardbacks.length) qc.setQueryData(backsKey, a.cardbacks);
 }
+
+/** A picture in words that tell it from the card's others: its file's name and its source. */
+const pictureWords = (ref: ImageRef | null) => (ref ? [ref.src === "mpc" && ref.name ? fileName(ref.name) : null, sourceLine(ref, { quality: false })].filter(Boolean).join(", ") : "No picture");
 
 const copiesWords = (n: number) => `${n} ${n === 1 ? "copy" : "copies"}`;
 
@@ -532,7 +535,7 @@ function MixRows({ rows, total, step, remove, setTotal, onLook }: { rows: MixRow
     <div className="pp-mix">
       <ul className="pp-mix-rows" aria-label="Pictures on its copies">
         {rows.map((r) => {
-          const said = r.front ? sourceLine(r.front, { quality: false }) : "No picture";
+          const said = pictureWords(r.front);
           return (
             <li key={r.id} className="pp-mix-row">
               {r.front ? (
@@ -601,27 +604,33 @@ export function ArtPicker({
   const [look, setLook] = useState<Look | null>(null);
   const [mixing, setMixing] = useState(!!mix && target.kind === "face" && !!target.mix);
   const [before] = useState<MixRow[]>(mix?.rows ?? []);
-  const [rows, setRows] = useState(before);
-  /** The copies wanted in all: more pictures than that add copies, until some are taken out again. */
-  const [wanted, setWanted] = useState(() => mixTotal(before));
+  /** The pictures now, and the copies wanted in all: more pictures than that add copies, until some are taken out again. */
+  const [draft, setDraft] = useState(() => ({ rows: before, wanted: mixTotal(before) }));
+  const { rows, wanted } = draft;
+  // An upload is read before it's added: it goes in beside what was pressed meanwhile.
+  const latest = useRef(draft);
+  const put = (next: Partial<typeof draft>) => {
+    latest.current = { ...latest.current, ...next };
+    setDraft(latest.current);
+    setFull(false);
+  };
   const [full, setFull] = useState(false);
-  const changed = mixing && JSON.stringify(rows) !== JSON.stringify(before);
-  const withPicture = (image: ImageRef) => rows.filter((r) => r.front && imageKey(r.front) === imageKey(image));
-  const copiesOf = (image: ImageRef) => mixTotal(withPicture(image));
+  const changed = JSON.stringify(rows) !== JSON.stringify(before);
+  const showing = (list: MixRow[], image: ImageRef) => list.filter((r) => r.front && imageKey(r.front) === imageKey(image));
+  const copiesOf = (image: ImageRef) => mixTotal(showing(rows, image));
   /** A picture pressed with Different pictures on: it gets a share of the copies, or gives them back. */
   const pickMixed = (image: ImageRef) => {
-    setFull(false);
-    const has = withPicture(image);
-    if (has.length) {
-      // The same file chosen again is being added, so it stays.
-      if (image.src !== "upload") setRows(has.reduce((now, r) => mixRemove(now, r.id, wanted), rows));
-      return;
-    }
-    // A line with no picture yet, or an older save of the same design, becomes this picture.
-    const stale = rows.find((r) => !r.front || (image.src === "custom" && r.front.src === "custom" && r.front.id === image.id));
-    if (stale) return setRows(rows.map((r) => (r === stale ? { id: newLineId(), front: image, count: r.count } : r)));
-    if (rows.length - before.length >= (mix?.room ?? 0)) return setFull(true);
-    setRows(mixAdd(rows, { id: newLineId(), front: image }, wanted));
+    const { rows: now, wanted: all } = latest.current;
+    const has = showing(now, image);
+    // The same file chosen again is being added, so it stays.
+    if (has.length) return image.src === "upload" ? undefined : put({ rows: has.reduce((left, r) => mixRemove(left, r.id, all), now) });
+    // A line with no picture yet, or an older save of the same design, gets this picture.
+    const stale = now.find((r) => !r.front || (image.src === "custom" && r.front.src === "custom" && r.front.id === image.id));
+    if (stale) return put({ rows: now.map((r) => (r === stale ? { ...r, front: image } : r)) });
+    // One taken out and put back is its own line again, with the back and marks it had.
+    const again = showing(before, image).find((r) => !now.some((x) => x.id === r.id));
+    if (!again && now.filter((r) => !before.some((b) => b.id === r.id)).length >= (mix?.room ?? 0)) return setFull(true);
+    put({ rows: mixAdd(now, { id: again?.id ?? newLineId(), front: image }, all) });
   };
   const pick = (r: ImageRef | null) => {
     if (mixing && r) {
@@ -652,7 +661,7 @@ export function ArtPicker({
           label="Pictures on its copies"
           value={mixing}
           options={[
-            [false, "One picture"],
+            [false, before.length > 1 ? "Change this one" : "One picture"],
             [true, "Different pictures"],
           ]}
           onChange={setMixing}
@@ -662,15 +671,9 @@ export function ArtPicker({
         <MixRows
           rows={rows}
           total={mixTotal(rows)}
-          step={(id, by) => setRows(mixStep(rows, id, by))}
-          remove={(id) => {
-            setFull(false);
-            setRows(mixRemove(rows, id, wanted));
-          }}
-          setTotal={(n) => {
-            setWanted(n);
-            setRows(mixWithTotal(rows, n));
-          }}
+          step={(id, by) => put({ rows: mixStep(rows, id, by) })}
+          remove={(id) => put({ rows: mixRemove(rows, id, wanted) })}
+          setTotal={(n) => put({ rows: mixWithTotal(rows, n), wanted: n })}
           onLook={(r) => r.front && setLook({ image: r.front, name, facts: sourceLine(r.front) })}
         />
       ) : (
@@ -725,7 +728,7 @@ export function ArtPicker({
             variant="primary"
             disabled={!changed}
             onClick={() => {
-              mix.onUse(rows);
+              mix.onUse(rows, before);
               onClose();
             }}
           >
