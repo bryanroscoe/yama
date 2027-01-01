@@ -1166,7 +1166,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Pick or replace card artwork on one or more faces of an in-progress proxy print project, or its card back, leaving untouched cards, order, settings and line ids as they are. Give either an MPC Autofill Google Drive id or a Scryfall set and collector number per face, and card_back as an MPC Autofill id or one of Yama's backs, with the version from get_print_projects.",
+      "description": "Pick or replace card artwork on one or more faces of an in-progress proxy print project, or its card back, leaving untouched cards, order, settings and line ids as they are. Give either an MPC Autofill Google Drive id or a Scryfall set and collector number per face, and card_back as an MPC Autofill id or one of Yama's backs, with the version from get_print_projects. A card's copies can have different pictures (copies).",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1184,6 +1184,12 @@
                   "description": "Card name (or front-face name) or line id in the project.",
                   "maxLength": 150,
                   "type": "string"
+                },
+                "copies": {
+                  "description": "Optional, fronts only: give the picture to this many of the line's copies, on a line of their own, and leave the rest as they are. Several picks can share out one line.",
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
                 },
                 "face": {
                   "description": "Which face to update (default front).",

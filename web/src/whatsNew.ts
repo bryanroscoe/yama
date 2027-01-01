@@ -15,6 +15,16 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2027-01-01-different-pictures",
+    date: "2027-01-01",
+    title: "Print a card's copies with different art",
+    items: [
+      "Press a card's picture in a print project, choose Different pictures, and pick as many as you like. Yama shares the copies out evenly, and you can move them between pictures.",
+      "A card with more than one copy has a Different pictures button on its line too.",
+    ],
+    link: { to: "/print", label: "Print proxies" },
+  },
+  {
     id: "2027-01-01-combine-reprints",
     date: "2027-01-01",
     title: "Put reprints from several projects on one sheet",

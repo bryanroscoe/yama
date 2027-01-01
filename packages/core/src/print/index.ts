@@ -24,3 +24,4 @@ export * from "./shared/cutFit";
 export * from "./frontScan";
 export * from "./custom";
 export * from "./reprint";
+export * from "./mix";

@@ -2,15 +2,16 @@
 // printings (every frame Wizards printed, at about 300 dpi), or your own upload. Also the card
 // back, from MPC Autofill's card backs or an upload.
 import type { MpcImage } from "@yama/core/plan";
-import { backFromSetting, imageKey, isMagicBack, isOdd, isYamaPicture, MAGIC_BACK, qualityOf, rankImages, settingForBack, type CustomCard, type ImageOrder, type ImageRef, type PrintCard, type PrintSettings } from "@yama/core/print";
+import { backFromSetting, imageKey, isMagicBack, isOdd, isYamaPicture, MAGIC_BACK, MAX_COPIES, mixAdd, mixRemove, mixStep, mixTotal, mixWithTotal, qualityOf, rankImages, settingForBack, type CustomCard, type ImageOrder, type ImageRef, type MixRow, type PrintCard, type PrintSettings } from "@yama/core/print";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
-import { useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import { ask } from "../components/confirm";
 import { HelpPopover } from "../components/HelpPopover";
 import { ActionBar, Button, CheckRow, Dialog, EmptyState, ErrorText, Field, Loading, Segmented, StatusPill } from "../components/ui";
 import { getPrintings, MPC_PER_CARD, printingsKey, searchMpc, searchMpcWide, type MpcAnswer, type Printing } from "./api";
 import { customCardsKey, listCustomCards } from "./customApi";
 import { CustomCardDialog } from "./CustomCardStudio";
-import { fromMpc } from "./fill";
+import { fromMpc, newLineId } from "./fill";
 import { putUpload, sourceLine, uploadDpi, YAMA_BACK_LIST } from "./images";
 import { PrintImage } from "./PrintImage";
 import { QualityPill } from "./Quality";
@@ -20,7 +21,17 @@ import { ZoomButton, ZoomDialog } from "./Zoom";
 type Source = "mpc" | "scryfall" | "custom" | "upload";
 
 /** What the picker is choosing for. */
-export type Target = { kind: "face"; card: PrintCard; face: "front" | "back" } | { kind: "back"; current: ImageRef | null };
+export type Target = { kind: "face"; card: PrintCard; face: "front" | "back"; /** Open on Different pictures. */ mix?: boolean } | { kind: "back"; current: ImageRef | null };
+
+/** Different pictures on one card's copies: its lines now, how many more lines the project holds, and what to do with the answer. */
+export interface Mix {
+  rows: MixRow[];
+  room: number;
+  onUse: (rows: MixRow[]) => void;
+}
+
+/** With Different pictures on: how many of the card's copies have a picture, for its tile. */
+const Copies = createContext<((image: ImageRef) => number) | null>(null);
 
 export const mpcKey = (name: string, token: boolean) => ["print-mpc", token ? "token" : "card", name.toLowerCase()] as const;
 export const backsKey = ["print-mpc-backs"] as const;
@@ -36,15 +47,24 @@ export function seedMpc(qc: QueryClient, a: MpcAnswer | null) {
   if (a.cardbacks.length) qc.setQueryData(backsKey, a.cardbacks);
 }
 
+const copiesWords = (n: number) => `${n} ${n === 1 ? "copy" : "copies"}`;
+
 /** A picture being looked at closely, and how to choose it from there. */
 type Look = { image: ImageRef; name: string; facts: string; pick?: () => void };
 
 function Choice({ image, name, chosen, onPick, facts, pills, onLook }: { image: ImageRef; name: string; chosen: boolean; onPick: () => void; facts: string; pills?: ReactNode; onLook: (l: Look) => void }) {
+  const copies = useContext(Copies)?.(image);
+  const on = copies === undefined ? chosen : copies > 0;
   return (
     <li className="pp-choice-item">
-      <Button className={["pp-choice", chosen && "is-chosen"].filter(Boolean).join(" ")} aria-pressed={chosen} onClick={onPick} title={facts}>
+      <Button className={["pp-choice", on && "is-chosen"].filter(Boolean).join(" ")} aria-pressed={on} onClick={onPick} title={facts}>
         <PrintImage image={image} name={name} className="pp-choice-img" />
-        {pills && <span className="pp-choice-pills">{pills}</span>}
+        {(!!copies || pills) && (
+          <span className="pp-choice-pills">
+            {!!copies && <StatusPill tone="good">{copiesWords(copies)}</StatusPill>}
+            {pills}
+          </span>
+        )}
         <span className="pp-choice-facts small">{facts}</span>
       </Button>
       <ZoomButton name={name} onClick={() => onLook({ image, name, facts, pick: onPick })} />
@@ -506,6 +526,52 @@ function UploadChoice({ onPick, card }: { onPick: (r: ImageRef) => void; card: {
   );
 }
 
+/** The pictures a card's copies have, each with its share, and how many copies in all. */
+function MixRows({ rows, total, step, remove, setTotal, onLook }: { rows: MixRow[]; total: number; step: (id: string, by: 1 | -1) => void; remove: (id: string) => void; setTotal: (n: number) => void; onLook: (r: MixRow) => void }) {
+  return (
+    <div className="pp-mix">
+      <ul className="pp-mix-rows" aria-label="Pictures on its copies">
+        {rows.map((r) => {
+          const said = r.front ? sourceLine(r.front, { quality: false }) : "No picture";
+          return (
+            <li key={r.id} className="pp-mix-row">
+              {r.front ? (
+                <Button className="pp-mix-pic" onClick={() => onLook(r)} title={`Look closer: ${said}`} aria-label={`Look closer: ${said}`}>
+                  <PrintImage image={r.front} name={said} />
+                </Button>
+              ) : (
+                <PrintImage image={null} name={said} className="pp-mix-pic" />
+              )}
+              <span className="pp-reprint-qty">
+                <Button size="small" variant="quiet" aria-label={`One fewer with ${said}`} disabled={rows.length < 2 || r.count <= 1} onClick={() => step(r.id, -1)}>
+                  −
+                </Button>
+                <span aria-label={`${copiesWords(r.count)} with ${said}`}>{r.count}</span>
+                <Button size="small" variant="quiet" aria-label={`One more with ${said}`} disabled={!rows.some((x) => x.id !== r.id && x.count > 1)} onClick={() => step(r.id, 1)}>
+                  +
+                </Button>
+              </span>
+              <Button size="small" variant="quiet" aria-label={`Take out ${said}`} disabled={rows.length < 2} onClick={() => remove(r.id)}>
+                Take out
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="pp-reprint-qty">
+        <span>Copies in all</span>
+        <Button size="small" variant="quiet" aria-label="One copy fewer in all" disabled={total <= rows.length} onClick={() => setTotal(total - 1)}>
+          −
+        </Button>
+        <span aria-label={`${copiesWords(total)} in all`}>{total}</span>
+        <Button size="small" variant="quiet" aria-label="One copy more in all" disabled={total >= rows.length * MAX_COPIES} onClick={() => setTotal(total + 1)}>
+          +
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 /**
  * The picker. `onPick` gets the picture and, for a card's face, whether to use it on every line
  * of the same card; for the card back, whether new projects start with it too.
@@ -516,12 +582,15 @@ export function ArtPicker({
   onClose,
   settings,
   digital = false,
+  mix,
 }: {
   target: Target;
   onPick: (image: ImageRef | null, everyLine: boolean) => void;
   onClose: () => void;
   settings: PrintSettings;
   digital?: boolean;
+  /** For a card's front: its copies can have different pictures. */
+  mix?: Mix;
 }) {
   const isBack = target.kind === "back";
   const card = target.kind === "face" ? target.card : null;
@@ -530,8 +599,40 @@ export function ArtPicker({
   const current = target.kind === "face" ? (face === "front" ? target.card.front : (target.card.back ?? null)) : target.current;
   const [everyLine, setEveryLine] = useState(false);
   const [look, setLook] = useState<Look | null>(null);
+  const [mixing, setMixing] = useState(!!mix && target.kind === "face" && !!target.mix);
+  const [before] = useState<MixRow[]>(mix?.rows ?? []);
+  const [rows, setRows] = useState(before);
+  /** The copies wanted in all: more pictures than that add copies, until some are taken out again. */
+  const [wanted, setWanted] = useState(() => mixTotal(before));
+  const [full, setFull] = useState(false);
+  const changed = mixing && JSON.stringify(rows) !== JSON.stringify(before);
+  const withPicture = (image: ImageRef) => rows.filter((r) => r.front && imageKey(r.front) === imageKey(image));
+  const copiesOf = (image: ImageRef) => mixTotal(withPicture(image));
+  /** A picture pressed with Different pictures on: it gets a share of the copies, or gives them back. */
+  const pickMixed = (image: ImageRef) => {
+    setFull(false);
+    const has = withPicture(image);
+    if (has.length) {
+      // The same file chosen again is being added, so it stays.
+      if (image.src !== "upload") setRows(has.reduce((now, r) => mixRemove(now, r.id, wanted), rows));
+      return;
+    }
+    // A line with no picture yet, or an older save of the same design, becomes this picture.
+    const stale = rows.find((r) => !r.front || (image.src === "custom" && r.front.src === "custom" && r.front.id === image.id));
+    if (stale) return setRows(rows.map((r) => (r === stale ? { id: newLineId(), front: image, count: r.count } : r)));
+    if (rows.length - before.length >= (mix?.room ?? 0)) return setFull(true);
+    setRows(mixAdd(rows, { id: newLineId(), front: image }, wanted));
+  };
   const pick = (r: ImageRef | null) => {
+    if (mixing && r) {
+      pickMixed(r);
+      return setLook(null);
+    }
     onPick(r, everyLine);
+    onClose();
+  };
+  const close = async () => {
+    if (changed && !(await ask({ title: "Leave without these pictures?", body: "The card keeps the pictures it had.", confirm: "Leave them" }))) return;
     onClose();
   };
   // A card back, or a plain card's own back, has no Scryfall picture.
@@ -544,8 +645,35 @@ export function ArtPicker({
     current?.src === "upload" ? "upload" : current?.src === "custom" && !ownBack ? "custom" : current?.src === "scryfall" && !ownBack ? "scryfall" : "mpc",
   );
   const picker = (
-    <Dialog title={isBack ? "Card back" : face === "back" && !card?.backName ? `Own back for ${name}` : `Picture for ${name}`} onClose={onClose} className="pp-picker">
+    <Dialog title={isBack ? "Card back" : face === "back" && !card?.backName ? `Own back for ${name}` : `Picture for ${name}`} onClose={() => void close()} className="pp-picker">
       <div className="stack">
+      {mix && (
+        <Segmented
+          label="Pictures on its copies"
+          value={mixing}
+          options={[
+            [false, "One picture"],
+            [true, "Different pictures"],
+          ]}
+          onChange={setMixing}
+        />
+      )}
+      {mixing ? (
+        <MixRows
+          rows={rows}
+          total={mixTotal(rows)}
+          step={(id, by) => setRows(mixStep(rows, id, by))}
+          remove={(id) => {
+            setFull(false);
+            setRows(mixRemove(rows, id, wanted));
+          }}
+          setTotal={(n) => {
+            setWanted(n);
+            setRows(mixWithTotal(rows, n));
+          }}
+          onLook={(r) => r.front && setLook({ image: r.front, name, facts: sourceLine(r.front) })}
+        />
+      ) : (
       <div className="pp-picker-head">
         {current ? (
           <Button className="pp-picker-current" onClick={() => setLook({ image: current, name, facts: sourceLine(current) })} title="Look closer" aria-label={`Look closer at the picture now: ${name}`}>
@@ -573,6 +701,7 @@ export function ArtPicker({
           )}
         </div>
       </div>
+      )}
       <Segmented label="Where the picture comes from" value={source} options={sources} onChange={setSource} />
       <div className="pp-picker-body">
         {/* A card back, or a plain card's own back: MPC Autofill's card backs. A double-faced card's back face: its own images. */}
@@ -586,12 +715,30 @@ export function ArtPicker({
         {source === "custom" && <CustomChoices card={card} face={face} name={name} current={current} onPick={pick} onLook={setLook} />}
         {source === "upload" && <UploadChoice onPick={pick} card={{ w: settings.cardW, h: settings.cardH }} />}
       </div>
+      {mixing && mix && (
+        <div className="pp-mix-bar">
+          <span role="status">
+            {copiesWords(mixTotal(rows))}, {rows.length} {rows.length === 1 ? "picture" : "pictures"}
+            {full ? ". This project has no room for another." : ""}
+          </span>
+          <Button
+            variant="primary"
+            disabled={!changed}
+            onClick={() => {
+              mix.onUse(rows);
+              onClose();
+            }}
+          >
+            Use these pictures
+          </Button>
+        </div>
+      )}
       </div>
     </Dialog>
   );
   return (
     <>
-      {picker}
+      <Copies.Provider value={mixing ? copiesOf : null}>{picker}</Copies.Provider>
       {look && (
         <ZoomDialog
           image={look.image}
@@ -601,7 +748,7 @@ export function ArtPicker({
           action={
             look.pick && (
               <Button variant="primary" onClick={look.pick}>
-                Use this picture
+                {!mixing ? "Use this picture" : copiesOf(look.image) ? "Take this picture out" : "Add this picture"}
               </Button>
             )
           }

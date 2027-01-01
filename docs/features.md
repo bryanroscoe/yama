@@ -827,6 +827,15 @@ included. Marking changes no setting.
   its back, prints once per mark (a double-faced card too), and says which project it is **From**.
   Its marks come off where they were, in the same save, and Undo doesn't bring them back. A reprint project says how many spots its sheet has free, and
   doesn't offer **Add to collection**: its cards replace ones already counted.
+- **Different pictures on one card's copies.** Since 1 Jan 2027 (Bryan: "We need the ability to have
+  multiple different arts for a card in a print. They don't all need to have the same art"), the
+  picture picker has **One picture** and **Different pictures**, and a line with more than one copy
+  has a **Different pictures** button. Press each picture you want: the copies are shared out evenly
+  (12 Forests go 6 and 6, then 4, 4 and 4), − and + move one between pictures, and **Copies in all**
+  changes the total. Pressing a picture again takes it out and the others get its copies. A card with
+  one copy gets one more for each extra picture. **Use these pictures** puts them in as one undo step,
+  each picture a line of its own beside the others. An assistant does it with `copies` on a
+  `set_print_project_art` pick.
 - **Custom cards.** Since 14 Dec 2026, **Custom cards** (`/print/custom`, from Print proxies' header,
   or right inside a print project's Add cards panel, each card line's More menu, and the picture
   picker's Custom card tab) lets you reskin real Magic cards or create new custom cards and tokens

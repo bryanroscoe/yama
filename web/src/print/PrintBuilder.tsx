@@ -4,6 +4,7 @@
 import { fmtDate } from "@yama/core";
 import type { MpcImage } from "@yama/core/plan";
 import {
+  applyMix,
   backsTurned,
   buildReprint,
   cleanSettings,
@@ -17,6 +18,8 @@ import {
   isSheetMarkedReprint,
   isTwoSidedDfc,
   markSheetReprint,
+  MAX_CARDS,
+  mixLines,
   ownWhatChanged,
   paginate,
   placedKey,
@@ -418,7 +421,8 @@ function Builder({ id }: { id: string }) {
       }),
     }));
   };
-  const onPick = (card: PrintCard, face: "front" | "back") => setPicking({ kind: "face", card, face });
+  const onPick = (card: PrintCard, face: "front" | "back", mix = false) => setPicking({ kind: "face", card, face, mix });
+  const mixing = picking?.kind === "face" && picking.face === "front" ? picking.card : null;
   /** The card back new projects start with, saved in the default profile (made as "My defaults" when there's none). */
   const makeDefaultBack = async (cardBack: string | null) => {
     try {
@@ -850,7 +854,23 @@ function Builder({ id }: { id: string }) {
         </div>
       </div>
 
-      {picking && <ArtPicker target={picking} onPick={pick} onClose={() => setPicking(null)} settings={s} />}
+      {picking && (
+        <ArtPicker
+          target={picking}
+          onPick={pick}
+          onClose={() => setPicking(null)}
+          settings={s}
+          mix={
+            mixing
+              ? {
+                  rows: mixLines(project.cards, mixing).map((c) => ({ id: c.id, front: c.front, count: c.count })),
+                  room: MAX_CARDS - project.cards.length,
+                  onUse: (rows) => ed.change((p) => applyMix(p, mixing.id, rows)),
+                }
+              : undefined
+          }
+        />
+      )}
       {lookBack && project.back && <ZoomDialog image={project.back} name="Card back" onClose={() => setLookBack(false)} />}
       {exporting && <ExportDialog project={project} projectId={id} initialScope={exporting} onChange={ed.change} onClose={() => setExporting(false)} />}
       {moving && (

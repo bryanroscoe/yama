@@ -534,7 +534,7 @@ pub(super) const TOOLS: &[Tool] = &[
         description: "Pick or replace card artwork on one or more faces of an in-progress proxy print project, or its card back, leaving \
                       untouched cards, order, settings and line ids as they are. Give either an MPC Autofill Google Drive id or a Scryfall \
                       set and collector number per face, and card_back as an MPC Autofill id or one of Yama's backs, with the version from \
-                      get_print_projects.",
+                      get_print_projects. A card's copies can have different pictures (copies).",
         schema: || {
             json!({"type":"object","properties":{
                 "project":{"type":"string","maxLength":200,"description":"The project's id or name."},
@@ -544,7 +544,8 @@ pub(super) const TOOLS: &[Tool] = &[
                     "face":{"type":"string","enum":["front","back"],"description":"Which face to update (default front)."},
                     "mpc_id":{"type":"string","maxLength":80,"description":"MPC Autofill Google Drive image id. Give this or set+number."},
                     "set":{"type":"string","maxLength":10,"description":"Scryfall printing set code (with number)."},
-                    "number":{"type":"string","maxLength":20,"description":"Scryfall printing collector number (with set)."}
+                    "number":{"type":"string","maxLength":20,"description":"Scryfall printing collector number (with set)."},
+                    "copies":{"type":"integer","minimum":1,"maximum":100,"description":"Optional, fronts only: give the picture to this many of the line's copies, on a line of their own, and leave the rest as they are. Several picks can share out one line."}
                 },"required":["card"],"additionalProperties":false}},
                 "card_back":{"type":"string","maxLength":80,"description":"Optional: the back every card without its own back prints with: an MPC Autofill card back's Google Drive id, \"magic\" (Scryfall's picture of Magic's back), \"magic-scan\" (Yama's 1200 dpi scan of it), one of Yama's backs (proxy-back, proxy-back-bleed, magic-back-bleed, mana-compass-bleed, arcane-filigree-tile, celestial-weave-tile, dark-leather-tile), or \"none\" for fronts only. Give picks, card_back or both."}
             },"required":["project","version"],"additionalProperties":false})
