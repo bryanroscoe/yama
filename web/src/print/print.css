@@ -1991,6 +1991,10 @@ button.pp-picker-current {
   min-width: 0;
 }
 
+.pp-reprint-bar.is-page {
+  margin-bottom: var(--s-2);
+}
+
 .pp-reprint-head {
   display: flex;
   flex-wrap: wrap;
@@ -2068,6 +2072,10 @@ button.pp-picker-current {
   overflow: auto;
 }
 
+.pp-reprint-list.is-tall {
+  max-height: 52vh;
+}
+
 .pp-reprint-row {
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto;
@@ -2090,6 +2098,10 @@ button.pp-picker-current {
 .pp-reprint-name {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.pp-reprint-list.is-tall .pp-reprint-name > .small {
+  display: block;
 }
 
 .pp-reprint-part {

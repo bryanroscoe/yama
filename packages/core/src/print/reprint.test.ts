@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  addReprintCards,
   backFaceBeside,
   buildReprint,
   cardReprintState,
@@ -21,13 +22,16 @@ import {
   placedKey,
   printListText,
   reprintCounts,
+  reprintLines,
   reprintProject,
   scmSettings,
   setCardCount,
   setCardReprintPart,
   setCardReprints,
+  sheetFill,
   sheetChrome,
   stepCardReprint,
+  takeReprints,
   toggleCardReprint,
   togglePlacedReprint,
   type MpcRef,
@@ -425,5 +429,72 @@ describe("exact multi-copy slot toggling and whole-sheet marking", () => {
     expect(cleared.every((card) => card.reprints === undefined)).toBe(true);
     expect(setCardReprints(markedBoth[0]!, []).reprints).toBeUndefined();
     expect(sBoth.dfcBacks).toBe("both");
+  });
+});
+
+describe("cards to reprint, put in another project", () => {
+  const OTHER = img("o");
+  const proj = (name: string, cards: PrintCard[], settings: Partial<PrintProject["settings"]> = {}, back: MpcRef | null = BACK): PrintProject => ({
+    v: 1,
+    name,
+    cards,
+    back,
+    settings: { ...DEFAULT_SETTINGS, ...settings },
+  });
+  const sol: PrintCard = { id: "sol", name: "Sol Ring", count: 3, front: img("s"), reprints: ["0", "2"] };
+  const delver: PrintCard = { id: "del", name: "Delver of Secrets", backName: "Insectile Aberration", count: 1, front: img("d"), back: img("i") };
+  const into = proj("Reprint 01", [], { dfcBacks: "pair", dfcOwnSheet: true });
+  /** What each slot prints, front and back. */
+  const printed = (p: PrintProject) =>
+    paginate(p.cards, p.settings)
+      .flat()
+      .map((pl) => [pictureAt(p, pl, "front"), pictureAt(p, pl, "back")].map((r) => (r?.src === "mpc" ? r.id[0] : null)).join(""));
+
+  it.each(["pair", "both", "behind", "beside"] as const)("prints each marked card once, with the back it had (%s)", (dfcBacks) => {
+    const keys = { pair: ["0:front", "0:two_sided"], both: ["0:front", "0:two_sided"], behind: ["0:two_sided"], beside: ["0:front", "0:back"] }[dfcBacks];
+    const source = proj("Blue", [sol, { ...delver, reprints: keys }], { dfcBacks });
+    const lines = reprintLines(source);
+    // The same physical cards the project's own reprint sheet has, whatever the other project does with double-faced cards.
+    const own = printed(reprintProject(source));
+    expect(printed(addReprintCards(into, lines.flatMap((l) => l.cards))).sort()).toEqual(own.sort());
+    expect(lines.map((l) => l.slots)).toEqual([2, keys.length]);
+    expect(lines.every((l) => l.cards.every((c) => c.from === "Blue" && !c.reprints && !c.backName))).toBe(true);
+  });
+
+  it("keeps a card back that isn't the other project's, and follows one that is", () => {
+    const same = addReprintCards(into, reprintLines(proj("Same", [sol])).flatMap((l) => l.cards));
+    expect(same.cards[0]!.back).toBeUndefined();
+    const other = addReprintCards(into, reprintLines(proj("Other", [sol], {}, OTHER)).flatMap((l) => l.cards));
+    expect(other.cards[0]!.back).toEqual(OTHER);
+    // Marked again in the reprint project, it's still from where it started.
+    const again = { ...other, cards: other.cards.map((c) => ({ ...c, reprints: ["0"] })) };
+    expect(reprintLines(again)[0]!.cards[0]!.from).toBe("Other");
+  });
+
+  it("says when a double-faced card's back has no picture", () => {
+    const line = (reprints: string[]) => reprintLines(proj("P", [{ ...delver, back: null, reprints }], { dfcBacks: "both" }))[0]!;
+    expect(line(["0:two_sided"]).noBack).toBe(true);
+    expect(line(["0:front"]).noBack).toBe(false);
+  });
+
+  it("clears only the marks it took", () => {
+    const source = proj("Blue", [sol, { ...delver, reprints: ["0:front"] }]);
+    const taken = reprintLines(source).slice(0, 1);
+    const later = { ...source, cards: [{ ...sol, reprints: ["0", "1", "2"] }, source.cards[1]!] };
+    const left = takeReprints(later, taken);
+    expect(left.cards.map((c) => c.reprints)).toEqual([["1"], ["0:front"]]);
+    expect(takeReprints(left, taken)).toBe(left);
+  });
+
+  it("knows how full the last sheet is, past the slots left empty", () => {
+    const p = proj("P", [{ ...sol, count: 10 }], { columns: 4, rows: 2, landscape: true, skip: [7, 99] });
+    expect(sheetFill(p)).toEqual({ sheets: 2, last: 3, holds: 7 });
+    expect(sheetFill({ ...p, cards: [] })).toEqual({ sheets: 0, last: 0, holds: 7 });
+  });
+
+  it("keeps a reprint project and where its cards came from, as stored", () => {
+    const p = cleanProject({ ...into, forReprints: true, cards: [{ ...sol, from: " Blue " }] });
+    expect([p.forReprints, p.cards[0]!.from]).toEqual([true, "Blue"]);
+    expect("forReprints" in cleanProject({ ...into, forReprints: "yes" })).toBe(false);
   });
 });

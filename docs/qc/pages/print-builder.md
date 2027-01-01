@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/print/
   - packages/core/src/print/
-looked: 2026-12-31 67b604fd22e2 Synthetic A4 export dialog at 1440, 1100, 900 and 390 px. Rendered both PDF faces, downloaded both Studio files with a skipped slot. Preview and feed copy follow-ups covered by tests. No hardware trial.
+looked: 2027-01-01 a328575f6a41 Real server, made-up data, 1440 and 390 px. The sheet, the reprint bar and Add to a reprint project; its Works step for it done, the others not.
 worked: 2026-12-29 e2e0271265dd every step on a real server with made-up data, laptop and phone, uploads only (MPC Autofill's and Scryfall's pictures not reached); 1100 and 900 px looked at
 ---
 
@@ -18,6 +18,7 @@ One project: its cards, the sheet and the layout, down to the PDF and the cut fi
 - Make the PDF: its pages match the preview, and the numbers match the paper chosen.
 - Use, edit, make and delete a profile.
 - A new project's double-faced card fills two slots, both with its back face on the backs. Each way under Layout, Backs changes the sheet to match, and each of the two can be marked to reprint.
+- Mark cards to reprint, then Add to a reprint project: the new project has them with their own backs, each says where it's from, and the marks are gone here. Undo goes back past it without bringing the marks back.
 - The print steps name the paper size to choose, the page the sheet is laid out for.
 - The project, a profile or a form's paper isn't the size it's laid out for: Layout says so and changes nothing.
 - On a project that follows its profile, measure again on Calibrate: its numbers change by themselves. Type one: it says the project has its own, and Use the profile's puts it back.

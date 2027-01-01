@@ -200,6 +200,9 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
         let _ = write!(out, " Made from their deck \"{name}\".");
     }
     let _ = writeln!(out, " Page: {}.", page(id));
+    if doc["forReprints"] == true {
+        out.push_str("It collects cards reprinted for other projects: they replace ones that failed, so don't add them to the collection as well.\n");
+    }
     let s = &doc["settings"];
     let _ = writeln!(
         out,
@@ -577,6 +580,9 @@ pub(super) async fn get(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         let _ = write!(out, "- \"{}\" (id {id}, version {}): {}, {} cards, {}", p["name"].as_str().unwrap_or(""), p["version"], status_word(p["status"].as_str().unwrap_or("")), p["copies"], visibility_word(p["visibility"].as_str().unwrap_or("")));
         if let Some(name) = deck_name(pool, &user.id, p["deck_id"].as_str()).await? {
             let _ = write!(out, ", from deck \"{name}\"");
+        }
+        if p["for_reprints"] == true {
+            out.push_str(", collects reprints from other projects");
         }
         if let Some(r) = p["reprints"].as_i64().filter(|r| *r > 0) {
             let _ = write!(out, ", {r} marked to reprint");

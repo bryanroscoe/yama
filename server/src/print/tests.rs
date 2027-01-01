@@ -1052,6 +1052,88 @@ async fn keeps_reprint_marks_privately_and_counts_them_in_list() {
 }
 
 #[tokio::test]
+async fn keeps_a_reprint_project_and_where_its_cards_came_from_privately() {
+    let (app, pool) = testutil::app().await;
+    let (_, token) = testutil::user(&pool, "combine@example.com").await;
+    let mut d = doc();
+    d["forReprints"] = json!(true);
+    d["cards"][0]["from"] = json!("  Finish 02 ");
+    d["cards"][1]["from"] = json!("");
+    let (s, saved) = put(&app, &token, PID, json!({"name": "Reprint 03", "doc": d, "version": 0})).await;
+    assert_eq!(s, StatusCode::OK, "{saved}");
+    assert_eq!(saved["doc"]["forReprints"], json!(true));
+    assert_eq!(saved["doc"]["cards"][0]["from"], json!("Finish 02"));
+    assert!(saved["doc"]["cards"][1].get("from").is_none());
+    let (_, listed) = testutil::send(&app, Method::GET, "/api/print/projects", Some(&token), None).await;
+    assert_eq!(listed["projects"][0]["for_reprints"], json!(true));
+
+    let (_, shared) = share_req(&app, &token, json!({"visibility": "link"})).await;
+    let link = shared["share_token"].as_str().unwrap();
+    let (_, seen) = testutil::send(&app, Method::GET, &format!("/api/public/print/{link}"), None, None).await;
+    assert!(seen["doc"].get("forReprints").is_none(), "{seen}");
+    assert!(seen["doc"]["cards"].as_array().unwrap().iter().all(|c| c.get("from").is_none()), "{seen}");
+
+    // Anything but true isn't the mark, and an ordinary project has none.
+    d["forReprints"] = json!("yes");
+    let (_, saved) = put(&app, &token, PID, json!({"name": "Reprint 03", "doc": d, "version": 1})).await;
+    assert!(saved["doc"].get("forReprints").is_none());
+    let (_, listed) = testutil::send(&app, Method::GET, "/api/print/projects", Some(&token), None).await;
+    assert_eq!(listed["projects"][0]["for_reprints"], json!(false));
+}
+
+#[tokio::test]
+async fn saves_several_projects_together_or_none_of_them() {
+    let (app, pool) = testutil::app().await;
+    let (_, token) = testutil::user(&pool, "together@example.com").await;
+    let (_, other) = testutil::user(&pool, "together-other@example.com").await;
+    let several = |token: String, body: Value| {
+        let app = app.clone();
+        async move { testutil::send(&app, Method::PUT, "/api/print/projects", Some(&token), Some(body)).await }
+    };
+    let read = |id: &'static str| {
+        let (app, token) = (app.clone(), token.clone());
+        async move { testutil::send(&app, Method::GET, &format!("/api/print/projects/{id}"), Some(&token), None).await }
+    };
+    put(&app, &token, PID, json!({"name": "Blue", "doc": doc(), "version": 0})).await;
+    put(&app, &token, "proj-red-01", json!({"name": "Red", "doc": doc(), "version": 0})).await;
+    let item = |id: &str, name: &str, version: i64| json!({"id": id, "name": name, "doc": doc(), "version": version});
+
+    // One new project and two edits, answered as stored.
+    let body = json!({"projects": [item("reprint-0003", "Reprint 03", 0), item(PID, "Blue 2", 1), item("proj-red-01", "Red 2", 1)]});
+    let (s, saved) = several(token.clone(), body.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{saved}");
+    assert_eq!(saved["projects"].as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap(), p["version"].as_i64().unwrap())).collect::<Vec<_>>(), [("Reprint 03", 1), ("Blue 2", 2), ("Red 2", 2)]);
+
+    // Sent again (its answer was lost), or with one stale or missing: nothing is made or changed.
+    let (s, _) = several(token.clone(), body).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, _) = several(token.clone(), json!({"projects": [item("reprint-0004", "Reprint 04", 0), item(PID, "Blue 3", 2), item("proj-red-01", "Red 3", 1)]})).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, _) = several(token.clone(), json!({"projects": [item(PID, "Blue 3", 2), item("gone-project", "Gone", 1)]})).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    assert_eq!(read("reprint-0004").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(read(PID).await.1["name"], json!("Blue 2"));
+
+    // Another account's project can't be written, nor take its own down with it.
+    let (s, _) = several(other.clone(), json!({"projects": [item("their-project", "Theirs", 0), item(PID, "Taken", 2)]})).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    assert_eq!(read(PID).await.1["name"], json!("Blue 2"));
+    let (_, theirs) = testutil::send(&app, Method::GET, "/api/print/projects", Some(&other), None).await;
+    assert_eq!(theirs["projects"], json!([]));
+
+    // One marked done since isn't added to.
+    let (s, _) = testutil::send(&app, Method::POST, "/api/print/projects/reprint-0003/status", Some(&token), Some(json!({"status": "done"}))).await;
+    assert_eq!(s, StatusCode::OK);
+    let mut into = item("reprint-0003", "Reprint 03", 1);
+    into["unprinted"] = json!(true);
+    let (s, _) = several(token.clone(), json!({"projects": [into, item(PID, "Blue 3", 2)]})).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(read(PID).await.1["version"], json!(2));
+    let (s, _) = several(token.clone(), json!({"projects": []})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn keeps_a_cut_log_on_the_profile_by_mat() {
     let (app, pool) = testutil::app().await;
     let (_, token) = testutil::user(&pool, "cuts@example.com").await;

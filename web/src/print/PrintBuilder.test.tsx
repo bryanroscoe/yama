@@ -11,6 +11,7 @@ vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()),
 vi.mock("./stamps", () => ({ checkStamp: vi.fn(async () => false), knownStamp: () => undefined, useStamp: () => undefined }));
 import { cleanSettings, DEFAULT_SETTINGS } from "@yama/core/print";
 import { mpcXml } from "@yama/core/plan";
+import { ApiError } from "../api";
 import { mpcOrderOf } from "./ExportDialog";
 import { PrintBuilder } from "./PrintBuilder";
 import { PrintProjects } from "./PrintProjects";
@@ -705,6 +706,63 @@ describe("the print builder", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("adds its marked cards to a new reprint project in one save, and Undo can't bring their marks back", async () => {
+    const base = mock.api.getMockImplementation()!;
+    let now = { ...project, version: 3, doc: { ...doc, cards: [{ ...doc.cards[0]!, reprints: ["0", "1"] }, doc.cards[1]!] } } as typeof project;
+    type Sent = { id: string; name: string; version: number; doc: { cards: { name: string; count: number; from?: string; reprints?: string[] }[]; forReprints?: boolean } };
+    let sent: Sent[] = [];
+    mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: unknown }) => {
+      const save = (p: Sent) => (now = { ...now, version: now.version + 1, doc: p.doc as unknown as typeof doc });
+      // Opening it learns about holo stamps, which saves: the version moves on.
+      if (path === "/api/print/projects/p1") return init?.method ? save(init.json as Sent) : now;
+      if (path === "/api/print/projects" && init?.method === "PUT") {
+        sent = (init.json as { projects: Sent[] }).projects;
+        return { projects: sent.map((p) => (p.id === "p1" ? save(p) : { ...project, ...p, version: 1 })) };
+      }
+      return base(path, init);
+    });
+    await show("/print/p1");
+    await settled(() => expect(button("Add to a reprint project")).toBeDefined());
+    await act(async () => button("Add to a reprint project").click());
+    await settled(() => expect(document.body.textContent).toContain("Reprint 01: 2 of 9 spots filled."));
+    const version = () => now.version;
+    await act(async () => button("Add 2 cards").click());
+    await settled(() => expect(document.body.textContent).toContain("Added 2 cards to Reprint 01"));
+    expect(sent[0]).toMatchObject({ name: "Reprint 01", version: 0, doc: { forReprints: true, cards: [{ name: "Sol Ring", count: 2, from: "Blue tricks" }] } });
+    expect(sent[1]).toMatchObject({ id: "p1", version: version() - 1 });
+    expect(sent[1]!.doc.cards.every((c) => !c.reprints)).toBe(true);
+    expect(document.querySelector(`a[href="/print/${sent[0]!.id}"]`)?.textContent).toBe("Open Reprint 01");
+    await act(async () => button("Close").click());
+    expect(button("Add to a reprint project")).toBeUndefined();
+    expect(host.querySelector(".pp-status")!.textContent).toContain("Saved.");
+    // A later change still saves from the version that save made, and undoing it leaves the marks off.
+    await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="Mark Sol Ring for reprint"]')!.click());
+    expect(button("Add to a reprint project")).toBeDefined();
+    await act(async () => button("Undo").click());
+    expect(button("Add to a reprint project")).toBeUndefined();
+    if (!(button("Undo") as HTMLButtonElement).disabled) await act(async () => button("Undo").click());
+    expect(button("Add to a reprint project")).toBeUndefined();
+  });
+
+  it("says so when a project was changed elsewhere, and leaves the marks", async () => {
+    const base = mock.api.getMockImplementation()!;
+    let version = 3;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string }) => {
+      if (path === "/api/print/projects/p1") return { ...project, version: init?.method ? ++version : version, doc: { ...doc, cards: [{ ...doc.cards[0]!, reprints: ["0"] }] } };
+      if (init?.method === "PUT" && path === "/api/print/projects") throw new ApiError(409, "changed elsewhere");
+      if (path.startsWith("/api/print/projects/")) throw new ApiError(404, "no such project");
+      return base(path, init);
+    });
+    await show("/print/p1");
+    await settled(() => expect(button("Add to a reprint project")).toBeDefined());
+    await act(async () => button("Add to a reprint project").click());
+    await settled(() => expect(button("Add 1 card")).toBeDefined());
+    await act(async () => button("Add 1 card").click());
+    await settled(() => expect(document.body.textContent).toContain("so nothing was added"));
+    await act(async () => button("Cancel").click());
+    expect(button("Add to a reprint project")).toBeDefined();
   });
 
   it("hides Move to own sheet in Reprints preview so previewing reprints cannot rearrange original sheets", async () => {

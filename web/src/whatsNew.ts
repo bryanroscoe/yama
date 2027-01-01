@@ -15,6 +15,16 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2027-01-01-combine-reprints",
+    date: "2027-01-01",
+    title: "Put reprints from several projects on one sheet",
+    items: [
+      "Mark the cards that came out wrong, then press Add to a reprint project. Yama picks what fills a sheet and leaves the rest marked for the next one.",
+      "Print proxies has a Combine reprints button when cards are marked in any project. Each card keeps its picture and its back, and says which project it came from.",
+    ],
+    link: { to: "/print", label: "Print proxies" },
+  },
+  {
     id: "2026-12-31-two-sided-pairs",
     date: "2026-12-31",
     title: "Double-faced proxies print twice, both two-sided",
