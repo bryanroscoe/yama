@@ -940,8 +940,10 @@ fn descriptions_are_short_and_written_for_anyone() {
     // 2026, an assistant cutting a project from 11 cards to 8 had to make a new one, with the
     // default card back) about 330, to about 37,720; a price limit and staples in
     // find_similar_cards (31 Dec 2026, Bryan: suggestions "more accurate") about 140, to about 37,860; its jobs and
-    // cuts (the same day) about 90, to about 37,950.
-    assert!(total <= 38_000, "the descriptions are {total} characters in all");
+    // cuts (the same day) about 90, to about 37,950; different pictures on one card's copies in
+    // set_print_project_art (1 Jan 2027, Bryan: "the ability to have multiple different arts for a
+    // card in a print") about 60, to about 38,010.
+    assert!(total <= 38_050, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
     for word in his {

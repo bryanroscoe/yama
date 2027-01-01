@@ -314,7 +314,7 @@ function NameField({ card, edit }: { card: PrintCard; edit: (f: (c: PrintCard) =
   );
 }
 
-function Line({ card, index, total, change, onPick, project }: { card: PrintCard; index: number; total: number; change: Change; onPick: (card: PrintCard, face: "front" | "back") => void; project: PrintProject }) {
+function Line({ card, index, total, change, onPick, project }: { card: PrintCard; index: number; total: number; change: Change; onPick: (card: PrintCard, face: "front" | "back", mix?: boolean) => void; project: PrintProject }) {
   const edit = (f: (c: PrintCard) => PrintCard, group: string | null = null) => change((p) => ({ ...p, cards: p.cards.map((c) => (c.id === card.id ? f(c) : c)) }), group);
   const move = (by: number) =>
     change((p) => {
@@ -393,6 +393,13 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
             </>
           )}
         </span>
+        {card.count > 1 && (
+          <span>
+            <Button size="small" variant="quiet" className="pp-line-mix" aria-label={`Different pictures on the copies of ${card.name}`} onClick={() => onPick(card, "front", true)}>
+              Different pictures
+            </Button>
+          </span>
+        )}
         {card.backName && !card.back && (
           <span className="small">
             <StatusPill tone="warn">Check</StatusPill> No picture for its back face
@@ -503,6 +510,11 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
           <Button size="small" variant="quiet" onClick={() => setCustomizing(true)}>
             Customize art &amp; frame
           </Button>
+          {card.count === 1 && (
+            <Button size="small" variant="quiet" onClick={() => onPick(card, "front", true)}>
+              Print it with different pictures
+            </Button>
+          )}
           {!card.backName && (
             <Button size="small" variant="quiet" onClick={() => onPick(card, "back")}>
               {card.back ? "Change this card's back" : "Give this card a different back"}
@@ -551,7 +563,7 @@ export function CardsPanel({
 }: {
   project: PrintProject;
   change: Change;
-  onPick: (card: PrintCard, face: "front" | "back") => void;
+  onPick: (card: PrintCard, face: "front" | "back", mix?: boolean) => void;
   onPrintReprints?: () => void;
   onMoveReprints?: () => void;
 }) {

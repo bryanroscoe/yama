@@ -1232,6 +1232,8 @@ struct ArtPick {
     card: String,
     face: &'static str,
     source: PickSource,
+    /// Only this many of the line's copies get it, on a line of their own.
+    copies: Option<i64>,
 }
 
 fn parse_art_picks(list: &Value) -> AppResult<Vec<ArtPick>> {
@@ -1243,7 +1245,7 @@ fn parse_art_picks(list: &Value) -> AppResult<Vec<ArtPick>> {
     for (i, item) in list.iter().enumerate() {
         let o = item.as_object().ok_or_else(|| AppError::bad(format!("picks[{i}]: an object")))?;
         for k in o.keys() {
-            if !matches!(k.as_str(), "card" | "face" | "mpc_id" | "set" | "number") {
+            if !matches!(k.as_str(), "card" | "face" | "mpc_id" | "set" | "number" | "copies") {
                 return Err(AppError::bad(format!("picks[{i}].{k}: unknown field")));
             }
         }
@@ -1286,7 +1288,14 @@ fn parse_art_picks(list: &Value) -> AppResult<Vec<ArtPick>> {
             (None, Some(set), Some(number)) => PickSource::Scryfall { set: set.to_ascii_lowercase(), number },
             _ => return Err(AppError::bad(format!("picks[{i}]: give either mpc_id or both set and number"))),
         };
-        out.push(ArtPick { card, face, source });
+        let copies = match o.get("copies") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(v.as_i64().filter(|n| (1..=print::MAX_COPIES).contains(n)).ok_or_else(|| AppError::bad(format!("picks[{i}].copies: 1 to {}", print::MAX_COPIES)))?),
+        };
+        if copies.is_some() && face == "back" {
+            return Err(AppError::bad(format!("picks[{i}].copies: for a front only. Give those copies their front first; they get a line of their own, whose back can then be picked.")));
+        }
+        out.push(ArtPick { card, face, source, copies });
     }
     Ok(out)
 }
@@ -1542,6 +1551,8 @@ async fn set_art_with_mpc_base(c: Ctx<'_>, args: &Value, mpc_base: &str) -> AppR
     let mut cards = p["doc"]["cards"].as_array().cloned().unwrap_or_default();
     let mut resolved_targets: Vec<usize> = Vec::with_capacity(picks.len());
     let mut targeted = std::collections::HashSet::new();
+    // Copies of each line that get a picture of their own.
+    let mut split: std::collections::HashMap<usize, i64> = std::collections::HashMap::new();
     let mut mpc_ids: Vec<String> = Vec::new();
     let mut mpc_seen = std::collections::HashSet::new();
     let mut has_scryfall = false;
@@ -1553,7 +1564,19 @@ async fn set_art_with_mpc_base(c: Ctx<'_>, args: &Value, mpc_base: &str) -> AppR
                 cards[idx]["name"].as_str().unwrap_or(&pick.card)
             )));
         }
-        if !targeted.insert((idx, pick.face)) {
+        // Picks for some of a line's copies may share it; a whole line's face is picked once.
+        if let Some(n) = pick.copies {
+            let was = cards[idx]["count"].as_i64().unwrap_or(1);
+            let all = split.entry(idx).or_insert(0);
+            *all += n;
+            if *all > was {
+                return Err(AppError::bad(format!(
+                    "picks[{i}].copies: \"{}\" (line {}) prints {was}, fewer than the {all} asked for. Change its copies first (remove_from_print_project).",
+                    cards[idx]["name"].as_str().unwrap_or(&pick.card),
+                    cards[idx]["id"].as_str().unwrap_or("")
+                )));
+            }
+        } else if !targeted.insert((idx, pick.face)) {
             return Err(AppError::bad(format!(
                 "picks[{i}]: duplicate pick for \"{}\" ({} face).",
                 cards[idx]["name"].as_str().unwrap_or(&pick.card),
@@ -1569,6 +1592,13 @@ async fn set_art_with_mpc_base(c: Ctx<'_>, args: &Value, mpc_base: &str) -> AppR
             PickSource::Scryfall { .. } => has_scryfall = true,
         }
         resolved_targets.push(idx);
+    }
+    // Every copy of a line given a picture of its own, and one for the line's other copies: there are none.
+    if let Some((i, pick)) = picks.iter().enumerate().find(|(i, pick)| {
+        let idx = resolved_targets[*i];
+        pick.copies.is_none() && pick.face == "front" && split.get(&idx).is_some_and(|n| *n >= cards[idx]["count"].as_i64().unwrap_or(1))
+    }) {
+        return Err(AppError::bad(format!("picks[{i}]: \"{}\" has no copies left for this picture: the other picks take them all.", pick.card)));
     }
 
     if let Some(BackPick::Mpc(mid)) = &card_back
@@ -1608,13 +1638,50 @@ async fn set_art_with_mpc_base(c: Ctx<'_>, args: &Value, mpc_base: &str) -> AppR
         known
     };
 
-    for ((pick, &idx), scry) in picks.iter().zip(&resolved_targets).zip(scryfall_images) {
+    let mut splits: Vec<(usize, i64, Value, usize)> = Vec::new();
+    for (at, ((pick, &idx), scry)) in picks.iter().zip(&resolved_targets).zip(scryfall_images).enumerate() {
         let img = match (&pick.source, scry) {
             (PickSource::Mpc(mid), _) => picked_mpc_image(&mpc_known[mid]),
             (PickSource::Scryfall { .. }, Some(v)) => v,
             (PickSource::Scryfall { .. }, None) => unreachable!("resolved above"),
         };
-        cards[idx][pick.face] = img;
+        match pick.copies {
+            None => cards[idx][pick.face] = img,
+            Some(n) => splits.push((idx, n, img, at)),
+        }
+    }
+    // Where each pick's picture ended up, by line id.
+    let mut line_of: Vec<String> = resolved_targets.iter().map(|&idx| cards[idx]["id"].as_str().unwrap_or("").to_string()).collect();
+    if !splits.is_empty() {
+        let mut after = Vec::with_capacity(cards.len() + splits.len());
+        for (idx, card) in cards.iter().enumerate() {
+            let mine: Vec<&(usize, i64, Value, usize)> = splits.iter().filter(|s| s.0 == idx).collect();
+            let left = card["count"].as_i64().unwrap_or(1) - mine.iter().map(|s| s.1).sum::<i64>();
+            if left > 0 {
+                let mut card = card.clone();
+                // Reprint marks past the new count go with those copies (print::clean_doc).
+                card["count"] = json!(left);
+                after.push(card);
+            }
+            for (k, (_, n, img, at)) in mine.into_iter().enumerate() {
+                let mut line = card.clone();
+                // With no copies left as they were, the first new picture takes the line over.
+                if left > 0 || k > 0 {
+                    line["id"] = json!(crate::util::new_id());
+                    if let Some(o) = line.as_object_mut() {
+                        o.remove("reprints");
+                    }
+                }
+                line["count"] = json!(n);
+                line["front"] = img.clone();
+                line_of[*at] = line["id"].as_str().unwrap_or("").to_string();
+                after.push(line);
+            }
+        }
+        if after.len() > print::MAX_CARDS {
+            return Err(AppError::bad(format!("A print project holds {} lines: there's no room for these pictures' own.", print::MAX_CARDS)));
+        }
+        cards = after;
     }
 
     let mut doc = p["doc"].clone();
@@ -1638,8 +1705,10 @@ async fn set_art_with_mpc_base(c: Ctx<'_>, args: &Value, mpc_base: &str) -> AppR
 
     let cleaned_cards = doc["cards"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let mut updated: Vec<String> = Vec::with_capacity(picks.len());
-    for (pick, &idx) in picks.iter().zip(&resolved_targets) {
-        let card = &cleaned_cards[idx];
+    let marks = |cards: &[Value]| cards.iter().filter_map(|c| c["reprints"].as_array()).map(Vec::len).sum::<usize>();
+    let lost_marks = marks(p["doc"]["cards"].as_array().map(Vec::as_slice).unwrap_or(&[])).saturating_sub(marks(cleaned_cards));
+    for (pick, line) in picks.iter().zip(&line_of) {
+        let Some(card) = cleaned_cards.iter().find(|c| c["id"].as_str() == Some(line)) else { continue };
         let card_name = card["name"].as_str().unwrap_or(&pick.card);
         let label = if pick.face == "back" {
             match card["backName"].as_str() {
@@ -1647,7 +1716,10 @@ async fn set_art_with_mpc_base(c: Ctx<'_>, args: &Value, mpc_base: &str) -> AppR
                 None => format!("{card_name} (back)"),
             }
         } else {
-            format!("{card_name} (front)")
+            match pick.copies {
+                Some(n) => format!("{card_name} (front, {n} {}, line {line})", if n == 1 { "copy" } else { "copies" }),
+                None => format!("{card_name} (front)"),
+            }
         };
         updated.push(format!("{label}: {}", picture(&card[pick.face])));
     }
@@ -1667,6 +1739,9 @@ async fn set_art_with_mpc_base(c: Ctx<'_>, args: &Value, mpc_base: &str) -> AppR
     }
     if updated.len() > SHOW_LINES {
         let _ = writeln!(out, "... and {} more.", updated.len() - SHOW_LINES);
+    }
+    if lost_marks > 0 {
+        let _ = writeln!(out, "{lost_marks} reprint {} went with the copies that changed picture.", if lost_marks == 1 { "mark" } else { "marks" });
     }
     Ok(out)
 }
@@ -4317,6 +4392,12 @@ mod tests {
             json!({"project": "proj-art-0001", "version": 1, "picks": [{"card": "Sol Ring", "set": "isd", "number": "51"}]}),
             json!({"project": "proj-art-0001", "version": 1, "picks": [{"card": "Sol Ring", "set": "ltc", "number": "284"}, {"card": "line-sol", "set": "c21", "number": "263"}]}),
             json!({"project": "proj-art-0001", "version": 1, "picks": [{"card": "Sol Ring", "set": "ltc", "number": "284", "extra": 1}]}),
+            // More copies than the line prints, in one pick or several, or none left for the rest.
+            json!({"project": "proj-art-0001", "version": 1, "picks": [{"card": "Sol Ring", "set": "ltc", "number": "284", "copies": 0}]}),
+            json!({"project": "proj-art-0001", "version": 1, "picks": [{"card": "Sol Ring", "set": "ltc", "number": "284", "copies": 2}]}),
+            json!({"project": "proj-art-0001", "version": 1, "picks": [{"card": "Sol Ring", "set": "ltc", "number": "284", "copies": 1}, {"card": "line-sol", "set": "c21", "number": "263", "copies": 1}]}),
+            json!({"project": "proj-art-0001", "version": 1, "picks": [{"card": "Sol Ring", "set": "ltc", "number": "284", "copies": 1}, {"card": "line-sol", "set": "c21", "number": "263"}]}),
+            json!({"project": "proj-art-0001", "version": 1, "picks": [{"card": "delver of secrets", "face": "back", "set": "isd", "number": "51", "copies": 1}]}),
         ] {
             let (err, msg) = call(&app, &a_key, "set_print_project_art", bad.clone()).await;
             assert!(err, "expected error for {bad}: {msg}");
@@ -4364,6 +4445,78 @@ mod tests {
         )
         .await;
         assert!(err && msg.contains("marked done"), "{msg}");
+    }
+
+    /// Bryan, 1 Jan 2027: "the ability to have multiple different arts for a card in a print".
+    #[tokio::test]
+    async fn gives_some_of_a_lines_copies_their_own_picture() {
+        let (base, _) = mock_mpcfill().await;
+        let st = crate::testutil::state_with(crate::testutil::config(), crate::db::test_pool().await).await;
+        let pool = st.pool.clone();
+        seed_art_cards(&pool).await;
+        let (owner_id, _) = power_user(&pool, "mix-art@example.com").await;
+        let owner = crate::auth::User { id: owner_id.clone(), email: "mix-art@example.com".into(), display_name: "Owner".into(), is_admin: false, limited: false, power: true, guest: false };
+        let ctx = super::Ctx { st: &st, user: &owner, via: &super::super::Via::Key, surface: crate::oauth::Surface::Full };
+        let doc = json!({
+            "cards": [
+                {"id": "sol", "name": "Sol Ring", "count": 4, "oracleId": ORACLE_SOL, "front": {"src": "mpc", "id": "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE", "dpi": 1200, "auto": true}, "back": {"src": "yama", "id": "magic-back"}, "reprints": ["0", "3"]},
+                {"id": "next", "name": "Forest", "count": 1, "front": null}
+            ],
+            "settings": {"dpi": 1200}
+        });
+        let (doc, copies) = crate::print::clean_doc(&doc).unwrap();
+        crate::print::save(&pool, &owner_id, "proj-mix-0001", "Mixed", &doc, copies, crate::print::Base::New, None).await.unwrap();
+        let stored = || async { serde_json::from_str::<Value>(&sqlx::query_scalar::<_, String>("SELECT doc FROM print_projects WHERE id = 'proj-mix-0001'").fetch_one(&pool).await.unwrap()).unwrap() };
+        let lines = |doc: &Value| doc["cards"].as_array().unwrap().iter().map(|c| (c["name"].as_str().unwrap().to_string(), c["count"].as_i64().unwrap(), c["front"]["id"].as_str().unwrap_or("").to_string())).collect::<Vec<_>>();
+
+        let out = super::set_art_with_mpc_base(
+            ctx,
+            &json!({"project": "Mixed", "version": 1, "picks": [
+                {"card": "Sol Ring", "mpc_id": MPC_SOL_THEMED, "copies": 1},
+                {"card": "sol", "set": "ltc", "number": "284", "copies": 2}
+            ]}),
+            &base,
+        )
+        .await
+        .unwrap();
+        let after = stored().await;
+        assert_eq!(
+            lines(&after),
+            [
+                ("Sol Ring".into(), 1, "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE".into()),
+                ("Sol Ring".into(), 1, MPC_SOL_THEMED.into()),
+                ("Sol Ring".into(), 2, PRINT_SOL_ALT.into()),
+                ("Forest".into(), 1, String::new()),
+            ]
+        );
+        // The line keeps its id and the mark on the copy it still has; the new ones have their own ids and its back.
+        assert_eq!(after["cards"][0]["id"], "sol");
+        assert_eq!(after["cards"][0]["reprints"], json!(["0"]));
+        for i in [1, 2] {
+            assert!(after["cards"][i].get("reprints").is_none());
+            assert_eq!(after["cards"][i]["back"]["id"], "magic-back");
+            assert!(out.contains(&format!("line {}", after["cards"][i]["id"].as_str().unwrap())), "{out}");
+        }
+        assert!(out.contains("1 reprint mark went with"), "{out}");
+        assert!(out.contains("front, 1 copy, line") && out.contains("front, 2 copies, line"), "{out}");
+
+        // Every copy of a line shared out: the first picture takes the line over, so none prints the old one.
+        let line = after["cards"][2]["id"].as_str().unwrap().to_string();
+        super::set_art_with_mpc_base(
+            ctx,
+            &json!({"project": "Mixed", "version": 2, "picks": [
+                {"card": line, "mpc_id": MPC_DELVER_FRONT, "copies": 1},
+                {"card": line, "mpc_id": MPC_DELVER_BACK, "copies": 1}
+            ]}),
+            &base,
+        )
+        .await
+        .unwrap();
+        let after = stored().await;
+        assert_eq!(after["cards"].as_array().unwrap().len(), 5);
+        assert_eq!((&after["cards"][2]["id"], &after["cards"][2]["front"]["id"]), (&json!(line), &json!(MPC_DELVER_FRONT)));
+        assert_eq!(after["cards"][3]["front"]["id"], MPC_DELVER_BACK);
+        assert_eq!(after["cards"][4]["id"], "next");
     }
 
     #[tokio::test]

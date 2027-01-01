@@ -5136,6 +5136,14 @@ Bryan, 1 Jan 2027: "When reprinting cards let's make it easy to add the reprinti
 - **Combine reprints leaves Done projects out.** Marks stay until someone clears them, and on the day this shipped two of Bryan's finished projects still had 22, which would have filled his first sheet.
 - **Undo doesn't bring the marks back.** In an open project they come off its undo steps too (`saveWith`): the cards are in the reprint project, and marks that came back would put them in again. To reprint one again, mark it again.
 
+### Different pictures on one card's copies (1 January 2027)
+
+Bryan, 1 Jan 2027: "We need the ability to have multiple different arts for a card in a print. They don't all need to have the same art". It could already be done by duplicating a line, changing its picture and fixing both counts, which nobody found.
+
+- **Each picture stays a line of its own.** No new field: layout, prices, reprint marks, the collection batch, lists and order.xml all read lines, and every one of them already handles two lines of one card. `mix.ts` only shares a card's copies out among its lines (`mixAdd`, `mixStep`, `mixRemove`) and writes them back in one undo step (`applyMix`), new lines beside the card's own so no other card moves on the sheets.
+- **The lines shared out together are the same print otherwise:** same card, back, bleed and source project. A double-faced card's lines may have different back faces, since each art has its own.
+- **Fronts only,** in the page and for an assistant (`copies` on a `set_print_project_art` pick). A double-faced card's new line starts with the back it was split from, and that is picked on the line.
+
 ### Sheet offset labels, outer-margin back cut guides, and trailing-edge + downward positioning (17 December 2026)
 
 Bryan, 17 Dec 2026: "make sure that any offsets we have are printed on the sheet that's tiled so we know when we're doing offsets as well. And then outside of the black border, you can print some guides as well too. I also want to experiment with moving the cards forward on the sheet so they print as close to the leading edge as possible because consistently at the tail end of the print it's messing up on the paper and the text looks like shit." Followed up with: "Given the issues we keep having with the tail end of the page, I think it would be really useful to be able to shift the print further away from the trailing edge (as well as maybe down a bit on the page). With those two changes I think that it would be further away from the mark over there and would also help out considerably with some other stuff and move that one little section of text away from there. It's just the last 1.5 inches of the paper that has issues and it's pretty consistent."
