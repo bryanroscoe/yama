@@ -193,7 +193,7 @@ mod tests {
     use serde_json::json;
     use sqlx::SqlitePool;
 
-    /// Saves another version of `deck` at an hour of 2027-01-01 (later than any made now) and
+    /// Saves another version of `deck` in the first hours of 2099 (later than any made now) and
     /// makes it current unless it's a History-only scan.
     async fn version(pool: &SqlitePool, deck: &str, n: i64, history_only: bool) -> String {
         let id = format!("{deck}-v{n}");
@@ -203,7 +203,7 @@ mod tests {
             .bind(deck)
             .bind(cards)
             .bind(format!("save {n}"))
-            .bind(format!("2027-01-01T{:02}:{:02}:00Z", n / 60, n % 60))
+            .bind(format!("2099-01-01T{:02}:{:02}:00Z", n / 60, n % 60))
             .bind(history_only)
             .execute(pool)
             .await
