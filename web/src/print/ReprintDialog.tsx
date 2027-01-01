@@ -3,18 +3,24 @@
 // their marks for the next one.
 import { addReprintCards, reprintLines, sheetFill, type PrintProject, type ReprintLine } from "@yama/core/print";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useState } from "react";
+import { ApiError } from "../api";
 import { ActionBar, Button, ButtonLink, Dialog, EmptyState, ErrorText, Field, Loading, StatusPill } from "../components/ui";
 import { getProject, listProjects, projectKey, projectsKey, type ProjectRow } from "./api";
 import { newLineId } from "./fill";
 import { PrintImage } from "./PrintImage";
-import { clearTaken, emptyReprintProject, fillSheet, fillWords, nextReprintName, putReprints, reprintTargets } from "./reprintProject";
+import { clearTaken, emptyReprintProject, fillSheet, fillWords, isGone, movedId, nextReprintName, putReprints, reprintTargets } from "./reprintProject";
 import { projectOf } from "./useProject";
 
-/** A project with marks. `take` clears them on a project open for editing; without it they're cleared on the saved one. */
+/**
+ * A project with marks. One open for editing gives `check`, which refuses when its copy on screen
+ * isn't the saved one (its marks may be gone already), and `take`, which clears them there; any
+ * other is cleared as saved.
+ */
 export interface ReprintSource {
   id: string;
   project: PrintProject;
+  check?: () => Promise<void>;
   take?: (lines: ReprintLine[]) => void;
 }
 
@@ -28,15 +34,10 @@ export function ReprintDialog({ sources, onClose }: { sources: ReprintSource[]; 
   const projects = useQuery({ queryKey: projectsKey, queryFn: ({ signal }) => listProjects(signal) });
   const [chosen, setChosen] = useState<string | null>(null);
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
-  // Ids made once per opening, so sending again after a lost answer adds nothing twice.
+  // Made once per opening, so sending again after a lost answer makes one project.
   const [newId] = useState(newLineId);
-  const ids = useRef(new Map<string, string>());
-  const idOf = (key: string) => {
-    if (!ids.current.has(key)) ids.current.set(key, newLineId());
-    return ids.current.get(key)!;
-  };
 
-  const all = projects.data?.projects ?? [];
+  const all = (projects.data?.projects ?? []).filter((p) => p.id !== newId);
   const targets = reprintTargets(all, new Set(sources.map((s) => s.id)));
   // The newest reprint project not printed yet, unless its sheet is full: then a new one.
   const waiting = targets.find((t) => t.for_reprints) ?? null;
@@ -53,15 +54,15 @@ export function ReprintDialog({ sources, onClose }: { sources: ReprintSource[]; 
   const rows: Row[] = sources.flatMap((source) =>
     reprintLines(source.project).map((l) => ({
       ...l,
-      cards: l.cards.map((c) => ({ ...c, id: idOf(`${source.id}:${c.id}`) })),
+      cards: l.cards.map((c) => ({ ...c, id: movedId(source.id, l, c.id) })),
       key: `${source.id}:${l.cardId}`,
       source,
       misfit: null,
     })),
   );
   const name = nextReprintName(all.map((p) => p.name));
-  const like = (rows.find((r) => picked?.has(r.key)) ?? rows[0])?.source.project ?? sources[0]!.project;
-  const fresh = emptyReprintProject(name, like);
+  const like = (rows.find((r) => picked?.has(r.key)) ?? rows[0])?.source.project;
+  const fresh = like ? emptyReprintProject(name, like) : null;
   const fill = there && sheetFill(there);
   const full = !!fill && fill.sheets > 0 && fill.last >= fill.holds;
   const choice = chosen ?? (waiting && !full ? waiting.id : NEW);
@@ -79,7 +80,9 @@ export function ReprintDialog({ sources, onClose }: { sources: ReprintSource[]; 
   const on = can.filter((r) => (picked ?? auto)?.has(r.key));
   const count = on.reduce((n, r) => n + r.slots, 0);
   const left = fits.reduce((n, r) => n + r.slots, 0) - count;
-  const after = target ? addReprintCards(target, on.flatMap((r) => r.cards)) : null;
+  // Ones there already (their marks were never cleared) aren't counted twice.
+  const has = new Set(target?.cards.map((c) => c.id));
+  const after = target ? addReprintCards(target, on.flatMap((r) => r.cards).filter((c) => !has.has(c.id))) : null;
 
   // What went in, once it has: a failure after that only has marks left to clear.
   const [put, setPut] = useState<{ id: string; project: PrintProject; rows: Row[]; left: number } | null>(null);
@@ -90,8 +93,9 @@ export function ReprintDialog({ sources, onClose }: { sources: ReprintSource[]; 
         // Trying again sends these cards to this project, whatever the lists say by then.
         setChosen(choice);
         setPicked(new Set(on.map((r) => r.key)));
+        for (const source of new Set(on.map((r) => r.source))) await source.check?.();
         const id = choice === NEW ? newId : choice;
-        const saved = await putReprints(id, on.flatMap((r) => r.cards), choice === NEW ? fresh : undefined);
+        const saved = await putReprints(id, on.flatMap((r) => r.cards), choice === NEW ? fresh! : undefined);
         went = { id, project: projectOf(saved), rows: on, left };
         setPut(went);
         qc.setQueryData(projectKey(id), saved);
@@ -99,11 +103,22 @@ export function ReprintDialog({ sources, onClose }: { sources: ReprintSource[]; 
       for (const source of new Set(went.rows.map((r) => r.source))) {
         const taken = went.rows.filter((r) => r.source === source);
         if (source.take) source.take(taken);
-        else qc.setQueryData(projectKey(source.id), await clearTaken(source.id, taken));
+        else {
+          const cleared = await clearTaken(source.id, taken);
+          if (cleared) qc.setQueryData(projectKey(source.id), cleared);
+        }
       }
     },
-    onSuccess: () => void qc.invalidateQueries({ queryKey: projectsKey }),
+    // A try that failed may still have saved the cards.
+    onSettled: () => void qc.invalidateQueries({ queryKey: projectsKey }),
   });
+  // The server never answered, so the cards may be in: only the same again is safe.
+  const unsure = !!add.error && !put && !(add.error instanceof ApiError && add.error.status < 500);
+  const locked = add.isPending || unsure;
+  const close = () => {
+    // Closing wouldn't stop the save, and would lose the marks it has still to clear.
+    if (!add.isPending) onClose();
+  };
   const added = put?.rows.reduce((n, r) => n + r.slots, 0) ?? 0;
   const toggle = (key: string, want: boolean) => {
     const next = new Set(on.map((r) => r.key));
@@ -116,7 +131,7 @@ export function ReprintDialog({ sources, onClose }: { sources: ReprintSource[]; 
   const waitingFor = projects.isPending || (!!loadId && loaded.isFetching);
 
   return (
-    <Dialog title={many ? "Combine reprints" : "Add to a reprint project"} onClose={onClose}>
+    <Dialog title={many ? "Combine reprints" : "Add to a reprint project"} onClose={close}>
       <div className="stack">
         {put ? (
           <>
@@ -134,7 +149,7 @@ export function ReprintDialog({ sources, onClose }: { sources: ReprintSource[]; 
               <ButtonLink variant="primary" to={`/print/${encodeURIComponent(put.id)}`}>
                 Open {put.project.name}
               </ButtonLink>
-              <Button variant="quiet" onClick={onClose}>
+              <Button variant="quiet" disabled={add.isPending} onClick={close}>
                 Close
               </Button>
             </ActionBar>
@@ -150,7 +165,7 @@ export function ReprintDialog({ sources, onClose }: { sources: ReprintSource[]; 
             <Field label="Add to">
               <select
                 value={choice}
-                disabled={add.isPending}
+                disabled={locked}
                 onChange={(e) => {
                   setChosen(e.target.value);
                   setPicked(null);
@@ -168,7 +183,7 @@ export function ReprintDialog({ sources, onClose }: { sources: ReprintSource[]; 
                     <input
                       type="checkbox"
                       checked={on.includes(r)}
-                      disabled={!!r.misfit || waitingFor || add.isPending}
+                      disabled={!!r.misfit || waitingFor || locked}
                       aria-label={`Add ${r.name}${many ? ` from ${r.source.project.name}` : ""}`}
                       onChange={(e) => toggle(r.key, e.target.checked)}
                     />
@@ -202,7 +217,7 @@ export function ReprintDialog({ sources, onClose }: { sources: ReprintSource[]; 
               <Button variant="primary" disabled={!count || waitingFor || !after || add.isPending} onClick={() => add.mutate()}>
                 {add.isPending ? "Adding…" : `Add ${cardsWord(count)}`}
               </Button>
-              <Button variant="quiet" onClick={onClose}>
+              <Button variant="quiet" disabled={add.isPending} onClick={close}>
                 Cancel
               </Button>
             </ActionBar>
@@ -238,9 +253,11 @@ export function CombineReprints({ rows, onClose }: { rows: ProjectRow[]; onClose
       refetchOnWindowFocus: false,
     })),
   });
-  const failed = loads.find((q) => q.error);
+  // One deleted in another tab has nothing to add.
+  const gone = (q: (typeof loads)[number]) => isGone(q.error);
+  const failed = loads.find((q) => q.error && !gone(q));
   const [ready, setReady] = useState(false);
-  if (!ready && loads.every((q) => q.data && !q.isFetching)) setReady(true);
+  if (!ready && loads.every((q) => !q.isFetching && (gone(q) || (q.data && !q.error)))) setReady(true);
   if (!ready) {
     return (
       <Dialog title="Combine reprints" onClose={onClose}>
@@ -248,5 +265,5 @@ export function CombineReprints({ rows, onClose }: { rows: ProjectRow[]; onClose
       </Dialog>
     );
   }
-  return <ReprintDialog sources={loads.map((q, i) => ({ id: ids[i]!, project: projectOf(q.data!) }))} onClose={onClose} />;
+  return <ReprintDialog sources={loads.flatMap((q, i) => (q.data && !gone(q) ? [{ id: ids[i]!, project: projectOf(q.data) }] : []))} onClose={onClose} />;
 }

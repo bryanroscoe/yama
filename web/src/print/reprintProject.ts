@@ -1,7 +1,7 @@
 // Cards marked to reprint in one or more projects, put together in another (a reprint project),
 // so a few failures from each fill one sheet. Saved in two steps that can each be sent again: the
-// cards go into the reprint project under ids made once, then their marks come off where they
-// were. A lost answer between the two never adds a card twice.
+// cards go into the reprint project under ids that come from the marks themselves, then their
+// marks come off where they were. Sent again, now or from another tab, they're found there.
 import { addReprintCards, MAX_CARDS, sheetFill, takeReprints, type PrintCard, type PrintProject, type ReprintLine } from "@yama/core/print";
 import { ApiError } from "../api";
 import { getProject, saveProject, type ProjectFull, type ProjectRow } from "./api";
@@ -17,13 +17,32 @@ export function nextReprintName(names: string[]): string {
   return `Reprint ${String(Math.max(0, ...used) + 1).padStart(2, "0")}`;
 }
 
-/** An empty reprint project laid out like `like`, in the order its cards are added. */
+/** A moved card's line id: the same marks on the same line always make the same one, so one project never takes them twice. */
+export function movedId(source: string, line: Pick<ReprintLine, "cardId" | "keys">, card: string): string {
+  const text = JSON.stringify([source, line.cardId, line.keys, card]);
+  // cyrb53 (public domain), twice: long enough that two lines never meet.
+  const hash = (seed: number) => {
+    let a = 0xdeadbeef ^ seed;
+    let b = 0x41c6ce57 ^ seed;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      a = Math.imul(a ^ c, 2654435761);
+      b = Math.imul(b ^ c, 1597334677);
+    }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+  };
+  return `re-${hash(0)}-${hash(1)}`;
+}
+
+/** An empty reprint project laid out like `like`, in the order its cards are added and with every slot used. */
 export const emptyReprintProject = (name: string, like: PrintProject): PrintProject => ({
   v: 1,
   name,
   cards: [],
   back: like.back,
-  settings: { ...like.settings, sort: "added" },
+  settings: { ...like.settings, sort: "added", skip: [] },
   forReprints: true,
 });
 
@@ -35,7 +54,8 @@ export function reprintTargets(rows: ProjectRow[], sources: ReadonlySet<string>)
 
 /**
  * Which of `lines` fill the sheet `target` is on, in order: each goes in if no new sheet is
- * needed for it, or when that sheet is full, if it fits on the next.
+ * needed for it, or when that sheet is full, if it fits on the next. A line longer than a
+ * sheet goes alone.
  */
 export function fillSheet<T extends Pick<ReprintLine, "cards" | "noBack">>(target: PrintProject, lines: T[]): T[] {
   const before = sheetFill(target);
@@ -50,7 +70,8 @@ export function fillSheet<T extends Pick<ReprintLine, "cards" | "noBack">>(targe
     });
   };
   const here = before.sheets ? pick(before.sheets) : [];
-  return here.length ? here : pick(before.sheets + 1);
+  const some = here.length ? here : pick(before.sheets + 1);
+  return some.length ? some : lines.filter((l) => !l.noBack).slice(0, 1);
 }
 
 /** "6 of 8 spots filled", with the sheet named past the first. */
@@ -80,10 +101,18 @@ export async function putReprints(id: string, cards: PrintCard[], fresh?: PrintP
   }
 }
 
-/** Takes the marks off a saved project for the lines that went into a reprint project. */
-export async function clearTaken(id: string, taken: ReprintLine[]): Promise<ProjectFull> {
+export const isGone = (e: unknown) => e instanceof ApiError && e.status === 404;
+
+/** Takes the marks off a saved project for the lines that went into a reprint project. Null when it was deleted meanwhile. */
+export async function clearTaken(id: string, taken: ReprintLine[]): Promise<ProjectFull | null> {
   for (let i = 1; ; i++) {
-    const was = await getProject(id);
+    let was: ProjectFull;
+    try {
+      was = await getProject(id);
+    } catch (e) {
+      if (isGone(e)) return null;
+      throw e;
+    }
     const p = projectOf(was);
     const next = takeReprints(p, taken);
     if (next === p) return was;

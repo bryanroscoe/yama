@@ -200,6 +200,9 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
         let _ = write!(out, " Made from their deck \"{name}\".");
     }
     let _ = writeln!(out, " Page: {}.", page(id));
+    if doc["forReprints"] == true {
+        out.push_str("It collects cards reprinted for other projects: they replace ones that failed, so don't add them to the collection as well.\n");
+    }
     let s = &doc["settings"];
     let _ = writeln!(
         out,

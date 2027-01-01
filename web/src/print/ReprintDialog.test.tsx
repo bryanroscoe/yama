@@ -161,6 +161,47 @@ describe("combining reprints", () => {
     await settled(() => expect(marks("red-00001")).toEqual([0, 4, 0]));
     expect(made().doc.cards).toHaveLength(4);
   });
+
+  it("finds cards added before by a dialog that was closed too soon", async () => {
+    await open();
+    await settled(() => expect(button("Add 8 cards")).toBeDefined());
+    onSave = (id) => {
+      if (id === "blue-0001") throw new Error("offline");
+    };
+    await act(async () => button("Add 8 cards").click());
+    await settled(() => expect(text()).toContain("offline"));
+    onSave = () => undefined;
+    await act(async () => root.render(null));
+    await open();
+    // Full now, and every marked card that is in it is known there.
+    const into = made();
+    await act(async () => {
+      const select = document.querySelector("select")!;
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select, into.id);
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    for (const name of ["Card a from Blue tricks", "Card c from Blue tricks"]) {
+      const box = document.querySelector<HTMLInputElement>(`input[aria-label="Add ${name}"]`)!;
+      if (!box.checked) await act(async () => box.click());
+    }
+    await act(async () => [...document.querySelectorAll("button")].find((b) => /^Add \d+ card/.test(b.textContent!))!.click());
+    await settled(() => expect(marks("blue-0001")).toEqual([0, 0, 0]));
+    expect(store.get(into.id)!.doc.cards.filter((c) => c.from === "Blue tricks")).toHaveLength(2);
+  });
+
+  it("leaves out a marked project that was deleted, and takes a line longer than a sheet", async () => {
+    store.clear();
+    add("long-0001", "Basics", [line("a", 10, 10)]);
+    add("gone-0001", "Gone", [line("g", 1, 1)]);
+    const real = mock.api.getMockImplementation()!;
+    mock.api.mockImplementation(async (path: string, init?: object) => {
+      if (path === "/api/print/projects/gone-0001") throw new ApiError(404, "no such project");
+      return real(path, init);
+    });
+    await open();
+    await settled(() => expect(text()).toContain("Reprint 01: 2 sheets, the last with 2 of 8 spots filled."));
+    expect(text()).not.toContain("Card g");
+  });
 });
 
 it("numbers the next reprint project after the ones there are", () => {

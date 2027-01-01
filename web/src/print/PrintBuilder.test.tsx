@@ -709,10 +709,12 @@ describe("the print builder", () => {
 
   it("adds its marked cards to a new reprint project, takes their marks off and can undo that", async () => {
     const base = mock.api.getMockImplementation()!;
+    let version = 3;
     const marked = { ...doc, cards: [{ ...doc.cards[0]!, reprints: ["0", "1"] }, doc.cards[1]!] };
     let made: { path: string; json: { name: string; doc: { cards: { count: number; from?: string }[]; forReprints?: boolean } } } | null = null;
     mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: never }) => {
-      if (path === "/api/print/projects/p1" && !init?.method) return { ...project, doc: marked };
+      // Opening it learns about holo stamps, which saves: the version moves on.
+      if (path === "/api/print/projects/p1") return { ...project, doc: marked, version: init?.method ? ++version : version };
       if (init?.method === "PUT" && path.startsWith("/api/print/projects/") && path !== "/api/print/projects/p1") {
         made = { path, json: init.json! };
         return { ...project, ...made.json, id: path.split("/").pop(), version: 1 };
@@ -731,6 +733,26 @@ describe("the print builder", () => {
     expect(button("Add to a reprint project")).toBeUndefined();
     await act(async () => button("Undo").click());
     expect(button("Add to a reprint project")).toBeDefined();
+  });
+
+  it("won't add marks from a copy that was changed elsewhere", async () => {
+    const base = mock.api.getMockImplementation()!;
+    let version = 3;
+    const puts: string[] = [];
+    mock.api.mockImplementation(async (path: string, init?: { method?: string }) => {
+      if (path === "/api/print/projects/p1") return { ...project, version: init?.method ? ++version : version, doc: { ...doc, cards: [{ ...doc.cards[0]!, reprints: ["0"] }] } };
+      if (init?.method === "PUT") puts.push(path);
+      return base(path, init);
+    });
+    await show("/print/p1");
+    await settled(() => expect(button("Add to a reprint project")).toBeDefined());
+    await act(async () => button("Add to a reprint project").click());
+    await settled(() => expect(button("Add 1 card")).toBeDefined());
+    await settled(() => expect(host.querySelector(".pp-status")!.textContent).toContain("Saved."));
+    version += 5;
+    await act(async () => button("Add 1 card").click());
+    await settled(() => expect(document.body.textContent).toContain("changed in another tab"));
+    expect(puts).toEqual([]);
   });
 
   it("hides Move to own sheet in Reprints preview so previewing reprints cannot rearrange original sheets", async () => {
