@@ -819,7 +819,8 @@ included. Marking changes no setting.
 - **Reprint projects.** Since 1 Jan 2027 (Bryan: "make it easy to add the reprinting cards to a new
   reprint project or something like that so I can combine them up to 8 cards"), **Add to a reprint
   project** beside a project's marked cards puts them in another project, and **Combine reprints** on
-  `/print` does it for every project with marks at once. Yama offers the newest reprint project that
+  `/print` does it for every project in progress with marks at once (a Done one's are usually left
+  over; its own page still offers them). Yama offers the newest reprint project that
   isn't printed and has room, else a new one ("Reprint 03" after "Reprint 02"), laid out like the
   project the cards came from; any other project not printed yet can be chosen instead. It picks the
   cards that fill one sheet, and the rest stay marked for the next. Each card keeps its picture and
