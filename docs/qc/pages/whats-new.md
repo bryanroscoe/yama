@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/pages/WhatsNew.tsx
   - web/src/whatsNew.ts
-looked: 2026-12-31 2b6a99a45d1c laptop and phone, signed out, the newest entries
+looked: 2027-01-01 2dfa183e0c1d Real server, made-up data, 1440 and 390 px. The first screen.
 worked: 2026-12-31 46fcbba02575 local copy with card data only and a made-up account, laptop and phone
 ---
 

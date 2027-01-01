@@ -2,7 +2,7 @@
 // project that has marks (the Print proxies page). Yama picks what fills a sheet; the rest keep
 // their marks for the next one. The cards go in and their marks come off in one save, or neither
 // does, so a card is never in both places and never in neither.
-import { addReprintCards, MAX_CARDS, reprintLines, sheetFill, takeReprints, type PrintProject, type ReprintLine } from "@yama/core/print";
+import { addReprintCards, MAX_CARDS, reprintLines, setCardReprints, sheetFill, takeReprints, type PrintProject, type ReprintLine } from "@yama/core/print";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { ApiError } from "../api";
@@ -22,6 +22,7 @@ export interface ReprintSource {
 }
 
 const NEW = "new";
+const unmark = (p: PrintProject, lines: ReadonlySet<string>): PrintProject => ({ ...p, cards: p.cards.map((c) => (lines.has(c.id) ? setCardReprints(c, []) : c)) });
 const cardsWord = (n: number) => `${n} ${n === 1 ? "card" : "cards"}`;
 
 type Row = ReprintLine & { key: string; source: ReprintSource; misfit: string | null };
@@ -119,6 +120,9 @@ export function ReprintDialog({ sources, onClose }: { sources: ReprintSource[]; 
       if (open) {
         await open.source.saveWith!(
           (p) => takeReprints(p, open.lines),
+          // In an older step the same mark may name another copy (its count or double-faced setting
+          // was different), so every mark on these lines comes off there.
+          (p) => unmark(p, new Set(open.lines.map((l) => l.cardId))),
           async (project, version) => {
             const saved = await send([into, ...others, { id: open.source.id, project, version }]);
             keep(saved.slice(0, -1));

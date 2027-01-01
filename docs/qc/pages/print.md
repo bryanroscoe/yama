@@ -13,7 +13,7 @@ files:
   - web/src/print/BatchDialog.tsx
   - web/src/print/ReprintDialog.tsx
   - web/src/print/print.css
-looked: 2026-12-30 6a6230073345 local copy, laptop and phone, first screens of the list or deck page only
+looked: 2027-01-01 3228b85873ae Real server, made-up data, 1440 and 390 px. The list, Combine reprints and its answers, refusals included; its Works step for it done, the others not.
 worked: never
 ---
 

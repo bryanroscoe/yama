@@ -802,12 +802,13 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
     // save (a deferred transaction that read first would fail with SQLITE_BUSY_SNAPSHOT instead).
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let saved = save_in(&mut tx, owner, id, name, doc, copies, base, deck_id).await?;
+    crate::scan_mpc::prune_unreferenced(&mut *tx).await?;
     tx.commit().await?;
     Ok(saved)
 }
 
 /// [`save`] inside a transaction that holds the write lock. An error leaves the transaction to be
-/// dropped, never committed.
+/// dropped, never committed; before committing, the caller prunes images no project uses any more.
 #[allow(clippy::too_many_arguments)]
 async fn save_in(tx: &mut Transaction<'_, Sqlite>, owner: &str, id: &str, name: &str, doc: &Value, copies: i64, base: Base, deck_id: Option<&str>) -> AppResult<Value> {
     if !is_project_id(id) {
@@ -887,7 +888,6 @@ async fn save_in(tx: &mut Transaction<'_, Sqlite>, owner: &str, id: &str, name: 
     for image in mpc_images(doc) {
         sqlx::query("INSERT OR IGNORE INTO print_image_uses (project_id, image_id) VALUES (?, ?)").bind(id).bind(image).execute(&mut **tx).await?;
     }
-    crate::scan_mpc::prune_unreferenced(&mut **tx).await?;
     // Read back inside the transaction: the answer is this save, not one made just after it.
     let saved: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_projects WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut **tx).await?;
     if let Some(op) = op_record {
@@ -1004,6 +1004,7 @@ async fn put_several_route(State(st): State<AppState>, CurrentUser(user): Curren
         }
         saved.push(save_in(&mut tx, &user.id, &p.id, name, doc, *copies, base, None).await?);
     }
+    crate::scan_mpc::prune_unreferenced(&mut *tx).await?;
     tx.commit().await?;
     for p in &body.projects {
         queue_images(&st, &user.id, &p.id).await;
