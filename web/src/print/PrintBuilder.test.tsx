@@ -167,6 +167,34 @@ describe("the print builder", () => {
     expect([shown(SOL), shown(OTHER)]).toEqual([4, 0]);
   });
 
+  it("lets a full project trade one picture for another, but not add one", async () => {
+    const [A, B] = ["1AbCdEfGhIjKlMnOpQrStUvWxYz012345", "1ZbCdEfGhIjKlMnOpQrStUvWxYz012345"];
+    const base = mock.api.getMockImplementation()!;
+    const sol = (id: string, image: string) => ({ id, name: "Sol Ring", count: 2, front: { src: "mpc", id: image, source: "Chilli", dpi: 1200, picked: true } });
+    const cards = [sol("a", SOL), sol("b", A), ...Array.from({ length: 998 }, (_, i) => ({ id: `z${i}`, name: "Plains", count: 1, front: null }))];
+    const img = (id: string, source: string) => ({ id, name: "Sol Ring.png", source, dpi: 1200, size: null, ext: "png" });
+    mock.api.mockImplementation(async (path: string, init?: { method?: string }) => {
+      if (path === "/api/print/projects/p1" && !init?.method) return { ...project, doc: { ...doc, cards } };
+      if (path === "/api/mpc/images") return { cards: { "Sol Ring": [img(SOL, "Chilli"), img(A, "MrTeferi"), img(B, "Third")] }, tokens: {}, cardbacks: [], source: "MPC Autofill", fetched_at: "2026-12-06T10:00:00Z" };
+      return base(path, init);
+    });
+    const tile = (words: string) => [...document.querySelectorAll<HTMLButtonElement>(".pp-choice")].find((b) => b.title.includes(words))!;
+    const bar = () => document.querySelector(".pp-mix-bar")!.textContent;
+    await show("/print/p1");
+    await settled(() => expect(button("Different pictures on the copies of Sol Ring")).toBeDefined());
+    await act(async () => button("Different pictures on the copies of Sol Ring").click());
+    await settled(() => expect(tile("Third")).toBeDefined());
+    await act(async () => tile("Third").click());
+    expect(bar()).toContain("no room for another");
+    await act(async () => tile("MrTeferi").click());
+    await act(async () => tile("Third").click());
+    expect(bar()).toContain("4 copies, 2 pictures");
+    expect(bar()).not.toContain("no room");
+    // The line taken out can't come back on top of the one that took its place.
+    await act(async () => tile("MrTeferi").click());
+    expect(bar()).toContain("no room for another");
+  });
+
   it("takes its profile's new numbers while it follows them, and keeps one typed here as its own", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

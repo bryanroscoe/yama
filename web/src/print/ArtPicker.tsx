@@ -629,7 +629,8 @@ export function ArtPicker({
     if (stale) return put({ rows: now.map((r) => (r === stale ? { ...r, front: image } : r)) });
     // One taken out and put back is its own line again, with the back and marks it had.
     const again = showing(before, image).find((r) => !now.some((x) => x.id === r.id));
-    if (!again && now.filter((r) => !before.some((b) => b.id === r.id)).length >= (mix?.room ?? 0)) return setFull(true);
+    // Lines taken out make room for as many new ones.
+    if (now.length - before.length >= (mix?.room ?? 0)) return setFull(true);
     put({ rows: mixAdd(now, { id: again?.id ?? newLineId(), front: image }, all) });
   };
   const pick = (r: ImageRef | null) => {

@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/print/
   - packages/core/src/print/
-looked: 2027-01-01 7c581326cff7 Real server, made-up data, MPC Autofill's pictures, 1440 and 390 px: Different pictures (its Works step done by mouse, taking one out and back only in the test), the card lines and the sheet; the other steps not.
+looked: 2027-01-01 2b917a30abcc Real server, made-up data, MPC Autofill's pictures, 1440 and 390 px: Different pictures (its Works step done by mouse, taking one out and back only in the test), the card lines and the sheet; the other steps not. The full-project limit changed after, checked by test only.
 worked: 2026-12-29 e2e0271265dd every step on a real server with made-up data, laptop and phone, uploads only (MPC Autofill's and Scryfall's pictures not reached); 1100 and 900 px looked at
 ---
 
