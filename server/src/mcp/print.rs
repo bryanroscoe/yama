@@ -578,6 +578,9 @@ pub(super) async fn get(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         if let Some(name) = deck_name(pool, &user.id, p["deck_id"].as_str()).await? {
             let _ = write!(out, ", from deck \"{name}\"");
         }
+        if p["for_reprints"] == true {
+            out.push_str(", collects reprints from other projects");
+        }
         if let Some(r) = p["reprints"].as_i64().filter(|r| *r > 0) {
             let _ = write!(out, ", {r} marked to reprint");
         }

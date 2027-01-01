@@ -163,6 +163,8 @@ export interface PrintCard {
    * `"<copy>:two_sided"` for double-faced cards. Omitted when empty.
    */
   reprints?: string[];
+  /** In a reprint project, the project this card was marked in: where it goes once it's cut. Private, like `reprints`. */
+  from?: string;
   /**
    * Runtime-only hint set by `buildReprint` for partial `"beside"` (split) double-faced reprints
    * so `paginate` places only the requested face while keeping `backName`, `front` and `back`
@@ -400,6 +402,8 @@ export interface PrintProject {
   /** The common card back; null prints no backs. */
   back: ImageRef | null;
   settings: PrintSettings;
+  /** Made to collect cards marked to reprint in other projects (reprint.ts `reprintLines`), a sheet at a time. */
+  forReprints?: true;
 }
 
 export const MAX_CARDS = 1000;
@@ -693,6 +697,7 @@ export function cleanCard(v: unknown): PrintCard | null {
   if (typeof o.colors === "string") card.colors = o.colors.replace(/[^WUBRGC]/g, "").slice(0, 6);
   const reprints = cleanReprintKeys(o.reprints, !!card.backName, count);
   if (reprints.length) card.reprints = reprints;
+  if (typeof o.from === "string" && o.from.trim()) card.from = o.from.trim().slice(0, MAX_TITLE);
   return card;
 }
 
@@ -710,6 +715,7 @@ export function cleanProject(v: unknown): PrintProject {
     cards,
     back: cleanImage(o.back),
     settings: cleanSettings(o.settings),
+    ...(o.forReprints === true ? { forReprints: true as const } : {}),
   };
 }
 

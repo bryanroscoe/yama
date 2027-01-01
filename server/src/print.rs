@@ -329,6 +329,10 @@ fn clean_card(v: &Value, at: usize) -> AppResult<Value> {
     if !reprints.is_empty() {
         out.insert("reprints".into(), json!(reprints));
     }
+    // In a reprint project, the name of the project the card was marked in.
+    if let Some(from) = o.get("from").and_then(|f| text(f, MAX_TITLE)) {
+        out.insert("from".into(), json!(from));
+    }
     Ok(Value::Object(out))
 }
 
@@ -407,7 +411,11 @@ pub fn clean_doc(v: &Value) -> AppResult<(Value, i64)> {
         clean.push(c);
     }
     let back = o.get("back").and_then(clean_image).unwrap_or(Value::Null);
-    let doc = json!({"v": 1, "cards": clean, "back": back, "settings": clean_settings(o.get("settings"))?});
+    let mut doc = json!({"v": 1, "cards": clean, "back": back, "settings": clean_settings(o.get("settings"))?});
+    // Made to collect cards marked to reprint in other projects (reprint.ts).
+    if o.get("forReprints").and_then(Value::as_bool) == Some(true) {
+        doc["forReprints"] = json!(true);
+    }
     if doc.to_string().len() > MAX_DOC {
         return Err(bad("The project is too large."));
     }
@@ -545,6 +553,7 @@ struct ListRow {
     updated_at: String,
     lines: i64,
     reprints: i64,
+    for_reprints: bool,
     cover: Option<String>,
     printed: i64,
     last_printed: Option<String>,
@@ -587,6 +596,7 @@ pub async fn list(pool: &SqlitePool, owner: &str) -> AppResult<Vec<Value>> {
                     )
                     FROM json_each(p.doc, '$.cards') c
                 ), 0) AS reprints,
+                json_type(p.doc, '$.forReprints') IS 'true' AS for_reprints,
                 (SELECT json_object('name', json_extract(value, '$.name'), 'front', json(json_extract(value, '$.front')))
                  FROM json_each(p.doc, '$.cards') WHERE json_type(value, '$.front') = 'object' ORDER BY key LIMIT 1) AS cover,
                 (SELECT COUNT(*) FROM print_log l WHERE l.owner_id = p.owner_id AND l.project_id = p.id AND l.mode != 'alignment') AS printed,
@@ -603,7 +613,7 @@ pub async fn list(pool: &SqlitePool, owner: &str) -> AppResult<Vec<Value>> {
                 "id": r.id, "name": r.name, "copies": r.copies, "version": r.version, "visibility": r.visibility,
                 "share_token": r.share_token, "deck_id": r.deck_id, "status": r.status, "done_at": r.done_at,
                 "created_at": r.created_at, "updated_at": r.updated_at,
-                "lines": r.lines, "reprints": r.reprints, "cover": r.cover.and_then(|c| serde_json::from_str::<Value>(&c).ok()).unwrap_or(Value::Null),
+                "lines": r.lines, "reprints": r.reprints, "for_reprints": r.for_reprints, "cover": r.cover.and_then(|c| serde_json::from_str::<Value>(&c).ok()).unwrap_or(Value::Null),
                 "printed": r.printed, "last_printed": r.last_printed,
             })
         })
@@ -1115,6 +1125,7 @@ pub async fn shared(pool: &SqlitePool, token: &str) -> AppResult<Value> {
                 o.remove("reprint");
                 o.remove("reprintPart");
                 o.remove("besideFace");
+                o.remove("from");
             }
             // A card named after an uploaded file, or a custom card, may hold private text that
             // should not leak through a shared project. A reskin's line carries the title and type
@@ -1155,6 +1166,9 @@ pub async fn shared(pool: &SqlitePool, token: &str) -> AppResult<Value> {
         }
     }
     filter_image(&mut doc["back"]);
+    if let Some(o) = doc.as_object_mut() {
+        o.remove("forReprints");
+    }
     // Yama's own settings only (an older document may hold others), words through the filter.
     if let Some(settings) = doc.get_mut("settings").and_then(Value::as_object_mut) {
         // The owner's print profile is theirs: its id would tie their shared projects together. So

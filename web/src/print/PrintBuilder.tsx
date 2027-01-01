@@ -23,6 +23,8 @@ import {
   printProblem,
   reprintCounts,
   settingForBack,
+  sheetFill,
+  takeReprints,
   togglePlacedReprint,
   turnedToPortrait,
   upToDate,
@@ -49,6 +51,7 @@ import { stampPass, swappedFaces, unlookedFaces, withStampPass } from "./fill";
 import { sourceLine } from "./images";
 import { LayoutPanel, type LayoutTab } from "./LayoutPanel";
 import { PrintImage } from "./PrintImage";
+import { ReprintDialog } from "./ReprintDialog";
 import { ShareDialog } from "./ShareDialog";
 import { SheetPreview } from "./SheetPreview";
 import { useProjectEditor, type SaveState } from "./useProject";
@@ -124,6 +127,7 @@ function Builder({ id }: { id: string }) {
   const [picking, setPicking] = useState<Target | null>(null);
   const [exporting, setExporting] = useState<false | "all" | "reprint">(false);
   const [sharing, setSharing] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [batching, setBatching] = useState(false);
   const [panels, setPanels] = useState<Panels>(storedPanels);
   const [narrowPane, setNarrowPane] = useState<"cards" | "layout">("cards");
@@ -368,6 +372,9 @@ function Builder({ id }: { id: string }) {
     activeSheetView === "all" && reprintSummary.slots > 0 ? new Set(placed.filter((pl) => isPlacedReprint(pl, s)).map(placedKey)) : undefined;
   const sheetAllMarked = activeSheetView === "all" && isSheetMarkedReprint(placed, s);
   const totalCopies = project.cards.reduce((n, c) => n + c.count, 0);
+  // A reprint project says what its sheet still has room for.
+  const fill = project.forReprints ? sheetFill(project) : null;
+  const spotsFree = fill?.sheets ? fill.holds - fill.last : 0;
   const dfcCopies = project.cards.reduce((n, c) => n + (c.backName ? c.count : 0), 0);
   const twoSidedSheetIndices: number[] = [];
   for (let idx = 0; idx < activePages.length; idx++) {
@@ -467,7 +474,7 @@ function Builder({ id }: { id: string }) {
           {!!backError && <ErrorText error={backError} small />}
         </span>
       </div>
-      <CardsPanel project={project} change={ed.change} onPick={onPick} onPrintReprints={() => setExporting("reprint")} />
+      <CardsPanel project={project} change={ed.change} onPick={onPick} onPrintReprints={() => setExporting("reprint")} onMoveReprints={() => setMoving(true)} />
     </div>
   );
 
@@ -570,6 +577,9 @@ function Builder({ id }: { id: string }) {
             <Button size="small" variant="primary" onClick={() => setExporting("reprint")}>
               Print reprints
             </Button>
+            <Button size="small" onClick={() => setMoving(true)} title="Put them on a sheet with cards to reprint from other projects">
+              Add to a reprint project
+            </Button>
             <Button
               size="small"
               variant="quiet"
@@ -660,7 +670,7 @@ function Builder({ id }: { id: string }) {
           }
           sub={
             <p className="small dim pp-status" role="status">
-              {SAVE_WORDS[ed.save]}. {VISIBILITY[ed.head.visibility]}. {totalCopies} cards.
+              {SAVE_WORDS[ed.save]}. {VISIBILITY[ed.head.visibility]}. {totalCopies} cards{spotsFree > 0 ? `, ${spotsFree} ${spotsFree === 1 ? "spot" : "spots"} free` : ""}.
               {deckName.data ? (
                 <>
                   {" "}
@@ -700,7 +710,7 @@ function Builder({ id }: { id: string }) {
               <Button size="small" variant="quiet" disabled={ed.save === "saved" || ed.save === "saving" || ed.save === "conflict"} onClick={() => void ed.saveNow()} title="Yama saves each change a moment after it's made; this saves now">
                 {ed.save === "saved" ? "Saved" : ed.save === "saving" ? "Saving…" : "Save now"}
               </Button>
-              {(status.data?.status ?? ed.head.status) === "done" && <Button onClick={() => setBatching(true)}>Add to collection</Button>}
+              {(status.data?.status ?? ed.head.status) === "done" && !project.forReprints && <Button onClick={() => setBatching(true)}>Add to collection</Button>}
               <Button onClick={() => setSharing(true)}>Share</Button>
               {reprintSummary.slots > 0 && (
                 <Button variant="primary" onClick={() => setExporting("reprint")}>
@@ -844,6 +854,12 @@ function Builder({ id }: { id: string }) {
       {picking && <ArtPicker target={picking} onPick={pick} onClose={() => setPicking(null)} settings={s} />}
       {lookBack && project.back && <ZoomDialog image={project.back} name="Card back" onClose={() => setLookBack(false)} />}
       {exporting && <ExportDialog project={project} projectId={id} initialScope={exporting} onChange={ed.change} onClose={() => setExporting(false)} />}
+      {moving && (
+        <ReprintDialog
+          sources={[{ id, project, take: (lines) => ed.change((p) => takeReprints(p, lines)) }]}
+          onClose={() => setMoving(false)}
+        />
+      )}
       {batching && <BatchDialog projectId={id} version={ed.version()} saved={ed.save === "saved"} onClose={() => setBatching(false)} />}
       {sharing && <ShareDialog head={ed.head} hasUploads={hasUploads} onClose={() => setSharing(false)} saveNow={ed.saveNow} version={ed.version} />}
       <footer className="small dim pp-credit">

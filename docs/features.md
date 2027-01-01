@@ -815,6 +815,16 @@ included. Marking changes no setting.
   log. Reprints share sheets: since 22 Dec 2026 double-faced cards print beside the others here,
   even when the project keeps them on their own sheets. Marks stay checked until you uncheck cards
   as you inspect them or press **Clear** / **Clear reprint marks** (undoable).
+- **Reprint projects.** Since 1 Jan 2027 (Bryan: "make it easy to add the reprinting cards to a new
+  reprint project or something like that so I can combine them up to 8 cards"), **Add to a reprint
+  project** beside a project's marked cards puts them in another project, and **Combine reprints** on
+  `/print` does it for every project with marks at once. Yama offers the newest reprint project that
+  isn't printed and has room, else a new one ("Reprint 03" after "Reprint 02"), laid out like the
+  project the cards came from; any other project not printed yet can be chosen instead. It picks the
+  cards that fill one sheet, and the rest stay marked for the next. Each card keeps its picture and
+  its back, prints once per mark (a double-faced card too), and says which project it is **From**.
+  Its marks come off where they were. A reprint project says how many spots its sheet has free, and
+  doesn't offer **Add to collection**: its cards replace ones already counted.
 - **Custom cards.** Since 14 Dec 2026, **Custom cards** (`/print/custom`, from Print proxies' header,
   or right inside a print project's Add cards panel, each card line's More menu, and the picture
   picker's Custom card tab) lets you reskin real Magic cards or create new custom cards and tokens

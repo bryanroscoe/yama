@@ -1052,6 +1052,36 @@ async fn keeps_reprint_marks_privately_and_counts_them_in_list() {
 }
 
 #[tokio::test]
+async fn keeps_a_reprint_project_and_where_its_cards_came_from_privately() {
+    let (app, pool) = testutil::app().await;
+    let (_, token) = testutil::user(&pool, "combine@example.com").await;
+    let mut d = doc();
+    d["forReprints"] = json!(true);
+    d["cards"][0]["from"] = json!("  Finish 02 ");
+    d["cards"][1]["from"] = json!("");
+    let (s, saved) = put(&app, &token, PID, json!({"name": "Reprint 03", "doc": d, "version": 0})).await;
+    assert_eq!(s, StatusCode::OK, "{saved}");
+    assert_eq!(saved["doc"]["forReprints"], json!(true));
+    assert_eq!(saved["doc"]["cards"][0]["from"], json!("Finish 02"));
+    assert!(saved["doc"]["cards"][1].get("from").is_none());
+    let (_, listed) = testutil::send(&app, Method::GET, "/api/print/projects", Some(&token), None).await;
+    assert_eq!(listed["projects"][0]["for_reprints"], json!(true));
+
+    let (_, shared) = share_req(&app, &token, json!({"visibility": "link"})).await;
+    let link = shared["share_token"].as_str().unwrap();
+    let (_, seen) = testutil::send(&app, Method::GET, &format!("/api/public/print/{link}"), None, None).await;
+    assert!(seen["doc"].get("forReprints").is_none(), "{seen}");
+    assert!(seen["doc"]["cards"].as_array().unwrap().iter().all(|c| c.get("from").is_none()), "{seen}");
+
+    // Anything but true isn't the mark, and an ordinary project has none.
+    d["forReprints"] = json!("yes");
+    let (_, saved) = put(&app, &token, PID, json!({"name": "Reprint 03", "doc": d, "version": 1})).await;
+    assert!(saved["doc"].get("forReprints").is_none());
+    let (_, listed) = testutil::send(&app, Method::GET, "/api/print/projects", Some(&token), None).await;
+    assert_eq!(listed["projects"][0]["for_reprints"], json!(false));
+}
+
+#[tokio::test]
 async fn keeps_a_cut_log_on_the_profile_by_mat() {
     let (app, pool) = testutil::app().await;
     let (_, token) = testutil::user(&pool, "cuts@example.com").await;

@@ -368,6 +368,7 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
       </span>
       <span className="pp-line-text">
         <b>{card.name}</b>
+        {card.from && <span className="small dim">From {card.from}</span>}
         {card.backName && (
           <span className="small dim">
             Back face: {card.backName} (
@@ -546,11 +547,13 @@ export function CardsPanel({
   change,
   onPick,
   onPrintReprints,
+  onMoveReprints,
 }: {
   project: PrintProject;
   change: Change;
   onPick: (card: PrintCard, face: "front" | "back") => void;
   onPrintReprints?: () => void;
+  onMoveReprints?: () => void;
 }) {
   const [filter, setFilter] = useState("");
   const [showMode, setShowMode] = useState<"all" | "reprint">("all");
@@ -591,6 +594,11 @@ export function CardsPanel({
               {onPrintReprints && (
                 <Button size="small" variant="primary" onClick={onPrintReprints}>
                   Print reprints
+                </Button>
+              )}
+              {onMoveReprints && (
+                <Button size="small" onClick={onMoveReprints} title="Put them on a sheet with cards to reprint from other projects">
+                  Add to a reprint project
                 </Button>
               )}
               <Button

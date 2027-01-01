@@ -707,6 +707,32 @@ describe("the print builder", () => {
     }
   });
 
+  it("adds its marked cards to a new reprint project, takes their marks off and can undo that", async () => {
+    const base = mock.api.getMockImplementation()!;
+    const marked = { ...doc, cards: [{ ...doc.cards[0]!, reprints: ["0", "1"] }, doc.cards[1]!] };
+    let made: { path: string; json: { name: string; doc: { cards: { count: number; from?: string }[]; forReprints?: boolean } } } | null = null;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: never }) => {
+      if (path === "/api/print/projects/p1" && !init?.method) return { ...project, doc: marked };
+      if (init?.method === "PUT" && path.startsWith("/api/print/projects/") && path !== "/api/print/projects/p1") {
+        made = { path, json: init.json! };
+        return { ...project, ...made.json, id: path.split("/").pop(), version: 1 };
+      }
+      return base(path, init);
+    });
+    await show("/print/p1");
+    await settled(() => expect(button("Add to a reprint project")).toBeDefined());
+    await act(async () => button("Add to a reprint project").click());
+    await settled(() => expect(document.body.textContent).toContain("Reprint 01: 2 of 9 spots filled."));
+    await act(async () => button("Add 2 cards").click());
+    await settled(() => expect(document.body.textContent).toContain("Added 2 cards to Reprint 01"));
+    expect(made!.json).toMatchObject({ name: "Reprint 01", doc: { forReprints: true, cards: [{ name: "Sol Ring", count: 2, from: "Blue tricks" }] } });
+    expect(document.querySelector(`a[href="${made!.path.replace("/api/print/projects", "/print")}"]`)?.textContent).toBe("Open Reprint 01");
+    await act(async () => button("Close").click());
+    expect(button("Add to a reprint project")).toBeUndefined();
+    await act(async () => button("Undo").click());
+    expect(button("Add to a reprint project")).toBeDefined();
+  });
+
   it("hides Move to own sheet in Reprints preview so previewing reprints cannot rearrange original sheets", async () => {
     const dfcDoc = {
       cards: [

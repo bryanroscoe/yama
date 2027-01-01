@@ -11,6 +11,7 @@ import { ActionBar, Button, ButtonLink, Dialog, EmptyState, ErrorText, Loading, 
 import { deleteProject, getDefaults, listProjects, projectsKey, saveProject, type ProjectRow, type Status } from "./api";
 import { newLineId } from "./fill";
 import { PrintImage } from "./PrintImage";
+import { CombineReprints } from "./ReprintDialog";
 import "./print.css";
 
 const VISIBILITY: Record<string, string> = { private: "Private", link: "Link only", public: "Public" };
@@ -63,6 +64,12 @@ function Row({ p, onDelete }: { p: ProjectRow; onDelete: () => void }) {
           <b>{p.name}</b>
           <span className="small dim">
             <StatusPill tone={p.status === "done" ? "good" : "neutral"}>{p.status === "done" ? "Done" : "In progress"}</StatusPill>
+            {p.for_reprints && (
+              <>
+                {" "}
+                <StatusPill>Reprints</StatusPill>
+              </>
+            )}
             {(p.reprints ?? 0) > 0 && (
               <>
                 {" "}
@@ -86,6 +93,7 @@ export function PrintProjects() {
   const q = useQuery({ queryKey: projectsKey, queryFn: ({ signal }) => listProjects(signal) });
   const [deleting, setDeleting] = useState<ProjectRow | null>(null);
   const [show, setShow] = useState<Status | "all">("all");
+  const [combining, setCombining] = useState(false);
   // One id per new project: pressed again after a lost answer, it's the same project.
   const attempt = useRef<string | null>(null);
   const make = useMutation({
@@ -103,6 +111,8 @@ export function PrintProjects() {
     },
   });
   const all = q.data?.projects ?? [];
+  const marked = all.filter((p) => (p.reprints ?? 0) > 0);
+  const markedCards = marked.reduce((n, p) => n + (p.reprints ?? 0), 0);
   const rows = show === "all" ? all : all.filter((p) => p.status === show);
   return (
     <main className="page pp-projects">
@@ -138,6 +148,18 @@ export function PrintProjects() {
         </EmptyState>
       ) : (
         <>
+        {markedCards > 0 && (
+          <div className="pp-reprint-bar small" role="region" aria-label="Marked to reprint">
+            <div className="pp-reprint-head">
+              <span>
+                <StatusPill tone="warn">Reprint</StatusPill> {markedCards} {markedCards === 1 ? "card" : "cards"} marked in {marked.length} {marked.length === 1 ? "project" : "projects"}
+              </span>
+              <Button size="small" onClick={() => setCombining(true)}>
+                Combine reprints
+              </Button>
+            </div>
+          </div>
+        )}
         <Segmented
           label="Show"
           value={show}
@@ -160,6 +182,7 @@ export function PrintProjects() {
         )}
         </>
       )}
+      {combining && <CombineReprints rows={marked} onClose={() => setCombining(false)} />}
       {deleting && (
         <Dialog title={`Delete ${deleting.name}?`} onClose={() => setDeleting(null)} centered alert>
           <div className="stack">

@@ -1,8 +1,9 @@
 // Selective reprinting: mark exact damaged or mis-cut card slots in a project and pack just those
 // copies onto fresh sheet(s) with the exact same artwork, backs and layout — leaving the project's
 // full list and printed sheet positions untouched.
-import type { Placed } from "./layout";
-import { cleanReprintKeys, MAX_COPIES, parseReprintKey, type PrintCard, type PrintProject, type PrintSettings, type ReprintPart } from "./types";
+import { grid, paginate, type Placed } from "./layout";
+import { imageKey } from "./sheet";
+import { cleanReprintKeys, MAX_COPIES, MAX_TITLE, parseReprintKey, type PrintCard, type PrintProject, type PrintSettings, type ReprintPart } from "./types";
 
 /** Where a derived reprint card came from in the original project (for picking art from reprint preview). */
 export interface ReprintSource {
@@ -425,4 +426,102 @@ export function buildReprint(project: PrintProject): { project: PrintProject; so
 /** Convenience wrapper returning the derived reprint `PrintProject`. */
 export function reprintProject(project: PrintProject): PrintProject {
   return buildReprint(project).project;
+}
+
+/** One marked line of a project, as the cards that go into a reprint project. */
+export interface ReprintLine {
+  /** The line it was marked on, and the exact marks taken from it (for `takeReprints`). */
+  cardId: string;
+  keys: string[];
+  name: string;
+  front: PrintCard["front"];
+  /** Cards it prints. */
+  slots: number;
+  /** A double-faced card's back has no picture, so it can't be reprinted two-sided yet. */
+  noBack: boolean;
+  cards: PrintCard[];
+}
+
+/**
+ * A project's marked cards, ready for another project (Bryan, 1 Jan 2027: "add the reprinting
+ * cards to a new reprint project ... so I can combine them up to 8 cards"). Each is the physical
+ * card: its own back picture goes with it, and a double-faced card becomes a card with that back,
+ * so it prints once per mark whatever the other project does with double-faced cards.
+ */
+export function reprintLines(project: PrintProject): ReprintLine[] {
+  const { project: derived, sources } = buildReprint(project);
+  const beside = derived.settings.dfcBacks === "beside";
+  const plain = (c: PrintCard, back: PrintCard["back"]): PrintCard => {
+    const { backName: _name, back: _back, besideFace: _face, ...rest } = c;
+    return { ...rest, ...(back ? { back } : {}), from: (c.from ?? project.name).slice(0, MAX_TITLE) };
+  };
+  const byLine = new Map<string, PrintCard[]>();
+  const noBack = new Set<string>();
+  for (const c of derived.cards) {
+    const cards: PrintCard[] = [];
+    if (c.backName && !beside && !c.back) noBack.add(sources.get(c.id)!.cardId);
+    if (!c.backName) cards.push(plain(c, c.back ?? project.back));
+    else if (!beside) cards.push(plain(c, c.back));
+    else {
+      if (c.besideFace !== "back") cards.push(plain(c, project.back));
+      if (c.besideFace !== "front") cards.push({ ...plain(c, project.back), id: `${c.id}_b`, name: c.backName, front: c.back ?? null });
+    }
+    const id = sources.get(c.id)!.cardId;
+    byLine.set(id, [...(byLine.get(id) ?? []), ...cards]);
+  }
+  return project.cards.flatMap((c) => {
+    const cards = byLine.get(c.id);
+    if (!cards) return [];
+    return [
+      {
+        cardId: c.id,
+        keys: normalizedReprintKeys(c, project.settings.dfcBacks),
+        name: c.name,
+        front: c.front,
+        slots: cards.reduce((n, x) => n + x.count, 0),
+        noBack: noBack.has(c.id),
+        cards,
+      },
+    ];
+  });
+}
+
+/** `project` with these cards at its end. One whose back is the project's card back follows it. */
+export function addReprintCards(project: PrintProject, cards: PrintCard[]): PrintProject {
+  const same = project.back ? imageKey(project.back) : null;
+  return {
+    ...project,
+    cards: [
+      ...project.cards,
+      ...cards.map((c) => {
+        if (!c.back || imageKey(c.back) !== same) return c;
+        const { back: _, ...rest } = c;
+        return rest;
+      }),
+    ],
+  };
+}
+
+/** `project` without the marks that went into a reprint project; marks made since stay. */
+export function takeReprints(project: PrintProject, taken: Pick<ReprintLine, "cardId" | "keys">[]): PrintProject {
+  const by = new Map(taken.map((t) => [t.cardId, new Set(t.keys)]));
+  let changed = false;
+  const cards = project.cards.map((c) => {
+    const keys = by.get(c.id);
+    if (!keys || !c.reprints?.length) return c;
+    const now = normalizedReprintKeys(c, project.settings.dfcBacks);
+    const left = now.filter((k) => !keys.has(k));
+    if (left.length === now.length) return c;
+    changed = true;
+    return setCardReprints(c, left);
+  });
+  return changed ? { ...project, cards } : project;
+}
+
+/** How full a project's sheets are: the sheets, the cards on the last one and the cards one holds. */
+export function sheetFill(project: Pick<PrintProject, "cards" | "settings">): { sheets: number; last: number; holds: number } {
+  const g = grid(project.settings);
+  const skipped = new Set(project.settings.skip.filter((i) => i >= 0 && i < g.perPage)).size;
+  const pages = paginate(project.cards, project.settings, g);
+  return { sheets: pages.length, last: pages[pages.length - 1]?.length ?? 0, holds: Math.max(0, g.perPage - skipped) };
 }

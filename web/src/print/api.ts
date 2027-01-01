@@ -25,6 +25,8 @@ interface ProjectHead {
 export interface ProjectRow extends ProjectHead {
   lines: number;
   reprints?: number;
+  /** A reprint project: it collects cards marked to reprint in others. */
+  for_reprints?: boolean;
   cover: { name: string; front: ImageRef } | null;
   printed: number;
   last_printed: string | null;
@@ -55,7 +57,7 @@ export const getProject = (id: string, signal?: AbortSignal) => api<ProjectFull>
 
 /** Save a project; `version` is the one this copy was made from (0 for a new project). */
 export const saveProject = (id: string, p: PrintProject, version: number, deckId?: string | null) =>
-  api<ProjectFull>(at(id), { method: "PUT", json: { name: p.name, doc: { cards: p.cards, back: p.back, settings: p.settings }, version, deck_id: deckId ?? null } });
+  api<ProjectFull>(at(id), { method: "PUT", json: { name: p.name, doc: { cards: p.cards, back: p.back, settings: p.settings, ...(p.forReprints ? { forReprints: true } : {}) }, version, deck_id: deckId ?? null } });
 
 export const deleteProject = (id: string) => api<{ deleted: string }>(at(id), { method: "DELETE" });
 
