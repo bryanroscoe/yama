@@ -28,6 +28,25 @@
   margin-top: var(--s-3);
 }
 
+/* Which projects to list, and in what order. */
+.pp-list-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-1) var(--s-2);
+}
+
+.pp-list-sort {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+}
+
+.pp-list-sort > span {
+  flex: none;
+}
+
 /* Custom cards, Calibrate and Print log: buttons on a phone; a laptop's rail or strip has them. */
 @media (min-width: 900px) {
   .button.pp-phone-link {

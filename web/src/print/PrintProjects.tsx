@@ -1,4 +1,4 @@
-// `/print`: your print projects, newest first, and a new one. `/print/new` makes one straight
+// `/print`: your print projects, in the order chosen, and a new one. `/print/new` makes one straight
 // away (from a deck's page with `?deck=`) and opens it.
 import { backFromSetting, cleanSettings, newProject } from "@yama/core/print";
 import { fmtDate } from "@yama/core";
@@ -11,6 +11,7 @@ import { ActionBar, Button, ButtonLink, Dialog, EmptyState, ErrorText, Loading, 
 import { deleteProject, getDefaults, listProjects, projectsKey, saveProject, type ProjectRow, type Status } from "./api";
 import { newLineId } from "./fill";
 import { PrintImage } from "./PrintImage";
+import { PROJECT_SORTS, sortProjects, storedSort, storeSort, type ProjectSort } from "./projectSort";
 import { CombineReprints } from "./ReprintDialog";
 import "./print.css";
 
@@ -93,6 +94,7 @@ export function PrintProjects() {
   const q = useQuery({ queryKey: projectsKey, queryFn: ({ signal }) => listProjects(signal) });
   const [deleting, setDeleting] = useState<ProjectRow | null>(null);
   const [show, setShow] = useState<Status | "all">("all");
+  const [sort, setSort] = useState<ProjectSort>(storedSort);
   const [combining, setCombining] = useState(false);
   // One id per new project: pressed again after a lost answer, it's the same project.
   const attempt = useRef<string | null>(null);
@@ -113,7 +115,7 @@ export function PrintProjects() {
   const all = q.data?.projects ?? [];
   const marked = all.filter((p) => (p.reprints ?? 0) > 0);
   const markedCards = marked.reduce((n, p) => n + (p.reprints ?? 0), 0);
-  const rows = show === "all" ? all : all.filter((p) => p.status === show);
+  const rows = sortProjects(show === "all" ? all : all.filter((p) => p.status === show), sort);
   return (
     <main className="page pp-projects">
       <PageHeader
@@ -160,6 +162,7 @@ export function PrintProjects() {
             </div>
           </div>
         )}
+        <div className="pp-list-tools">
         <Segmented
           label="Show"
           value={show}
@@ -171,6 +174,26 @@ export function PrintProjects() {
           onChange={setShow}
           compact
         />
+        {all.length > 1 && (
+          <label className="pp-list-sort">
+            <span>Sort by</span>
+            <select
+              value={sort}
+              onChange={(e) => {
+                const next = e.target.value as ProjectSort;
+                setSort(next);
+                storeSort(next);
+              }}
+            >
+              {PROJECT_SORTS.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        </div>
         {!rows.length ? (
           <EmptyState variant="compact">None {show === "done" ? "done" : "in progress"} yet.</EmptyState>
         ) : (
