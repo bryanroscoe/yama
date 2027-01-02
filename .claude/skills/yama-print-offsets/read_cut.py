@@ -73,11 +73,13 @@ class Page:
         said = lambda pattern: re.search(pattern, text, re.IGNORECASE)
         n = r"\+?(-?\d+(?:\.\d+)?)"
 
-        grid, bleed, gaps = said(r"(?:landscape|portrait) (\d+)x(\d+)"), said(rf"bleed {n}"), said(rf"gaps {n}x{n}")
-        grid = pair(a.grid, "--grid", "x") if a.grid else grid and (float(grid[1]), float(grid[2]))
+        grid, bleed, gaps = said(r"(landscape|portrait) (\d+)x(\d+)"), said(rf"bleed {n}"), said(rf"gaps {n}x{n}")
+        # Only beside the grid: a profile's own name may say either word.
+        laid = grid and grid[1].lower()
+        grid = pair(a.grid, "--grid", "x") if a.grid else grid and (float(grid[2]), float(grid[3]))
         bleed = a.bleed if a.bleed is not None else bleed and float(bleed[1])
         if not grid or bleed is None:
-            fail("the small print doesn't say the sheet's columns, rows and bleed: give --grid 4x2 and --bleed 0.625, and --back with what the backs were printed with")
+            fail("the small print doesn't say the sheet's columns, rows and bleed: give --grid 4x2 and --bleed 0.625, --back with what the backs were printed with, and --gap if the cards have one between them")
         self.cols, self.rows = int(grid[0]), int(grid[1])
         self.card = pair(a.card, "--card", "x")
         gap = pair(a.gap, "--gap", "x") if a.gap else (float(gaps[1]), float(gaps[2])) if gaps else (0.0, 0.0)
@@ -86,7 +88,7 @@ class Page:
         # A landscape layout is printed on a portrait page, turned a quarter.
         w, h = (v * 25.4 / 72 for v in (page.rect.width, page.rect.height))
         wide = (self.cols - 1) * self.pitch[0] + self.card[0] > w
-        self.turned = w < h and (said(r"\blandscape\b") is not None or (wide and not said(r"\bportrait\b")))
+        self.turned = w < h and (laid == "landscape" if laid else wide)
         pix = page.get_pixmap(dpi=round(25.4 * K * 2))
         image = np.frombuffer(pix.samples, np.uint8).reshape(pix.h, pix.w, pix.n)[:, :, :3][:, :, ::-1].copy()
         if self.turned:

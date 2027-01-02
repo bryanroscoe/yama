@@ -858,6 +858,14 @@ fn a_cut_sheet_says_what_its_backs_need() {
         near(&fit_cut_backs(&a4(flip, landscape), &zero, &level, Some(&fronts), false).unwrap().says, want, 1e-9);
     }
 
+    // Four across don't fit a portrait page, Letter's 6 mm more included.
+    for page in ["a4", "letter"] {
+        let sheet = json!({"page": page, "landscape": false, "flip": "hand-same", "bleed": 0.625, "columns": 4, "rows": 2});
+        assert!(fit_cut_backs(&sheet, &zero, &level, None, false).is_err(), "{page}");
+        let sheet = json!({"page": page, "landscape": true, "flip": "hand-same", "bleed": 0.625, "columns": 4, "rows": 2});
+        assert_eq!(fit_cut_backs(&sheet, &zero, &level, None, false).unwrap().worst.0, 1, "{page}");
+    }
+
     // A profile that leaves places empty can't place a card by its number.
     let mut skipping = a4("hand-same", true);
     skipping["skip"] = json!([0]);

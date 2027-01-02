@@ -444,9 +444,10 @@ pub fn fit_cut_backs(settings: &Value, printed_with: &Value, cards: &Value, fron
         return Err(bad("printed_with: a sheet printed without the corrections has 0 for all three, or its numbers would count twice."));
     }
     let laid = super::sheet(settings);
-    // The bleed of the outer cards may run off the paper; the cards themselves can't.
-    let over = |cards: i64, pitch: f64, paper: f64| (cards - 1) as f64 * pitch + 20.0 > paper;
-    if laid.cols < 1 || laid.rows < 1 || over(laid.cols, laid.pitch.0, laid.page.0) || over(laid.rows, laid.pitch.1, laid.page.1) {
+    // As core's `grid` refuses it: a layout that can't print was not this sheet's.
+    let gap = |k: &str| settings[k].as_f64().filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 50.0);
+    let over = |cards: i64, pitch: f64, gap: f64, paper: f64| cards as f64 * pitch - gap > paper + 0.01;
+    if laid.cols < 1 || laid.rows < 1 || over(laid.cols, laid.pitch.0, gap("gapX"), laid.page.0) || over(laid.rows, laid.pitch.1, gap("gapY"), laid.page.1) {
         return Err(bad(format!("cut_backs: {} by {} cards don't fit this page {}. Check fed.landscape against the sheet.", laid.cols, laid.rows, if laid.page.0 > laid.page.1 { "landscape" } else { "portrait" })));
     }
     let page = back_page(settings);
@@ -481,7 +482,7 @@ pub fn fit_cut_backs(settings: &Value, printed_with: &Value, cards: &Value, fron
     let (x, y) = (vx + a * py, vy - a * px);
     let miss = |(p, v): &((f64, f64), (f64, f64))| (v.0 - x + a * p.1).hypot(v.1 - y - a * p.0);
     let spread = (mean(&|r| miss(r).powi(2)) / 2.0).sqrt();
-    let worst = numbers.into_iter().zip(read.iter().map(miss)).fold((0, 0.0), |w, r| if r.1 > w.1 { r } else { w });
+    let worst = numbers.into_iter().zip(read.iter().map(miss)).reduce(|w, r| if r.1 > w.1 { r } else { w }).unwrap_or((0, 0.0));
     // The old offsets turned back by the correction, then the shift added.
     let (sin, cos) = (-a).sin_cos();
     let was = |k: &str| base[k].as_f64().unwrap_or(0.0);
