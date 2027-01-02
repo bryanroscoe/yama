@@ -12,8 +12,8 @@ files:
   - web/src/print/FeedGuide.tsx
   - web/src/print/Fold.tsx
   - web/src/print/print.css
-looked: 2026-12-30 a341fded7f12 local copy with made-up data, laptop and phone: only Add a paper and the profile it opens
-worked: 2026-12-29 83c5c9ebae78 local copy with made-up data, laptop and phone; a change on another device tried with the paper only, and no sheet printed, opened in Studio or cut
+looked: 2027-01-02 068cecb99cca local server with made-up data, laptop and phone: only the calibration log's average, two sheets too far apart, unticked and used
+worked: 2027-01-02 068cecb99cca local server with made-up data, laptop and phone: only the calibration log's average, two sheets too far apart, unticked and used
 ---
 
 Line the backs up with the fronts, and the cuts with the print, for one print profile, with no project open.
@@ -33,6 +33,7 @@ Line the backs up with the fronts, and the cuts with the print, for one print pr
 - Change the Cut offset on one paper: another paper with the same cutter and mat has it too. Change the backs: the other paper's stay.
 - Choose the other mat: its own offset shows, or Not tested on this mat yet.
 - Read a sheet with another of your papers named on it: that paper gets the numbers, and this one's stay.
+- Two sheets in the log more than 1.5 mm apart: it says Too far apart and Use the average can't be pressed. Untick one and it can.
 - Note a Studio calibration: a new cut test is asked for, and cuts from before it leave the average.
 - Type a number without saving, switch paper and back: it's still there, unsaved, and the other paper never had it.
 - Type a number, and switch the profile's mat, paper or cutter on another device before pressing Save: it says what the profile has now, saves nothing, and the number stays to save again. The same with a sheet's readings.

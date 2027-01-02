@@ -677,7 +677,10 @@ included. Marking changes no setting.
   its fit; a sheet can be left out of the average or removed. Under it, the average (to 0.05° and
   0.1 mm), how far the sheets differ, whether they agree (within 0.1° and 0.3 mm) and "Use the
   average". Hand feeding lands each sheet a little differently (about ±0.5 mm a sheet on the
-  ET-8550's rear slot), so the average of several sheets beats the last. Since 15 Dec 2026, each
+  ET-8550's rear slot), so the average of several sheets beats the last, unless they are more than
+  1.5 mm apart (2 Jan 2027): then the paper sat in different places in the feeder, the reader says
+  not to use the average, and it can't be pressed until the odd sheets are unticked
+  ([how to measure and set it](print-alignment.md)). Since 15 Dec 2026, each
   logged calibration sheet can record the paper/card stock used (API, MCP and `CalibrationReader`,
   with a `Mixed paper` warning when used sheets mix stocks, because plain paper and heavy card
   stock feed in opposite vertical directions on rear-fed printers). Since 22 Dec 2026 each sheet
@@ -888,6 +891,11 @@ merges two that are one, and notes a calibration done in Silhouette Studio (`get
 `save_print_gear`, `save_print_numbers`, `save_printer_preset`, `record_studio_calibration`), has a
 project use its profile's numbers as they are (`update_print_project`'s `use_current_numbers`) and says when its cut file is out of date. A profile's colour (brightness, contrast, saturation, gamma) shows in
 both print reads when it isn't "no change", and `save_print_profile` sets it (`colour`).
+Since 2 Jan 2027 `get_print_profiles` with `guide` true (and the resource
+`yama://guide/print-alignment`) returns [print-alignment.md](print-alignment.md): how to read a sheet
+from photos, which way each number goes, and when not to average. `record_print_calibration` works a
+cut sheet out from where each card's cut sits on its back (`cut_backs`, less the cutter's own miss,
+`cut_fronts`), and refuses the average of sheets more than 1.5 mm apart.
 
 Since 16 Dec 2026 a project marked done offers **Add to collection**: whole sets of its cards as
 proxies, unfiled or in a box, each under the printing it pictures or Yama's reference printing,

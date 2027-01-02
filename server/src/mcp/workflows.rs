@@ -56,6 +56,7 @@ pub fn resources() -> Vec<Value> {
     vec![
         json!({"uri":"yama://shopping/workflow","name":"shopping_workflow","title":"Local shopping from current deck builds","mimeType":"text/markdown"}),
         json!({"uri":"yama://guide/tool-notes","name":"tool_notes","title":"How to read what the tools return","mimeType":"text/markdown"}),
+        json!({"uri":"yama://guide/print-alignment","name":"print_alignment","title":"Lining up backs and cuts from photos of a printed sheet","mimeType":"text/markdown"}),
         json!({"uri":"yama://research/sources","name":"research_sources","title":"Sources and freshness","mimeType":"application/json"}),
         json!({"uri":"yama://research/format","name":"research_format","title":"Private research document and review format","mimeType":"text/markdown"}),
     ]
@@ -71,6 +72,9 @@ pub async fn read(st: &AppState, user: &User, via: &Via, params: &Value) -> AppR
     let uri = super::args::text_max(params, "uri", 400)?;
     if uri == "yama://guide/tool-notes" {
         return Ok(json!({"contents":[{"uri":uri,"mimeType":"text/markdown","text":include_str!("../../../docs/mcp-tool-notes.md") }]}));
+    }
+    if uri == "yama://guide/print-alignment" {
+        return Ok(json!({"contents":[{"uri":uri,"mimeType":"text/markdown","text":super::print::ALIGNMENT_GUIDE}]}));
     }
     if uri == "yama://shopping/workflow" {
         return Ok(json!({"contents":[{"uri":uri,"mimeType":"text/markdown","text":include_str!("../../../docs/local-shopping-workflow.md") }]}));

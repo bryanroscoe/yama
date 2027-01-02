@@ -811,16 +811,65 @@ async fn custom_cards_crud_isolation_batch_seed_and_shared_redaction() {
 
 #[test]
 fn a_sheets_slots_are_worked_out_as_the_page_does() {
+    let shape = |settings: &Value| {
+        let s = sheet(settings);
+        (s.cols, s.rows, s.slots, s.dfc_backs, s.dfc_own_sheet)
+    };
     // The same cases as packages/core print.test.ts "sheet slots" (legacy omitted dfcBacks/dfcOwnSheet stay Behind/false).
-    assert_eq!(sheet(&json!({})), Sheet { cols: 3, rows: 3, slots: 9, dfc_backs: DfcBacks::Behind, dfc_own_sheet: false });
-    assert_eq!(sheet(&json!({"page": "a4", "bleed": 1.5, "skip": [4, 4, 40]})), Sheet { cols: 3, rows: 3, slots: 8, dfc_backs: DfcBacks::Behind, dfc_own_sheet: false });
-    assert_eq!(sheet(&json!({"page": "letter", "landscape": true, "bleed": 0, "dfcBacks": "beside"})), Sheet { cols: 4, rows: 2, slots: 8, dfc_backs: DfcBacks::Beside, dfc_own_sheet: false });
-    assert_eq!(sheet(&json!({"page": "letter", "landscape": true, "bleed": 0, "dfcBacks": "both"})), Sheet { cols: 4, rows: 2, slots: 8, dfc_backs: DfcBacks::Both, dfc_own_sheet: false });
-    assert_eq!(sheet(&json!({"page": "letter", "landscape": true, "bleed": 0, "dfcBacks": "both", "dfcOwnSheet": true})), Sheet { cols: 4, rows: 2, slots: 8, dfc_backs: DfcBacks::Both, dfc_own_sheet: true });
-    assert_eq!(sheet(&json!({"page": "letter", "landscape": true, "bleed": 0, "dfcBacks": "pair", "dfcOwnSheet": true})), Sheet { cols: 4, rows: 2, slots: 8, dfc_backs: DfcBacks::Pair, dfc_own_sheet: true });
-    assert_eq!(sheet(&json!({"columns": 2, "rows": 5, "dfcBacks": "behind", "dfcOwnSheet": true})), Sheet { cols: 2, rows: 5, slots: 10, dfc_backs: DfcBacks::Behind, dfc_own_sheet: true });
-    assert_eq!(sheet(&json!({"columns": 4.0, "rows": 2.0, "dfcBacks": "behind"})), Sheet { cols: 4, rows: 2, slots: 8, dfc_backs: DfcBacks::Behind, dfc_own_sheet: false }, "4.0 is a whole number, as in JavaScript");
-    assert_eq!(sheet(&json!({"page": "custom", "pageW": 100, "pageH": 100, "dfcBacks": "nonsense"})), Sheet { cols: 1, rows: 1, slots: 1, dfc_backs: DfcBacks::Behind, dfc_own_sheet: false });
+    assert_eq!(shape(&json!({})), (3, 3, 9, DfcBacks::Behind, false));
+    assert_eq!(shape(&json!({"page": "a4", "bleed": 1.5, "skip": [4, 4, 40]})), (3, 3, 8, DfcBacks::Behind, false));
+    assert_eq!(shape(&json!({"page": "letter", "landscape": true, "bleed": 0, "dfcBacks": "beside"})), (4, 2, 8, DfcBacks::Beside, false));
+    assert_eq!(shape(&json!({"page": "letter", "landscape": true, "bleed": 0, "dfcBacks": "both"})), (4, 2, 8, DfcBacks::Both, false));
+    assert_eq!(shape(&json!({"page": "letter", "landscape": true, "bleed": 0, "dfcBacks": "both", "dfcOwnSheet": true})), (4, 2, 8, DfcBacks::Both, true));
+    assert_eq!(shape(&json!({"page": "letter", "landscape": true, "bleed": 0, "dfcBacks": "pair", "dfcOwnSheet": true})), (4, 2, 8, DfcBacks::Pair, true));
+    assert_eq!(shape(&json!({"columns": 2, "rows": 5, "dfcBacks": "behind", "dfcOwnSheet": true})), (2, 5, 10, DfcBacks::Behind, true));
+    assert_eq!(shape(&json!({"columns": 4.0, "rows": 2.0, "dfcBacks": "behind"})), (4, 2, 8, DfcBacks::Behind, false), "4.0 is a whole number, as in JavaScript");
+    assert_eq!(shape(&json!({"page": "custom", "pageW": 100, "pageH": 100, "dfcBacks": "nonsense"})), (1, 1, 1, DfcBacks::Behind, false));
+    // The page as laid out, and how far apart its cards are.
+    let s = sheet(&json!({"page": "a4", "landscape": true, "bleed": 0.625, "columns": 4, "rows": 2}));
+    assert_eq!((s.page, s.pitch), ((297.0, 210.0), (64.25, 89.25)));
+}
+
+/// A real cut sheet of 30 December 2026: what its eight cards showed by hand, and how the cards of
+/// a page land whichever way it is turned.
+#[test]
+fn a_cut_sheet_says_what_its_backs_need() {
+    use super::profiles::fit_cut_backs;
+    let near = |says: &Value, want: [f64; 3], within: f64| {
+        for (k, w) in ["backRotate", "backOffsetX", "backOffsetY"].into_iter().zip(want) {
+            assert!((says[k].as_f64().unwrap() - w).abs() < within, "{k}: {says}, not {want:?}");
+        }
+    };
+    let a4 = |flip: &str, landscape: bool| json!({"page": "a4", "landscape": landscape, "flip": flip, "bleed": 0.625, "columns": if landscape { 4 } else { 2 }, "rows": if landscape { 2 } else { 3 }});
+    let down = [-0.75, 0.05, 0.47, 0.85, -0.93, -0.34, 0.11, 0.30];
+    let right = [0.90, 0.70, 0.53, 0.28, -0.05, -0.18, -0.30, -0.48];
+    let cards: serde_json::Map<String, Value> = (0..8).map(|i| ((i + 1).to_string(), json!({"right": right[i], "down": down[i]}))).collect();
+    let base = json!({"backRotate": 0, "backOffsetX": 0, "backOffsetY": -1.9});
+    let fit = fit_cut_backs(&a4("hand-same", true), &base, &Value::Object(cards), None, false).unwrap();
+    near(&fit.says, [0.45, 0.17, -1.93], 0.06);
+    assert!((0.1..0.3).contains(&fit.spread) && fit.worst.1 > fit.spread, "{} {:?}", fit.spread, fit.worst);
+
+    // The fronts' own miss, seen from the back: turned about the page's upright middle line it
+    // reads the other way across; about the level one, the other way down.
+    let level = json!({"1": {"right": 0, "down": 0}, "6": {"right": 0, "down": 0}});
+    let zero = json!({"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0});
+    let fronts = json!({"right": 0.2, "down": 0.3});
+    for (flip, landscape, want) in [("hand-same", true, [0.0, -0.2, 0.3]), ("long", true, [0.0, -0.2, 0.3]), ("hand-same", false, [0.0, 0.2, -0.3]), ("short", true, [0.0, 0.2, -0.3]), ("hand", false, [0.0, -0.2, 0.3])] {
+        near(&fit_cut_backs(&a4(flip, landscape), &zero, &level, Some(&fronts), false).unwrap().says, want, 1e-9);
+    }
+
+    // Four across don't fit a portrait page, Letter's 6 mm more included.
+    for page in ["a4", "letter"] {
+        let sheet = json!({"page": page, "landscape": false, "flip": "hand-same", "bleed": 0.625, "columns": 4, "rows": 2});
+        assert!(fit_cut_backs(&sheet, &zero, &level, None, false).is_err(), "{page}");
+        let sheet = json!({"page": page, "landscape": true, "flip": "hand-same", "bleed": 0.625, "columns": 4, "rows": 2});
+        assert_eq!(fit_cut_backs(&sheet, &zero, &level, None, false).unwrap().worst.0, 1, "{page}");
+    }
+
+    // A profile that leaves places empty can't place a card by its number.
+    let mut skipping = a4("hand-same", true);
+    skipping["skip"] = json!([0]);
+    assert!(fit_cut_backs(&skipping, &zero, &level, None, false).is_err());
 }
 
 const PRINT_DELVER: &str = "44444444-4444-4444-8444-444444444444";

@@ -446,6 +446,10 @@ pub struct Sheet {
     pub slots: i64,
     pub dfc_backs: DfcBacks,
     pub dfc_own_sheet: bool,
+    /// The page's width and height as laid out, mm.
+    pub page: (f64, f64),
+    /// From one card's middle to the next, across and down, mm.
+    pub pitch: (f64, f64),
 }
 
 impl DfcBacks {
@@ -495,7 +499,7 @@ pub fn sheet(settings: &Value) -> Sheet {
         _ => DfcBacks::Behind,
     };
     let dfc_own_sheet = s.get("dfcOwnSheet") == Some(&Value::Bool(true));
-    Sheet { cols, rows, slots: (per - skipped.len() as i64).max(0), dfc_backs, dfc_own_sheet }
+    Sheet { cols, rows, slots: (per - skipped.len() as i64).max(0), dfc_backs, dfc_own_sheet, page: (page_w, page_h), pitch: (cw + 2.0 * bleed + gap_x, ch + 2.0 * bleed + gap_y) }
 }
 
 fn clean_title(v: Option<&Value>) -> String {

@@ -95,7 +95,7 @@ async function show(path: string) {
   );
 }
 
-const settled = (check: () => void) => vi.waitFor(async () => { await act(async () => {}); check(); }, { timeout: 3000 });
+const settled = (check: () => void, timeout = 3000) => vi.waitFor(async () => { await act(async () => {}); check(); }, { timeout });
 const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label || b.getAttribute("aria-label") === label)!;
 
 describe("the print builder", () => {
@@ -188,7 +188,8 @@ describe("the print builder", () => {
     const tile = (words: string) => [...document.querySelectorAll<HTMLButtonElement>(".pp-choice")].find((b) => b.title.includes(words))!;
     const bar = () => document.querySelector(".pp-mix-bar")!.textContent;
     await show("/print/p1");
-    await settled(() => expect(button("Different pictures on the copies of Sol Ring")).toBeDefined());
+    // A thousand cards take a slow CI machine over 3 seconds to draw (2 Jan 2027).
+    await settled(() => expect(button("Different pictures on the copies of Sol Ring")).toBeDefined(), 20_000);
     await act(async () => button("Different pictures on the copies of Sol Ring").click());
     await settled(() => expect(tile("Third")).toBeDefined());
     await act(async () => tile("Third").click());
@@ -204,7 +205,7 @@ describe("the print builder", () => {
     await act(async () => button("Leave without saving").click());
     await settled(() => expect(host.querySelector<HTMLInputElement>(".pp-name")?.value).toBe("Red burn"));
     expect(document.querySelector(".pp-picker")).toBeNull();
-  });
+  }, 40_000);
 
   it("takes its profile's new numbers while it follows them, and keeps one typed here as its own", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
