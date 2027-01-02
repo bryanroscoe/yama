@@ -108,7 +108,7 @@ class Page:
         turn = said(r"by hand, (same|other) end|duplex (long|short)")
         self.same_end = a.flip in ("long", "hand-same") if a.flip else turn and (turn[1] or turn[2]).lower() in ("same", "long")
         print(f"{w:.0f} x {h:.0f} mm, {self.cols} x {self.rows} cards, {self.pitch[0]:.2f} x {self.pitch[1]:.2f} mm apart; backs turned {self.back[0]}°, right {self.back[1]}, down {self.back[2]} mm; grid right {self.grid[0]}, down {self.grid[1]} mm")
-        self.page = page
+        self.page, self.doc = page, doc  # a page goes with its document
 
     def middle(self, number):
         """A card's middle on the page before the backs are turned and moved, mm from the page's."""
