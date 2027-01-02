@@ -25,7 +25,8 @@ text from `get_print_profiles` with `guide` true. This skill adds the measuring.
    ```
 
    Cards go by number: across, then down, as that page reads. A calibration sheet prints them (`Front 3`,
-   `Card 3`). For printed cards add `--match picture`; when they don't lie as on the sheet, `--angle 0
+   `Card 3`); printed cards don't, and one numbered from the wrong corner turns the backs the wrong way
+   with nothing to show for it. For printed cards add `--match picture`; when they don't lie as on the sheet, `--angle 0
    --scale 3.9` too (pixels per mm: a card is 63 by 88 mm).
 4. **Check the match.** In every `over-N.png` the red print must lie on the photo's own. Anything marked
    `check it`, or off by a line, is misplaced: move that card's point and run it again, or leave it out.

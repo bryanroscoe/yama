@@ -1960,6 +1960,9 @@ fn calibration_summary(log: &[Value]) -> Option<(usize, [f64; 3], [f64; 3], bool
 /// wander averages out, two places in the feeder don't.
 const TOO_FAR: f64 = 1.5;
 
+/// Cards that miss one move of the page by more than this, mm, were likely misread (core `CALIBRATION_MISFIT`).
+const CUT_MISFIT: f64 = 0.35;
+
 fn too_far_apart(range: &[f64; 3]) -> bool {
     range[1].max(range[2]) > TOO_FAR + 1e-9
 }
@@ -2582,26 +2585,33 @@ pub(super) async fn record_calibration(c: Ctx<'_>, args: &Value) -> AppResult<St
     // What a cut sheet says is worked out here from where each card's cut sits on its back.
     let cut_backs = sheet.get("cut_backs").filter(|v| !v.is_null());
     let given_says = ["says", "spread"].iter().any(|k| sheet.get(*k).is_some_and(|v| !v.is_null()));
+    let mut fed = sheet.get("fed").filter(|v| !v.is_null()).cloned();
+    let mut worst = None;
     let (says, spread) = match cut_backs {
         Some(_) if given_says => return Err(AppError::bad("Give cut_backs, or says and spread, not both.")),
         Some(cards) => {
             let all = print::profiles::list(pool, &user.id).await?;
             let current = all.iter().find(|p| p["id"].as_str() == Some(id.as_str())).ok_or(AppError::NotFound("print profile"))?;
             let mut settings = current["settings"].clone();
-            // Laid out as the sheet was fed, when it says.
+            // Laid out as the sheet was fed, or as the profile feeds when it doesn't say, and logged so:
+            // the numbers are right for that turn only.
+            let turn = json!({
+                "flip": sheet["fed"].get("flip").or(settings.get("flip")).cloned().unwrap_or(json!("long")),
+                "landscape": sheet["fed"].get("landscape").cloned().unwrap_or(json!(settings["landscape"] == json!(true))),
+            });
             for k in ["flip", "landscape"] {
-                if let Some(v) = sheet["fed"].get(k) {
-                    settings[k] = v.clone();
-                }
+                settings[k] = turn[k].clone();
             }
-            let (says, spread) = print::profiles::fit_cut_backs(&settings, &sheet["printed_with"], cards, sheet.get("cut_fronts"), arg::flag(sheet, "upside_down", false)?)?;
-            (Some(says), Some(json!(spread)))
+            fed = Some(turn);
+            let fit = print::profiles::fit_cut_backs(&settings, &sheet["printed_with"], cards, sheet.get("cut_fronts"), arg::flag(sheet, "upside_down", false)?)?;
+            worst = Some(fit.worst);
+            (Some(fit.says), Some(json!(fit.spread)))
         }
         None => (sheet.get("says").cloned(), sheet.get("spread").cloned()),
     };
     let given = json!({
         "date": sheet.get("date"), "printedWith": sheet.get("printed_with"), "says": says, "spread": spread,
-        "readings": sheet.get("readings"), "fed": sheet.get("fed"), "paper": sheet.get("paper"), "note": sheet.get("note"), "skip": sheet.get("skip"),
+        "readings": sheet.get("readings"), "fed": fed, "paper": sheet.get("paper"), "note": sheet.get("note"), "skip": sheet.get("skip"),
         "id": match op {
             Some(op) => format!("mcp-{}", &crate::util::sha256_hex(&format!("{}\n{op}", user.id))[..32]),
             None => uuid::Uuid::new_v4().simple().to_string(),
@@ -2651,8 +2661,12 @@ pub(super) async fn record_calibration(c: Ctx<'_>, args: &Value) -> AppResult<St
         Some(paper) => format!("added the sheet of {} to the calibration log of its own paper, \"{paper}\", not this profile's", record["date"].as_str().unwrap_or("")),
         None => format!("added the sheet of {} to its calibration log", record["date"].as_str().unwrap_or("")),
     }];
-    if added.new && cut_backs.is_some() {
-        said[0].push_str(&format!(": its cut cards say {}, each within about {:.2} mm of that", fit_words(&record["says"]), record["spread"].as_f64().unwrap_or(0.0)));
+    if let Some((card, miss)) = worst.filter(|_| added.new) {
+        let spread = record["spread"].as_f64().unwrap_or(0.0);
+        said[0].push_str(&format!(": its cut cards say {}, missing that by {spread:.2} mm on average and {miss:.2} mm at most (card {card})", fit_words(&record["says"])));
+        if spread > CUT_MISFIT || miss > 2.0 * CUT_MISFIT {
+            said[0].push_str(". That is more than reading by eye explains: read that card again, check each card has the back page's number, and remove or leave out this sheet if it was misread");
+        }
     }
     if let Some((before, now)) = &added.set {
         let was = BACK_KEYS.map(|k| before[k].as_f64().unwrap_or(0.0));
@@ -3108,7 +3122,7 @@ mod tests {
             s
         };
         let (err, said) = call(&app, &key, "record_print_calibration", json!({"sheet": sheet(turned(0.8, 1.0), json!({})), "op_id": "cut-backs-0001"})).await;
-        assert!(!err && said.contains("its cut cards say turn +0.40°, right +0.19 mm, down -0.20 mm, each within about 0.00 mm"), "{said}");
+        assert!(!err && said.contains("its cut cards say turn +0.40°, right +0.19 mm, down -0.20 mm, missing that by 0.00 mm on average"), "{said}");
         // Read with the pictures upright when the page prints them upside down: the same page.
         let (err, said) = call(&app, &key, "record_print_calibration", json!({"sheet": sheet(turned(0.8, -1.0), json!({"upside_down": true})), "op_id": "cut-backs-0002"})).await;
         assert!(!err && said.contains("say turn +0.40°, right +0.19 mm, down -0.20 mm"), "{said}");
@@ -3122,6 +3136,18 @@ mod tests {
         assert!(err && refused.contains("too far to average") && refused.contains("Added nothing"), "{refused}");
         let (err, said) = call(&app, &key, "record_print_calibration", json!({"sheet": far, "op_id": "cut-backs-0004"})).await;
         assert!(!err && said.contains("Calibration log: 4 sheets") && said.contains("too far apart to average"), "{said}");
+
+        // Without `fed` it was worked out, and is logged, as the profile feeds; a misread card is named.
+        let mut odd = turned(0.8, 1.0);
+        odd["4"]["down"] = json!(-0.8);
+        let (err, said) = call(&app, &key, "record_print_calibration", json!({"sheet": {"date": "2027-01-02", "printed_with": base, "cut_backs": odd}, "op_id": "cut-backs-0005"})).await;
+        assert!(!err && said.contains("(card 4)") && said.contains("read that card again") && said.contains("Calibration log: 5 sheets"), "{said}");
+        let (_, log) = call(&app, &key, "get_print_profiles", json!({"profile": "Blue core"})).await;
+        assert_eq!(log.matches("fed hand-same landscape").count(), 5, "{log}");
+        let (err, said) = call(&app, &key, "record_print_calibration", json!({"sheet": {"date": "2027-01-02", "printed_with": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": -1, "corrected": false}, "cut_backs": turned(0.8, 1.0)}})).await;
+        assert!(err && said.contains("count twice"), "{said}");
+        let (err, said) = call(&app, &key, "record_print_calibration", json!({"sheet": {"date": "2027-01-02", "printed_with": base, "fed": {"flip": "hand-same", "landscape": false}, "cut_backs": turned(0.8, 1.0)}})).await;
+        assert!(err && said.contains("don't fit this page portrait"), "{said}");
 
         for (bad, why) in [
             (json!({"1": {"right": 0, "down": 0}}), "two cards well apart"),

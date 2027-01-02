@@ -59,8 +59,12 @@ down. Look at the PDF's back page:
 
 - **Backs upright on the page:** a back that sits low on the card needs Backs down *lowered*.
 - **Backs upside down on the page:** the card's top is the page's bottom, so a back that sits low on
-  the card needs Backs down *raised*. Pass `upside_down` true. Left and right swap too. The turn reads
-  the same both ways.
+  the card needs Backs down *raised*. Pass `upside_down` true. Left and right swap too. A card's own
+  tilt reads the same both ways.
+
+**Number the cards as the back page does:** across, then down, from that page's own top left, whichever
+way up they are held. With the pictures upright and the page upside down, the last number is at the top
+left. Numbered from the wrong corner, the turn comes out backwards and nothing looks wrong.
 
 If you turned the photo to read as the page does, whichever way up the pictures are, there is no trap:
 leave `upside_down` out.

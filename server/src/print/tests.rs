@@ -845,9 +845,9 @@ fn a_cut_sheet_says_what_its_backs_need() {
     let right = [0.90, 0.70, 0.53, 0.28, -0.05, -0.18, -0.30, -0.48];
     let cards: serde_json::Map<String, Value> = (0..8).map(|i| ((i + 1).to_string(), json!({"right": right[i], "down": down[i]}))).collect();
     let base = json!({"backRotate": 0, "backOffsetX": 0, "backOffsetY": -1.9});
-    let (says, spread) = fit_cut_backs(&a4("hand-same", true), &base, &Value::Object(cards), None, false).unwrap();
-    near(&says, [0.45, 0.17, -1.93], 0.06);
-    assert!((0.1..0.3).contains(&spread), "{spread}");
+    let fit = fit_cut_backs(&a4("hand-same", true), &base, &Value::Object(cards), None, false).unwrap();
+    near(&fit.says, [0.45, 0.17, -1.93], 0.06);
+    assert!((0.1..0.3).contains(&fit.spread) && fit.worst.1 > fit.spread, "{} {:?}", fit.spread, fit.worst);
 
     // The fronts' own miss, seen from the back: turned about the page's upright middle line it
     // reads the other way across; about the level one, the other way down.
@@ -855,7 +855,7 @@ fn a_cut_sheet_says_what_its_backs_need() {
     let zero = json!({"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0});
     let fronts = json!({"right": 0.2, "down": 0.3});
     for (flip, landscape, want) in [("hand-same", true, [0.0, -0.2, 0.3]), ("long", true, [0.0, -0.2, 0.3]), ("hand-same", false, [0.0, 0.2, -0.3]), ("short", true, [0.0, 0.2, -0.3]), ("hand", false, [0.0, -0.2, 0.3])] {
-        near(&fit_cut_backs(&a4(flip, landscape), &zero, &level, Some(&fronts), false).unwrap().0, want, 1e-9);
+        near(&fit_cut_backs(&a4(flip, landscape), &zero, &level, Some(&fronts), false).unwrap().says, want, 1e-9);
     }
 
     // A profile that leaves places empty can't place a card by its number.

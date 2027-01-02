@@ -406,7 +406,7 @@ fn back_page(settings: &Value) -> BackPage {
     let num = |k: &str| settings[k].as_f64().filter(|v| v.is_finite()).unwrap_or(0.0);
     let same_end = matches!(settings["flip"].as_str().unwrap_or("long"), "long" | "hand-same");
     let mirrors_columns = same_end == (sheet.page.0 <= sheet.page.1);
-    let (ox, oy) = (num("offsetX").clamp(-50.0, 50.0), num("offsetY").clamp(-50.0, 50.0));
+    let (ox, oy) = (num("offsetX").clamp(-80.0, 80.0), num("offsetY").clamp(-80.0, 80.0));
     let (ox, oy) = if mirrors_columns { (-ox, oy) } else { (ox, -oy) };
     let middles = (0..sheet.cols * sheet.rows)
         .map(|i| {
@@ -422,16 +422,32 @@ const APART_MIN: f64 = 50.0;
 /// Further from the picture than this, a card was misread, mm.
 const CUT_BACK_MAX: f64 = 10.0;
 
-/// The back settings a cut sheet says are right, and how far its cards miss that one move (RMS, mm):
-/// core backFit.ts `fitBackPage` on each card's middle. `cards` says where each card's cut sits
+/// What `fit_cut_backs` works out: the back settings to use, how far the cards miss that one move
+/// (RMS, mm), and the card furthest from it.
+pub struct CutBackFit {
+    pub says: Value,
+    pub spread: f64,
+    pub worst: (usize, f64),
+}
+
+/// The back settings a cut sheet says are right: core backFit.ts `fitBackPage` on each card's middle. `cards` says where each card's cut sits
 /// from what is printed on its back, by the number on the calibration sheet's backs, and `fronts`
 /// where the same cut sits from the fronts on average: the cutter's own miss, which the backs must
 /// not make up for (calibration.ts `readBackEdges`). `upside_down`: read with the picture upright,
-/// when it prints upside down on the page.
-pub fn fit_cut_backs(settings: &Value, printed_with: &Value, cards: &Value, fronts: Option<&Value>, upside_down: bool) -> AppResult<(Value, f64)> {
+/// when it prints upside down on the page; the numbers are the back page's either way.
+pub fn fit_cut_backs(settings: &Value, printed_with: &Value, cards: &Value, fronts: Option<&Value>, upside_down: bool) -> AppResult<CutBackFit> {
     let base = back_fit(Some(printed_with), "printed_with")?;
     if settings["skip"].as_array().is_some_and(|s| !s.is_empty()) {
         return Err(bad("cut_backs: this profile leaves places on the sheet empty, so its cards can't be placed by number. Work the numbers out and give says and spread."));
+    }
+    if printed_with["corrected"] == json!(false) && ["backRotate", "backOffsetX", "backOffsetY"].iter().any(|k| base[*k] != json!(0.0)) {
+        return Err(bad("printed_with: a sheet printed without the corrections has 0 for all three, or its numbers would count twice."));
+    }
+    let laid = super::sheet(settings);
+    // The bleed of the outer cards may run off the paper; the cards themselves can't.
+    let over = |cards: i64, pitch: f64, paper: f64| (cards - 1) as f64 * pitch + 20.0 > paper;
+    if laid.cols < 1 || laid.rows < 1 || over(laid.cols, laid.pitch.0, laid.page.0) || over(laid.rows, laid.pitch.1, laid.page.1) {
+        return Err(bad(format!("cut_backs: {} by {} cards don't fit this page {}. Check fed.landscape against the sheet.", laid.cols, laid.rows, if laid.page.0 > laid.page.1 { "landscape" } else { "portrait" })));
     }
     let page = back_page(settings);
     let pair = |v: &Value, what: &str| -> AppResult<(f64, f64)> { Ok((number(v.get("right"), &format!("{what}.right"), CUT_BACK_MAX)?, number(v.get("down"), &format!("{what}.down"), CUT_BACK_MAX)?)) };
@@ -442,11 +458,13 @@ pub fn fit_cut_backs(settings: &Value, printed_with: &Value, cards: &Value, fron
     // Seen from the back, the way across the turn runs the other way.
     let (miss_x, miss_y) = if page.mirrors_columns { (-front_x, front_y) } else { (front_x, -front_y) };
     let mut read: Vec<((f64, f64), (f64, f64))> = Vec::new();
+    let mut numbers = Vec::new();
     for (k, v) in cards.as_object().ok_or_else(|| bad("cut_backs: an object of cards by their number, like {\"1\": {\"right\": 0.2, \"down\": -0.5}}"))? {
         let at = k.parse::<usize>().ok().and_then(|n| page.middles.get(n.checked_sub(1)?)).ok_or_else(|| bad(format!("cut_backs.{k}: this profile's sheet numbers its cards 1 to {}", page.middles.len())))?;
         let (x, y) = pair(v, &format!("cut_backs.{k}"))?;
         let (x, y) = if upside_down { (-x, -y) } else { (x, y) };
         read.push((*at, (x - miss_x, y - miss_y)));
+        numbers.push(k.parse::<usize>().unwrap_or(0));
     }
     let n = read.len() as f64;
     let mean = |f: &dyn Fn(&((f64, f64), (f64, f64))) -> f64| read.iter().map(f).sum::<f64>() / n;
@@ -461,7 +479,9 @@ pub fn fit_cut_backs(settings: &Value, printed_with: &Value, cards: &Value, fron
     let about: f64 = read.iter().map(|(p, _)| (p.0 - px).powi(2) + (p.1 - py).powi(2)).sum();
     let a = across / about;
     let (x, y) = (vx + a * py, vy - a * px);
-    let spread = (mean(&|(p, v)| (v.0 - x + a * p.1).powi(2) + (v.1 - y - a * p.0).powi(2)) / 2.0).sqrt();
+    let miss = |(p, v): &((f64, f64), (f64, f64))| (v.0 - x + a * p.1).hypot(v.1 - y - a * p.0);
+    let spread = (mean(&|r| miss(r).powi(2)) / 2.0).sqrt();
+    let worst = numbers.into_iter().zip(read.iter().map(miss)).fold((0, 0.0), |w, r| if r.1 > w.1 { r } else { w });
     // The old offsets turned back by the correction, then the shift added.
     let (sin, cos) = (-a).sin_cos();
     let was = |k: &str| base[k].as_f64().unwrap_or(0.0);
@@ -470,7 +490,7 @@ pub fn fit_cut_backs(settings: &Value, printed_with: &Value, cards: &Value, fron
         "backOffsetX": was("backOffsetX") * cos - was("backOffsetY") * sin + x,
         "backOffsetY": was("backOffsetX") * sin + was("backOffsetY") * cos + y,
     });
-    Ok((says, spread))
+    Ok(CutBackFit { says, spread, worst })
 }
 
 /// The back alignment to set with a sheet, checked as the settings are (±3°, ±50 mm).

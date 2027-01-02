@@ -1764,7 +1764,7 @@
                 "type": "number"
               },
               "upside_down": {
-                "description": "With cut_backs: true when read with the cards' pictures upright and the PDF's back page prints them upside down. The calibration sheet's backs read upright: false.",
+                "description": "With cut_backs: true when read with the cards' pictures upright and the PDF's back page prints them upside down. The cards keep the back page's numbers (held so, the last is at the top left). The calibration sheet's backs read upright: false.",
                 "type": "boolean"
               }
             },

@@ -70,13 +70,23 @@ class Page:
         page = doc[a.page - 1]
         # A calibration sheet's back leaves the layout to its front's small print.
         text = " ".join(" ".join(p.get_text() for p in [page, *doc]).split())
-        said = lambda pattern: re.search(pattern, text)
-        n = r"(-?\d+(?:\.\d+)?)"
+        said = lambda pattern: re.search(pattern, text, re.IGNORECASE)
+        n = r"\+?(-?\d+(?:\.\d+)?)"
+
+        grid, bleed, gaps = said(r"(?:landscape|portrait) (\d+)x(\d+)"), said(rf"bleed {n}"), said(rf"gaps {n}x{n}")
+        grid = pair(a.grid, "--grid", "x") if a.grid else grid and (float(grid[1]), float(grid[2]))
+        bleed = a.bleed if a.bleed is not None else bleed and float(bleed[1])
+        if not grid or bleed is None:
+            fail("the small print doesn't say the sheet's columns, rows and bleed: give --grid 4x2 and --bleed 0.625, and --back with what the backs were printed with")
+        self.cols, self.rows = int(grid[0]), int(grid[1])
+        self.card = pair(a.card, "--card", "x")
+        gap = pair(a.gap, "--gap", "x") if a.gap else (float(gaps[1]), float(gaps[2])) if gaps else (0.0, 0.0)
+        self.pitch = (self.card[0] + 2 * bleed + gap[0], self.card[1] + 2 * bleed + gap[1])
 
         # A landscape layout is printed on a portrait page, turned a quarter.
-        landscape = said(r"\blandscape\b") is not None
         w, h = (v * 25.4 / 72 for v in (page.rect.width, page.rect.height))
-        self.turned = landscape and w < h
+        wide = (self.cols - 1) * self.pitch[0] + self.card[0] > w
+        self.turned = w < h and (said(r"\blandscape\b") is not None or (wide and not said(r"\bportrait\b")))
         pix = page.get_pixmap(dpi=round(25.4 * K * 2))
         image = np.frombuffer(pix.samples, np.uint8).reshape(pix.h, pix.w, pix.n)[:, :, :3][:, :, ::-1].copy()
         if self.turned:
@@ -85,24 +95,17 @@ class Page:
         self.w, self.h = w, h
         self.image = cv2.resize(image, (round(w * K), round(h * K)), interpolation=cv2.INTER_AREA)
 
-        grid = pair(a.grid, "--grid", "x") if a.grid else (lambda m: m and (float(m[1]), float(m[2])))(said(r"(\d+)x(\d+); "))
-        bleed = a.bleed if a.bleed is not None else (lambda m: m and float(m[1]))(said(rf"bleed {n}"))
-        if not grid or bleed is None:
-            fail("the page's small print doesn't say its columns, rows and bleed: give --grid 4x2 and --bleed 0.625")
-        self.cols, self.rows = int(grid[0]), int(grid[1])
-        self.card = pair(a.card, "--card", "x")
-        gap = pair(a.gap, "--gap", "x")
-        self.pitch = (self.card[0] + 2 * bleed + gap[0], self.card[1] + 2 * bleed + gap[1])
-
-        back = said(rf"Turn the backs {n}°, Backs right {n} mm, Backs down {n} mm")
+        back = said(rf"Turn the backs {n}°, Backs right {n} mm, Backs down {n} mm") or said(rf"backs turn {n}°, R{n} D{n}") or said(rf"Back {n}° R{n} D{n}")
         self.back = tuple(float(v) for v in a.back.split(",")) if a.back else tuple(float(back[i]) for i in (1, 2, 3)) if back else (0.0, 0.0, 0.0)
         if len(self.back) != 3:
             fail("--back: turn, right and down, like 0.3,0.1,-1.9")
-        shift = said(rf"grid R{n} D{n}")
-        if shift and (float(shift[1]) or float(shift[2])):
-            print("Note: this sheet's whole grid is moved (grid R/D). Check the red drawing lies on the page's own cards.")
+        if not back and not a.back:
+            print("Note: the small print gives no back settings, which Yama leaves out when they are 0. Printed with others? Give --back turn,right,down.")
+        shift = said(rf"grid R{n} D{n}") or said(rf"Grid right {n} mm, down {n} mm")
         self.grid = (float(shift[1]), float(shift[2])) if shift else (0.0, 0.0)
-        print(f"{w:.0f} x {h:.0f} mm, {self.cols} x {self.rows} cards, {self.pitch[0]:.2f} x {self.pitch[1]:.2f} mm apart; backs turned {self.back[0]}°, right {self.back[1]}, down {self.back[2]} mm")
+        turn = said(r"by hand, (same|other) end|duplex (long|short)")
+        self.same_end = a.flip in ("long", "hand-same") if a.flip else turn and (turn[1] or turn[2]).lower() in ("same", "long")
+        print(f"{w:.0f} x {h:.0f} mm, {self.cols} x {self.rows} cards, {self.pitch[0]:.2f} x {self.pitch[1]:.2f} mm apart; backs turned {self.back[0]}°, right {self.back[1]}, down {self.back[2]} mm; grid right {self.grid[0]}, down {self.grid[1]} mm")
         self.page = page
 
     def middle(self, number):
@@ -116,8 +119,13 @@ class Page:
         """The card as printed, `M` mm more each side, turned back upright."""
         x, y = self.middle(number)
         turn, right, down = self.back if is_back else (0.0, 0.0, 0.0)
-        if not is_back:
-            x, y = x + self.grid[0], y + self.grid[1]
+        gx, gy = self.grid
+        if is_back and (gx or gy):
+            # Moved on the front, the grid moves the other way on the back along the edge it turns over.
+            if self.same_end is None:
+                fail("this sheet's grid is moved, and its small print doesn't say how it was turned over: give --flip")
+            gx, gy = (-gx, gy) if self.same_end == (self.w <= self.h) else (gx, -gy)
+        x, y = x + gx, y + gy
         a = np.radians(turn)
         rot = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
         size = (round((self.card[0] + 2 * M) * K), round((self.card[1] + 2 * M) * K))
@@ -403,7 +411,8 @@ def main():
         q.add_argument("--grid", help="columns x rows, when the small print doesn't say: 4x2")
         q.add_argument("--bleed", type=float, help="mm, when the small print doesn't say")
         q.add_argument("--card", default="63x88", help="the cut card, mm (default 63x88)")
-        q.add_argument("--gap", default="0x0", help="between cards beyond the bleed, mm (default 0x0)")
+        q.add_argument("--gap", help="between cards beyond the bleed, mm, when the small print doesn't say")
+        q.add_argument("--flip", choices=("long", "short", "hand", "hand-same"), help="how the sheet was turned over; only matters when its grid is moved")
         q.add_argument("--back", help="turn,right,down the backs were printed with, when the small print doesn't say")
         if name == "cards":
             q.add_argument("--cards", required=True, help='"1:747,1292 2:808,982"')

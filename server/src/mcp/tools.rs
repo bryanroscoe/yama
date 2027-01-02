@@ -696,7 +696,7 @@ pub(super) const TOOLS: &[Tool] = &[
                         "down":{"type":"number","minimum":-10,"maximum":10,"description":"mm, plus: the cut is below the print, so the print is high on the card."}
                     },"required":["right","down"],"additionalProperties":false}},
                     "cut_fronts":{"type":"object","description":"With cut_backs: the same for the fronts, averaged over the sheet, so the cutter's own miss isn't put on the backs. Default 0.","properties":{"right":{"type":"number","minimum":-10,"maximum":10},"down":{"type":"number","minimum":-10,"maximum":10}},"required":["right","down"],"additionalProperties":false},
-                    "upside_down":{"type":"boolean","description":"With cut_backs: true when read with the cards' pictures upright and the PDF's back page prints them upside down. The calibration sheet's backs read upright: false."},
+                    "upside_down":{"type":"boolean","description":"With cut_backs: true when read with the cards' pictures upright and the PDF's back page prints them upside down. The cards keep the back page's numbers (held so, the last is at the top left). The calibration sheet's backs read upright: false."},
                     "says":fit("The back settings this sheet says are right, unrounded. Needed without cut_backs."),
                     "spread":{"type":"number","minimum":0,"description":"How far its readings miss one whole-page move (RMS, mm). Needed without cut_backs."},
                     "readings":{"type":"object","description":"Optional: Yama scale readings only, mm (plus is R or D), by <card>-<edge> as Yama's sheet numbers them.","additionalProperties":{"type":"number"}},
