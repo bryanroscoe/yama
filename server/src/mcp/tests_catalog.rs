@@ -942,8 +942,10 @@ fn descriptions_are_short_and_written_for_anyone() {
     // find_similar_cards (31 Dec 2026, Bryan: suggestions "more accurate") about 140, to about 37,860; its jobs and
     // cuts (the same day) about 90, to about 37,950; different pictures on one card's copies in
     // set_print_project_art (1 Jan 2027, Bryan: "the ability to have multiple different arts for a
-    // card in a print") about 60, to about 38,010.
-    assert!(total <= 38_050, "the descriptions are {total} characters in all");
+    // card in a print") about 60, to about 38,010; where the guide to
+    // lining up backs and cuts is, and a cut sheet worked out from its cards (2 Jan 2027, Bryan: "save
+    // off all the stuff we need to know about doing offsets") about 360, to about 38,370.
+    assert!(total <= 38_420, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
     for word in his {

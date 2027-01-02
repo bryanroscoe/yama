@@ -599,9 +599,10 @@ pub(super) const TOOLS: &[Tool] = &[
         aliases: &[],
         title: "Their print profiles and calibration logs",
         description: "Their print profiles: page, how the sheet is turned over, the back alignment and the calibration log with its \
-                      average. Give profile for every sheet in its log.",
+                      average. Give profile for every sheet in its log, or guide true for how to measure a sheet from photos and which way each number goes.",
         schema: || {
             json!({"type":"object","properties":{
+                "guide":{"type":"boolean","description":"true: only the guide to reading sheets and setting back alignment and Cut offset. Read it before changing either."},
                 "profile":{"type":"string","maxLength":200,"description":"Optional: a profile's id or name, for its whole calibration log."}
             },"additionalProperties":false})
         },
@@ -674,8 +675,8 @@ pub(super) const TOOLS: &[Tool] = &[
         name: "record_print_calibration",
         aliases: &[],
         title: "Add a calibration sheet to a print profile",
-        description: "Add a calibration sheet they read to a print profile's log (default: their default profile); optionally set \
-                      its back alignment to the log's average. Saves directly.",
+        description: "Add a calibration sheet they read, or a sheet of cut cards, to a print profile's log (default: their default profile); optionally set \
+                      its back alignment to the log's average. Give cut_backs to have a cut sheet worked out. First read get_print_profiles with guide true. Saves directly.",
         schema: || {
             let fit = |what: &str| json!({"type":"object","description":what,"properties":{
                 "backRotate":{"type":"number","description":"Degrees clockwise as the back reads."},
@@ -690,8 +691,14 @@ pub(super) const TOOLS: &[Tool] = &[
                 "sheet":{"type":"object","properties":{
                     "date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$","description":"The day it was read."},
                     "printed_with":printed,
-                    "says":fit("The back settings this sheet says are right, unrounded."),
-                    "spread":{"type":"number","minimum":0,"description":"How far its readings miss one whole-page move (RMS, mm)."},
+                    "cut_backs":{"type":"object","description":"A cut sheet, instead of says and spread: by the card number printed on the calibration sheet's backs (across, then down, as the back page reads), where the card's cut sits from what is printed on its back, mm, averaged over opposite edges. Two cards well apart at least.","additionalProperties":{"type":"object","properties":{
+                        "right":{"type":"number","minimum":-10,"maximum":10,"description":"mm, plus: the cut is right of the print."},
+                        "down":{"type":"number","minimum":-10,"maximum":10,"description":"mm, plus: the cut is below the print, so the print is high on the card."}
+                    },"required":["right","down"],"additionalProperties":false}},
+                    "cut_fronts":{"type":"object","description":"With cut_backs: the same for the fronts, averaged over the sheet, so the cutter's own miss isn't put on the backs. Default 0.","properties":{"right":{"type":"number","minimum":-10,"maximum":10},"down":{"type":"number","minimum":-10,"maximum":10}},"required":["right","down"],"additionalProperties":false},
+                    "upside_down":{"type":"boolean","description":"With cut_backs: true when read with the cards' pictures upright and the PDF's back page prints them upside down. The calibration sheet's backs read upright: false."},
+                    "says":fit("The back settings this sheet says are right, unrounded. Needed without cut_backs."),
+                    "spread":{"type":"number","minimum":0,"description":"How far its readings miss one whole-page move (RMS, mm). Needed without cut_backs."},
                     "readings":{"type":"object","description":"Optional: Yama scale readings only, mm (plus is R or D), by <card>-<edge> as Yama's sheet numbers them.","additionalProperties":{"type":"number"}},
                     "fed":{"type":"object","description":"How it was turned over; only sheets fed as the profile feeds are averaged.","properties":{
                         "flip":{"type":"string","enum":["long","short","hand","hand-same"]},
@@ -700,8 +707,8 @@ pub(super) const TOOLS: &[Tool] = &[
                     "paper":{"type":"string","maxLength":120},
                     "note":{"type":"string","maxLength":500},
                     "skip":{"type":"boolean","description":"Optional: leave it out of the average (misfed or misread)."}
-                },"required":["date","printed_with","says","spread"],"additionalProperties":false},
-                "use_average":{"type":"boolean","description":"Optional: then set the back alignment to the log's average."},
+                },"required":["date","printed_with"],"additionalProperties":false},
+                "use_average":{"type":"boolean","description":"Optional: then set the back alignment to the log's average. Refused when its sheets are too far apart to average."},
                 "set_back":fit("Optional: instead, the back alignment to set."),
                 "op_id":{"type":"string","minLength":8,"maxLength":64,"pattern":"^[A-Za-z0-9_-]+$","description":"Optional: your own id for the sheet, so a retry adds it once."}
             },"required":["sheet"],"additionalProperties":false})
@@ -721,7 +728,7 @@ pub(super) const TOOLS: &[Tool] = &[
         aliases: &[],
         title: "Add a cut test sheet to a print profile",
         description: "Add a cut test sheet they cut and read (where the cut crossed each card's scales) to a print profile's cut log \
-                      (default: their default profile); optionally set its Cut offset to the log's average. Saves directly.",
+                      (default: their default profile); optionally set its Cut offset to the log's average. First read get_print_profiles with guide true. Saves directly.",
         schema: || {
             let shift = |what: &str| json!({"type":"object","description":what,"properties":{
                 "cutShiftX":{"type":"number","minimum":-3,"maximum":3,"description":"mm, plus is the cut landed right."},

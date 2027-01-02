@@ -6,6 +6,7 @@ import {
   calibrationFrontGauges,
   calibrationRecord,
   calibrationSummary,
+  tooFarApart,
   cleanCalibrationLog,
   fedLike,
   calibrationPages,
@@ -681,9 +682,18 @@ describe("calibration log", () => {
     expect(all.agree).toBe(false);
     expect(all.average).toEqual({ backRotate: 0.35, backOffsetX: 0, backOffsetY: -0.9 });
     expect(all.range.backOffsetY).toBeCloseTo(1.1125, 4);
+    expect(tooFarApart(all)).toBe(false);
     const skipped = calibrationSummary([{ ...four[0]!, skip: true }, ...four.slice(1)])!;
     expect(skipped.sheets).toBe(3);
     expect(calibrationSummary([{ ...four[0]!, skip: true }])).toBeNull();
+  });
+
+  it("says when two sheets sat in different places in the feeder, so their average fits neither", () => {
+    const apart = (x: number, y: number) => tooFarApart(calibrationSummary([rec(0, 0, -1.93), rec(0, x, -1.93 + y)])!);
+    expect(apart(0, 1.75)).toBe(true);
+    expect(apart(-1.6, 0)).toBe(true);
+    expect(apart(1.5, 1.5)).toBe(false);
+    expect(tooFarApart(calibrationSummary([rec(0, 0, -1.93)])!)).toBe(false);
   });
 
   it("records a sheet with what it was printed with and what it says", () => {

@@ -1904,6 +1904,9 @@ pub(super) async fn profile_id(pool: &SqlitePool, owner: &str, wanted: Option<&s
     )))
 }
 
+/// How to measure and set back alignment and Cut offset, also the resource `yama://guide/print-alignment`.
+pub(super) const ALIGNMENT_GUIDE: &str = include_str!("../../../docs/print-alignment.md");
+
 const BACK_KEYS: [&str; 3] = ["backRotate", "backOffsetX", "backOffsetY"];
 
 /// Rounded as the settings are (packages/core calibration.ts `calibrationSummary`): 0.05° and 0.1 mm.
@@ -1951,6 +1954,14 @@ fn calibration_summary(log: &[Value]) -> Option<(usize, [f64; 3], [f64; 3], bool
     // The same slack as core's AGREE_SLACK, so 0.4 − 0.1 counts as 0.3.
     let agree = range[0] <= 0.1 + 1e-9 && range[1] <= 0.3 + 1e-9 && range[2] <= 0.3 + 1e-9;
     Some((used.len(), average, range, agree))
+}
+
+/// Sheets further apart than this (core `CALIBRATION_TOO_FAR`, mm) weren't fed alike: a printer's own
+/// wander averages out, two places in the feeder don't.
+const TOO_FAR: f64 = 1.5;
+
+fn too_far_apart(range: &[f64; 3]) -> bool {
+    range[1].max(range[2]) > TOO_FAR + 1e-9
 }
 
 pub(super) fn signed(v: f64, digits: usize) -> String {
@@ -2032,7 +2043,15 @@ fn profile_words(p: &Value, full: bool) -> String {
                 range[0],
                 range[1],
                 range[2],
-                if n < 2 { "one sheet can't show whether the printer lands the same way twice" } else if agree { "they agree" } else { "they don't agree, so the average beats any one sheet" },
+                if n < 2 {
+                    "one sheet can't show whether the printer lands the same way twice"
+                } else if agree {
+                    "they agree"
+                } else if too_far_apart(&range) {
+                    "too far apart to average: the paper probably sat in different places in the feeder. Read their notes, leave out the ones that aren't how it feeds now (save_print_profile, sheet), and check the side guides before moving the numbers"
+                } else {
+                    "they don't agree, so the average beats any one sheet"
+                },
                 match mixed {
                     Some(papers) => format!(" (warning: mixes paper stocks {}; skip mismatched sheets before averaging)", papers.join(", ")),
                     None => String::new(),
@@ -2186,6 +2205,9 @@ fn cut_log_words(p: &Value, full: bool) -> String {
 pub(super) async fn profiles(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     let Ctx { st, user, .. } = c;
     let pool = &st.pool;
+    if arg::flag(args, "guide", false)? {
+        return Ok(ALIGNMENT_GUIDE.into());
+    }
     if let Some(wanted) = arg::opt_text(args, "profile", 200)? {
         let id = profile_id(pool, &user.id, Some(wanted)).await?;
         let all = print::profiles::list(pool, &user.id).await?;
@@ -2557,8 +2579,28 @@ pub(super) async fn record_calibration(c: Ctx<'_>, args: &Value) -> AppResult<St
         return Err(AppError::bad("op_id: 8 to 64 letters, digits, - or _"));
     }
     let sheet = args.get("sheet").filter(|v| !v.is_null()).ok_or_else(|| AppError::bad("sheet: the calibration sheet to add"))?;
+    // What a cut sheet says is worked out here from where each card's cut sits on its back.
+    let cut_backs = sheet.get("cut_backs").filter(|v| !v.is_null());
+    let given_says = ["says", "spread"].iter().any(|k| sheet.get(*k).is_some_and(|v| !v.is_null()));
+    let (says, spread) = match cut_backs {
+        Some(_) if given_says => return Err(AppError::bad("Give cut_backs, or says and spread, not both.")),
+        Some(cards) => {
+            let all = print::profiles::list(pool, &user.id).await?;
+            let current = all.iter().find(|p| p["id"].as_str() == Some(id.as_str())).ok_or(AppError::NotFound("print profile"))?;
+            let mut settings = current["settings"].clone();
+            // Laid out as the sheet was fed, when it says.
+            for k in ["flip", "landscape"] {
+                if let Some(v) = sheet["fed"].get(k) {
+                    settings[k] = v.clone();
+                }
+            }
+            let (says, spread) = print::profiles::fit_cut_backs(&settings, &sheet["printed_with"], cards, sheet.get("cut_fronts"), arg::flag(sheet, "upside_down", false)?)?;
+            (Some(says), Some(json!(spread)))
+        }
+        None => (sheet.get("says").cloned(), sheet.get("spread").cloned()),
+    };
     let given = json!({
-        "date": sheet.get("date"), "printedWith": sheet.get("printed_with"), "says": sheet.get("says"), "spread": sheet.get("spread"),
+        "date": sheet.get("date"), "printedWith": sheet.get("printed_with"), "says": says, "spread": spread,
         "readings": sheet.get("readings"), "fed": sheet.get("fed"), "paper": sheet.get("paper"), "note": sheet.get("note"), "skip": sheet.get("skip"),
         "id": match op {
             Some(op) => format!("mcp-{}", &crate::util::sha256_hex(&format!("{}\n{op}", user.id))[..32]),
@@ -2592,7 +2634,13 @@ pub(super) async fn record_calibration(c: Ctx<'_>, args: &Value) -> AppResult<St
                 papers.join(", ")
             )));
         }
-        let (_, avg, _, _) = calibration_summary(&applies).ok_or_else(|| AppError::bad("Every sheet in the log is left out of the average: nothing to set."))?;
+        let (_, avg, range, _) = calibration_summary(&applies).ok_or_else(|| AppError::bad("Every sheet in the log is left out of the average: nothing to set."))?;
+        if too_far_apart(&range) {
+            return Err(AppError::bad(format!(
+                "Added nothing: with this sheet the log's sheets are up to {:.1} mm apart, too far to average, so the paper probably sat in different places in the feeder. Add it without use_average, then leave out the sheets that aren't how it feeds now (save_print_profile, sheet), or give set_back.",
+                range[1].max(range[2])
+            )));
+        }
         Ok(Some(json!({"backRotate": avg[0], "backOffsetX": avg[1], "backOffsetY": avg[2]})))
     })
     .await?;
@@ -2603,6 +2651,9 @@ pub(super) async fn record_calibration(c: Ctx<'_>, args: &Value) -> AppResult<St
         Some(paper) => format!("added the sheet of {} to the calibration log of its own paper, \"{paper}\", not this profile's", record["date"].as_str().unwrap_or("")),
         None => format!("added the sheet of {} to its calibration log", record["date"].as_str().unwrap_or("")),
     }];
+    if added.new && cut_backs.is_some() {
+        said[0].push_str(&format!(": its cut cards say {}, each within about {:.2} mm of that", fit_words(&record["says"]), record["spread"].as_f64().unwrap_or(0.0)));
+    }
     if let Some((before, now)) = &added.set {
         let was = BACK_KEYS.map(|k| before[k].as_f64().unwrap_or(0.0));
         let whose = if added.elsewhere.is_some() { "that paper's" } else { "its" };
@@ -3027,6 +3078,68 @@ mod tests {
         let (settings,): (String,) = sqlx::query_as("SELECT settings FROM print_profiles WHERE id = 'profile-cut-1'").fetch_one(&pool).await.unwrap();
         let settings: Value = serde_json::from_str(&settings).unwrap();
         assert_eq!((settings["cutShiftX"].as_f64(), settings["cutShiftY"].as_f64()), (Some(0.1), Some(-0.6)));
+    }
+
+    #[tokio::test]
+    async fn works_out_a_cut_sheet_from_its_cards_and_wont_average_two_places_in_the_feeder() {
+        let (app, pool) = app().await;
+        let (a, session) = power_user(&pool, "cut-backs@example.com").await;
+        let key = super::super::tests::key(&app, &session, Some("mcp")).await;
+        // Eight cards on landscape A4, 64.25 by 89.25 mm apart, turned same end first.
+        let settings = json!({"page": "a4", "landscape": true, "flip": "hand-same", "bleed": 0.625, "columns": 4, "rows": 2, "backRotate": 0.3, "backOffsetX": 0.1, "backOffsetY": -1.9});
+        let profile = crate::print::profiles::Profile::from_json(&json!({"name": "Blue core", "default": true, "settings": settings})).unwrap();
+        crate::print::profiles::put(&pool, &a, "profile-cut-backs", &profile).await.unwrap();
+        // A page that landed turned 0.4° and moved: each card's cut, from what is printed on its back.
+        let turned = |down: f64, sign: f64| {
+            let t = 0.4_f64.to_radians();
+            let cards = (0..8).map(|i| {
+                let (x, y) = (((i % 4) as f64 - 1.5) * 64.25, ((i / 4) as f64 - 0.5) * 89.25);
+                ((i + 1).to_string(), json!({"right": sign * (0.2 - t * y), "down": sign * (down + t * x)}))
+            });
+            Value::Object(cards.collect())
+        };
+        let base = json!({"backRotate": 0, "backOffsetX": 0, "backOffsetY": -1.0});
+        let fed = json!({"flip": "hand-same", "landscape": true});
+        let sheet = |cards: Value, more: Value| {
+            let mut s = json!({"date": "2027-01-01", "printed_with": base, "fed": fed, "cut_backs": cards});
+            for (k, v) in more.as_object().unwrap() {
+                s[k] = v.clone();
+            }
+            s
+        };
+        let (err, said) = call(&app, &key, "record_print_calibration", json!({"sheet": sheet(turned(0.8, 1.0), json!({})), "op_id": "cut-backs-0001"})).await;
+        assert!(!err && said.contains("its cut cards say turn +0.40°, right +0.19 mm, down -0.20 mm, each within about 0.00 mm"), "{said}");
+        // Read with the pictures upright when the page prints them upside down: the same page.
+        let (err, said) = call(&app, &key, "record_print_calibration", json!({"sheet": sheet(turned(0.8, -1.0), json!({"upside_down": true})), "op_id": "cut-backs-0002"})).await;
+        assert!(!err && said.contains("say turn +0.40°, right +0.19 mm, down -0.20 mm"), "{said}");
+        // The cutter's own miss comes off. Same end first on a landscape page, the front's up is the back's down.
+        let (err, said) = call(&app, &key, "record_print_calibration", json!({"sheet": sheet(turned(0.8, 1.0), json!({"cut_fronts": {"right": 0.1, "down": -0.3}})), "op_id": "cut-backs-0003"})).await;
+        assert!(!err && said.contains("say turn +0.40°, right +0.09 mm, down -0.50 mm"), "{said}");
+
+        // A sheet 1.75 mm away sat somewhere else in the feeder: its average is refused, and nothing is added.
+        let far = sheet(turned(-0.95, 1.0), json!({}));
+        let (err, refused) = call(&app, &key, "record_print_calibration", json!({"sheet": far, "use_average": true, "op_id": "cut-backs-0004"})).await;
+        assert!(err && refused.contains("too far to average") && refused.contains("Added nothing"), "{refused}");
+        let (err, said) = call(&app, &key, "record_print_calibration", json!({"sheet": far, "op_id": "cut-backs-0004"})).await;
+        assert!(!err && said.contains("Calibration log: 4 sheets") && said.contains("too far apart to average"), "{said}");
+
+        for (bad, why) in [
+            (json!({"1": {"right": 0, "down": 0}}), "two cards well apart"),
+            (json!({"1": {"right": 0, "down": 0}, "9": {"right": 0, "down": 0}}), "1 to 8"),
+            (json!({"1": {"right": 0}, "8": {"right": 0, "down": 0}}), "cut_backs.1.down"),
+            (json!({}), "two cards well apart"),
+        ] {
+            let (err, said) = call(&app, &key, "record_print_calibration", json!({"sheet": sheet(bad, json!({}))})).await;
+            assert!(err && said.contains(why), "{said}");
+        }
+        let (err, said) = call(&app, &key, "record_print_calibration", json!({"sheet": sheet(turned(0.8, 1.0), json!({"spread": 0.1}))})).await;
+        assert!(err && said.contains("not both"), "{said}");
+
+        // The guide to all of it, by tool and as a resource.
+        let (err, guide) = call(&app, &key, "get_print_profiles", json!({"guide": true})).await;
+        assert!(!err && guide.contains("# Lining up backs and cuts"), "{guide}");
+        let (_, r) = crate::testutil::send(&app, axum::http::Method::POST, "/mcp", Some(&key), Some(super::super::tests::rpc("resources/read", json!({"uri": "yama://guide/print-alignment"})))).await;
+        assert_eq!(r["result"]["contents"][0]["text"], super::ALIGNMENT_GUIDE);
     }
 
     #[tokio::test]

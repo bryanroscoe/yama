@@ -93,6 +93,7 @@ COPY runtime/v0119/historical.json runtime/v0119/historical-source.json runtime/
 COPY docs/research-format.md docs/research-format.md
 COPY docs/local-shopping-workflow.md docs/local-shopping-workflow.md
 COPY docs/mcp-tool-notes.md docs/mcp-tool-notes.md
+COPY docs/print-alignment.md docs/print-alignment.md
 # The public Rust renderer embeds these shared web inputs at compile time.
 COPY web/src/styles.css web/src/controls.css web/src/art-framing.css web/src/
 # The printing look's parity files: the server checks its look runner against them (scan_look.rs).

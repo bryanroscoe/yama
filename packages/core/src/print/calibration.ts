@@ -42,7 +42,7 @@ import {
   type SheetAbout,
 } from "./sheet";
 import { PAPER_GAP, paperGaugeBox, paperGaugeOps, paperGauges, type PaperGauge } from "./paperGauges";
-import { fitBackPage, type CalibrationFix, type CalibrationRecord } from "./shared/backFit";
+import { fitBackPage, type CalibrationFix, type CalibrationRecord, type CalibrationSummary } from "./shared/backFit";
 import type { CutReading } from "./shared/cutFit";
 import { cutRadius } from "./silhouette";
 import type { PrintSettings } from "./types";
@@ -644,6 +644,17 @@ export function readBackEdges(
   });
   return fitBackPage(calibrationBase(project), { w: g.pageW, h: g.pageH }, scales, seen);
 }
+
+/**
+ * Sheets that say the settings are further apart than this, mm, weren't fed alike: a printer's own
+ * wander averages out (Card Maker's four sheets, 1.1 mm apart), but on 30 December 2026 and 1 January
+ * 2027 the same paper sat 0.9 mm across from itself in the feeder, and the average of the two sheets,
+ * 1.75 mm apart, was right for neither. The server holds the same limit (mcp/print.rs `TOO_FAR`).
+ */
+export const CALIBRATION_TOO_FAR = 1.5;
+
+/** Whether a log's sheets are too far apart for their average to mean anything. */
+export const tooFarApart = (s: Pick<CalibrationSummary, "range">) => Math.max(s.range.backOffsetX, s.range.backOffsetY) > CALIBRATION_TOO_FAR + 1e-9;
 
 /** A sheet's record for its profile's calibration log, from its readings (in calibrationScales' order). */
 export function calibrationRecord(

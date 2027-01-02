@@ -264,6 +264,13 @@ describe("reading the calibration sheet", () => {
     expect(onSkip).toHaveBeenLastCalledWith("a", true);
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Remove sheet 2 from the log"]')!.click());
     expect(onRemove).toHaveBeenLastCalledWith("b");
+    expect(host.textContent).not.toContain("Too far apart");
+    // Sheets that sat in different places in the feeder: no average fits both.
+    await show(<CalibrationReader onToggle={() => {}} settings={settings()} onApply={onApply} log={{ profile: "Epson", records: [rec("e", 0.45, 0.17, -1.93), rec("f", -0.1, 0.19, -0.18)] }} onSkip={onSkip} />);
+    expect(host.textContent).toContain("Too far apart");
+    expect(host.textContent).toContain("Untick the sheets that aren't how it feeds now");
+    expect(host.textContent).not.toContain("They don't agree");
+    expect([...host.querySelectorAll("button")].find((b) => b.textContent === "Use the average")!.disabled).toBe(true);
     // While a change to the log saves, the average waits for it.
     await show(<CalibrationReader onToggle={() => {}} settings={settings()} onApply={onApply} log={{ profile: "Epson", records }} logBusy />);
     expect([...host.querySelectorAll("button")].find((b) => b.textContent === "Use the average")!.disabled).toBe(true);

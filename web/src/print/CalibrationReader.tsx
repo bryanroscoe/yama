@@ -26,6 +26,7 @@ import {
   sheetTrims,
   studio3Problem,
   studio3Untried,
+  tooFarApart,
   type BackFit,
   type CalibrationEdge,
   type CalibrationRecord,
@@ -561,6 +562,11 @@ export function CalibrationReader({
                 <p className="small dim">
                   They agree within {AGREE_DEG}° and {AGREE_MM} mm: the average is as close as this printer feeds.
                 </p>
+              ) : tooFarApart(summary) ? (
+                <p className="small pp-layout-warn">
+                  <StatusPill tone="warn">Too far apart</StatusPill> Don't use this average: the paper probably sat in different places in the feeder. Untick the sheets that aren't how it feeds now, and keep the
+                  side guides snug and where they are.
+                </p>
               ) : (
                 <p className="small pp-layout-warn">
                   <StatusPill tone="warn">Varies</StatusPill> They don't agree: each sheet lands a little differently. Use the average rather than the last sheet, and feed the same way every time.
@@ -582,6 +588,7 @@ export function CalibrationReader({
                   disabled={
                     logBusy ||
                     mixedPaper ||
+                    tooFarApart(summary) ||
                     (summary.average.backRotate === live.backRotate && summary.average.backOffsetX === live.backOffsetX && summary.average.backOffsetY === live.backOffsetY)
                   }
                   onClick={() => void apply({ ...summary.average })}
